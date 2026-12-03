@@ -77,6 +77,7 @@ int main() {
         layer.in_channels = 1;
         layer.out_channels = 1;
         layer.kernel_h = 1;
+        layer.use_bias = false;
         layer.weights = {2.0f};
         std::vector<float> input(262144);
         for (size_t i = 0; i < input.size(); ++i) {

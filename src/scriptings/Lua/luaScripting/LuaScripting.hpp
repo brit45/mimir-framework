@@ -63,6 +63,8 @@ private:
     static int lua_createModel(lua_State* L);
     static int lua_createEmptyModel(lua_State* L);
     static int lua_createModelFromConfig(lua_State* L);
+    static int lua_createModelFromGraph(lua_State* L);
+    static int lua_modelInstanceId(lua_State* L);
     static int lua_buildModel(lua_State* L);
     static int lua_trainModel(lua_State* L);
     static int lua_causalLmPrepareCorpus(lua_State* L);
@@ -87,6 +89,7 @@ private:
     static int lua_loadCheckpoint(lua_State* L);    // Serialization API v2.3
     static int lua_detectFormat(lua_State* L);      // Serialization API v2.3
     static int lua_saveEnhancedDebugJson(lua_State* L);  // Enhanced Debug JSON v1.1.0
+    static int lua_exportArchitectureMpk(lua_State* L);
     
     static int lua_allocateParams(lua_State* L);
     static int lua_initWeights(lua_State* L);
@@ -117,6 +120,10 @@ private:
     static int lua_getGradients(lua_State* L);
     static int lua_setHardwareAccel(lua_State* L);
     static int lua_getHardwareCaps(lua_State* L);
+    static int lua_fpgaSetRgbLed(lua_State* L);
+    static int lua_fpgaReadGpio(lua_State* L);
+    static int lua_fpgaSetGpioInput(lua_State* L);
+    static int lua_fpgaWriteGpio(lua_State* L);
     static int lua_runtimeOps(lua_State* L);
     static int lua_distributedInitialize(lua_State* L);
     static int lua_distributedShutdown(lua_State* L);

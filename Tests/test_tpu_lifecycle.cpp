@@ -1,13 +1,47 @@
 #include "test_utils.hpp"
 #include "runtimes/tpu/TpuRuntime.hpp"
+#include "runtimes/cuda/CudaOperationGeometry.hpp"
 #include "Layers.hpp"
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #if defined(__linux__) || defined(__APPLE__)
 #include <unistd.h>
 #endif
 int main() {
+    {
+        // Capability checks require no device/worker. Equal Q/KV head counts
+        // intentionally retain the ordinary 4D² weight size, so a size check
+        // alone cannot catch the missing rotary-position computation.
+        TpuRuntime capabilities;
+        Layer attention("rotary","MultiHeadAttention",0);attention.embed_dim=4;attention.seq_len=2;
+        attention.num_heads=attention.num_kv_heads=2;attention.rope_theta=10000.f;attention.weights.assign(64,.1f);
+        std::vector<float> x(8,.3f),dy(8,.2f);CudaOperationGeometry::Attention geometry;
+        TASSERT_TRUE(!runtimeCapabilityIsNative(capabilities.queryForwardOperationCapability(attention,{&x},false)));
+        TASSERT_TRUE(!runtimeCapabilityIsNative(capabilities.queryBackwardOperationCapability(attention,{&x},{&dy},false)));
+        TASSERT_TRUE(!geometry.valid(attention,{&x}));TASSERT_TRUE(!geometry.valid(attention,{&x},true));
+        attention.num_kv_heads=0;
+        TASSERT_TRUE(runtimeCapabilityIsNative(capabilities.queryForwardOperationCapability(attention,{&x},false)));
+        TASSERT_TRUE(geometry.valid(attention,{&x}));TASSERT_TRUE(geometry.valid(attention,{&x},true));
+        attention.num_kv_heads=1;attention.rope_theta=0.f;
+        TASSERT_TRUE(runtimeCapabilityIsNative(capabilities.queryBackwardOperationCapability(attention,{&x},{&dy},false)));
+        TASSERT_TRUE(geometry.valid(attention,{&x}));
+        for(auto type:{LayerType::BatchNorm1d,LayerType::BatchNorm2d,LayerType::LayerNorm,
+                       LayerType::RMSNorm,LayerType::GroupNorm,LayerType::InstanceNorm2d}) {
+            Layer norm;norm.type_enum=type;norm.in_channels=2;norm.input_height=1;norm.input_width=2;
+            norm.in_features=2;norm.num_groups=1;norm.affine=false;
+            std::vector<float> norm_input{1,2,3,5},norm_gradient(4,.2f);
+            for(float eps:{-1.f,std::numeric_limits<float>::infinity(),std::numeric_limits<float>::quiet_NaN()}) {
+                norm.eps=eps;
+                TASSERT_TRUE(!runtimeCapabilityIsNative(capabilities.queryForwardOperationCapability(norm,{&norm_input},false)));
+                TASSERT_TRUE(!runtimeCapabilityIsNative(capabilities.queryBackwardOperationCapability(norm,{&norm_input},{&norm_gradient},false)));
+            }
+            norm.eps=0.f;
+            TASSERT_TRUE(runtimeCapabilityIsNative(capabilities.queryForwardOperationCapability(norm,{&norm_input},false)));
+            TASSERT_TRUE(runtimeCapabilityIsNative(capabilities.queryBackwardOperationCapability(norm,{&norm_input},{&norm_gradient},false)));
+        }
+    }
     TpuRuntime rt;RuntimeConfig cfg;cfg.backend="TPU";cfg.disabled=true;
     TASSERT_TRUE(!rt.initialize(cfg));TASSERT_TRUE(!rt.isInitialized());
     TASSERT_TRUE(!rt.supportsForwardLayerType(LayerType::UNKNOWN));
@@ -37,6 +71,7 @@ while True:
     elif cmd=='forward':
         if req['layer']['in_features']==99:
             meta.update(ok=False,error='injected TPU execution error')
+        elif req['layer']['in_features']==77:meta['outputs']=1;out=[arrays[req['inputs']],array.array('f')]
         else:meta['outputs']=1;out=[arrays[0],array.array('f')]
     elif cmd=='backward':
         n=req['inputs'];meta['grad_inputs']=n
@@ -62,6 +97,16 @@ while True:
     TASSERT_TRUE(layer.grad_weights==std::vector<float>({1,1}));
     TASSERT_TRUE(rt.backwardLayer({&x},{&g},gi,layer,true));
     TASSERT_TRUE(layer.grad_weights==std::vector<float>({2,2}));
+    // Synchronous parameter views must upload every in-place edit, including
+    // the empty parameter slot and a later growing allocation.
+    layer.in_features=77;
+    for(size_t count:{0u,2u,4099u,2u}) {
+        layer.weights.resize(count);
+        for(size_t i=0;i<count;++i)layer.weights[i]=float(i)*.03125f;
+        TASSERT_TRUE(rt.forwardLayer({&x},out,layer,false) && out[0]==layer.weights);
+        for(auto& value:layer.weights)value+=.125f;
+        TASSERT_TRUE(rt.forwardLayer({&x},out,layer,false) && out[0]==layer.weights);
+    }
     layer.in_features=99;bool rejected=false;
     try {rt.forwardLayer({&x},out,layer,false);}catch(const std::runtime_error&){rejected=true;}
     TASSERT_TRUE(rejected);rt.shutdown();TASSERT_TRUE(!rt.isInitialized());

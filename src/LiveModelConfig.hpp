@@ -1,5 +1,6 @@
 #pragma once
 #include "GradientDiagnostics.hpp"
+#include "runtimes/ops_loss_and_grad.hpp"
 #include "include/json.hpp"
 #include <algorithm>
 #include <cmath>
@@ -11,6 +12,7 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include <utility>
 
 // UI threads submit typed requests; only the training thread applies them.
 class LiveModelConfig {
@@ -42,6 +44,29 @@ public:
     std::string debugJsonStatus() const {
         std::lock_guard<std::mutex> lock(mutex_);
         return debug_status_;
+    }
+    void setDebugJsonDirectory(std::string directory) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        debug_directory_=directory.empty()?"checkpoints/debug":std::move(directory);
+    }
+    std::string debugJsonDirectory() const {
+        std::lock_guard<std::mutex> lock(mutex_);return debug_directory_;
+    }
+    struct ReportExport {
+        std::string path, error;
+        std::atomic<bool> canceled{false}, done{false};
+        void finish(std::string result={}) {error=std::move(result);done.store(true,std::memory_order_release);}
+    };
+    std::shared_ptr<ReportExport> requestReportExport(std::string path) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(const auto current=report_inflight_.lock())
+            if(!current->done.load(std::memory_order_acquire) && !current->canceled.load())return {};
+        auto request=std::make_shared<ReportExport>();request->path=std::move(path);
+        report_pending_=request;report_inflight_=request;return request;
+    }
+    std::shared_ptr<ReportExport> consumeReportExport() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return std::exchange(report_pending_,{});
     }
     using Json = nlohmann::json;
     void requestModelGraph(bool enabled) { graph_requested_.store(enabled); }
@@ -100,6 +125,8 @@ public:
                 value = text;
                 if (!text.empty() && text.front() == '"') value = Json::parse(text);
                 if (!value.is_string()) throw std::invalid_argument("string");
+                if (key == "recon_loss")
+                    value = RuntimeLossGrad::canonical_reconstruction_loss_name(value.get<std::string>());
                 if (!e.choices.empty() && std::find(e.choices.begin(), e.choices.end(), value.get<std::string>()) == e.choices.end())
                     throw std::invalid_argument("choice");
             } else {
@@ -152,6 +179,9 @@ private:
     Json overrides_ = Json::object();
     bool debug_pending_ = false, debug_busy_ = false;
     std::string debug_status_, debug_path_;
+    std::string debug_directory_="checkpoints/debug";
+    std::shared_ptr<ReportExport> report_pending_;
+    std::weak_ptr<ReportExport> report_inflight_;
 };
 
 // One editor per interface; the request queue and effective values are shared.

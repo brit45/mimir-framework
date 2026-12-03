@@ -144,8 +144,12 @@ function M.resolve(opts)
   ctx.format = str(opts.format, "auto"):lower()
   ctx.format = ({rawfolder="raw_folder", safetensor="safetensors"})[ctx.format] or ctx.format
   if ctx.format == "auto" or ctx.format == "" then
-    ctx.format = (ctx.checkpoint:lower():match("%.safetensors$") or ctx.checkpoint:lower():match("%.st$"))
-      and "safetensors" or "raw_folder"
+    ctx.format = ctx.checkpoint:lower():match("%.onnx$") and "onnx" or
+      ((ctx.checkpoint:lower():match("%.safetensors$") or ctx.checkpoint:lower():match("%.st$"))
+      and "safetensors" or "raw_folder")
+  end
+  if ctx.format == "onnx" then
+    fail("Le lecteur ONNX générique ne fournit pas les métadonnées et le graphe VAEConv requis par ce pipeline ; utiliser un checkpoint natif raw_folder ou safetensors")
   end
   local arch
   if ctx.format == "raw_folder" then

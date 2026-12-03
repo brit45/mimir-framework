@@ -1,5 +1,9 @@
+#include <chrono>
 #include "runtimes/losses/LossDispatch.hpp"
 #include "VAETraining.hpp"
+#include "RngContext.hpp"
+#include "Planning/ExecutionPolicy.hpp"
+#include "Planning/ExecutionCalibration.hpp"
 
 #include "../runtimes/ops_loss_and_grad.hpp"
 #include "Registry/ModelArchitectures.hpp"
@@ -88,7 +92,8 @@ PosteriorMetrics posterior_metrics(const Model& model, const std::vector<float>&
     mu.publish(metrics, "mu");
     logvar.publish(metrics, "logvar");
     sigma.publish(metrics, "posterior_std");
-    metrics["stochastic_latent_active"] = model.modelConfig.value("stochastic_latent", false) ? 1.f : 0.f;
+    metrics["stochastic_latent_active"] = (model.modelConfig.value("stochastic_latent", false) &&
+        model.modelConfig.value("posterior_sampling_effective", true)) ? 1.f : 0.f;
 
     // Capture before backward: the planner is allowed to release intermediate
     // tensors. Absence is not equivalent to an observed zero sampling effect.
@@ -348,8 +353,15 @@ Model::TrainStepResult VAETraining::trainImage(Model& model,
                                                Model::TrainStepMode mode,
                                                float grad_scale,
                                                const std::vector<SpatialRelation>* relations) {
+    using ProfileClock=std::chrono::steady_clock;
+    const bool profile=model.modelConfig.value("profile_step_timing",false);
+    auto stamp=[&]{return profile?ProfileClock::now():ProfileClock::time_point{};};
+    const auto native_start=stamp();
     model.applyRuntimeConfiguration();
     validate_model(model, "VAETraining::trainImage");
+    Mimir::Planning::ExecutionPolicy::VaeCpuMatmulScope cpu_parallel(
+        model.modelConfig.value("type",std::string{})=="vae_conv" &&
+        model.modelConfig.value("vae_cpu_parallel_matmul",true) && !Mimir::Planning::Calibration::enabled());
 
     const std::vector<float>& expected = target ? *target : input;
 
@@ -398,6 +410,7 @@ Model::TrainStepResult VAETraining::trainImage(Model& model,
 
     if (mode == Model::TrainStepMode::Optimize) model.zeroGradients();
     const std::vector<float>& prediction = model.forwardPassView(input, true);
+    const auto forward_end=stamp();
     const int output_dim = static_cast<int>(prediction.size());
     if (latent_dim <= 0 && output_dim > image_dim + 2 && ((output_dim - image_dim) % 2) == 0) {
         latent_dim = std::max(1, (output_dim - image_dim) / 2);
@@ -733,7 +746,9 @@ Model::TrainStepResult VAETraining::trainImage(Model& model,
     }
     auto posterior = posterior_metrics(model, prediction, mu_offset, logvar_offset, latent_dim);
     apply_accumulation_scale(packed_gradient, mode, grad_scale);
+    const auto loss_end=stamp();
     model.backwardPass(packed_gradient);
+    const auto backward_end=stamp();
     posterior_gradient_metrics(model, posterior);
 
     Model::TrainStepResult result;
@@ -745,10 +760,20 @@ Model::TrainStepResult VAETraining::trainImage(Model& model,
     result.metrics["relation_count"] = relations ? static_cast<float>(relations->size()) : 0.0f;
     result.loss = static_cast<float>(static_cast<double>(marker_scale) * reconstruction + static_cast<double>(beta_effective) * weighted_kl);
     gradient_diagnostics(model, result.grad_norm, result.grad_max_abs);
+    const auto optimizer_start=stamp();
     if (mode == Model::TrainStepMode::Optimize) model.optimizerStep(optimizer, learning_rate);
+    const auto optimizer_end=stamp();
     const float timestep = std::clamp(static_cast<float>(optimizer.step + 1) / static_cast<float>(std::max(1, optimizer.total_steps)), 0.0f, 1.0f);
     set_metrics(result, static_cast<float>(reconstruction), static_cast<float>(kl), wasserstein, spatial,
                 temporal, timestep, 0.0f, beta_effective, latent_dim, entropy_diff, moment_mismatch);
+    if(profile) {
+        auto ms=[](auto begin,auto end){return float(std::chrono::duration<double,std::milli>(end-begin).count());};
+        result.metrics["timing_forward_ms"]=ms(native_start,forward_end);
+        result.metrics["timing_loss_ms"]=ms(forward_end,loss_end);
+        result.metrics["timing_backward_ms"]=ms(loss_end,backward_end);
+        result.metrics["timing_optimizer_ms"]=ms(optimizer_start,optimizer_end);
+        result.metrics["timing_native_ms"]=ms(native_start,stamp());
+    }
     return result;
 }
 
@@ -764,12 +789,23 @@ Model::TrainStepResult VAETraining::trainText(Model& model,
                                                const std::vector<SpatialRelation>* relations) {
     model.applyRuntimeConfiguration();
     validate_model(model, "VAETraining::trainText");
+    Mimir::Planning::ExecutionPolicy::VaeCpuMatmulScope cpu_parallel(
+        model.modelConfig.value("type",std::string{})=="vae_text" &&
+        model.modelConfig.value("vae_cpu_parallel_matmul",true) && !Mimir::Planning::Calibration::enabled());
 
-    std::string recon_loss = "mse";
+    const auto* text_head = model.getLayerByName("vae_text/dec/lm_head");
+    const bool token_logits = text_head && text_head->out_features == model.modelConfig.value("vocab_size", 0);
+    std::string recon_loss = token_logits ? "ce" : "mse";
     if (model.modelConfig.contains("recon_loss")) {
         try { recon_loss = model.modelConfig["recon_loss"].get<std::string>(); } catch (...) {}
     }
-    const bool reconstruction_is_ce = recon_loss == "ce" || recon_loss == "cross_entropy" || recon_loss == "xent";
+    recon_loss = RuntimeLossGrad::canonical_reconstruction_loss_name(recon_loss);
+    const bool reconstruction_is_ce = RuntimeLossGrad::is_cross_entropy_loss(recon_loss);
+    // A token head packs seq_len*vocabulary logits before mu/logvar. Pixel or
+    // embedding losses use another layout and must not reinterpret that pack.
+    if (token_logits && !reconstruction_is_ce)
+        throw std::invalid_argument("VAEText token logits require recon_loss=ce (cross_entropy/xent); pixel losses such as bce/mse are incompatible");
+    model.modelConfig["recon_loss"] = recon_loss;
     const std::vector<float>* target = explicit_target ? explicit_target : &input;
     bool using_internal_target = false;
 
@@ -817,9 +853,24 @@ Model::TrainStepResult VAETraining::trainText(Model& model,
     if (mode == Model::TrainStepMode::Optimize) model.zeroGradients();
     std::unordered_map<std::string, std::vector<float>> float_inputs{{"__input__", input}};
     std::unordered_map<std::string, std::vector<int>> int_inputs{{"text_ids", text_ids}};
-    const float mask_ratio = model.modelConfig.value("text_mask_ratio", 0.0f);
+    const float requested_mask_ratio = model.modelConfig.value("text_mask_ratio", 0.0f);
+    const int mask_warmup_steps = model.modelConfig.value("text_mask_warmup_steps", 0);
+    const int posterior_warmup_steps = model.modelConfig.value("posterior_warmup_steps", 0);
+    const int posterior_noise_warmup_steps = model.modelConfig.value("posterior_noise_warmup_steps", 0);
+    if (mask_warmup_steps < 0 || posterior_warmup_steps < 0 || posterior_noise_warmup_steps < 0)
+        throw std::invalid_argument("VAEText: warmup steps must be non-negative");
+    const float mask_ratio = requested_mask_ratio * (mask_warmup_steps > 0
+        ? std::min(1.f, float(optimizer.step) / float(mask_warmup_steps)) : 1.f);
+    const bool sampling_requested = model.modelConfig.value("stochastic_latent",
+        model.modelConfig.value("vae_stochastic_latent", true));
+    const float posterior_noise_scale = !sampling_requested || optimizer.step < size_t(posterior_warmup_steps) ? 0.f :
+        posterior_noise_warmup_steps > 0 ? std::min(1.f,
+            float(optimizer.step-size_t(posterior_warmup_steps)+1)/float(posterior_noise_warmup_steps)) : 1.f;
+    const bool posterior_sampling = posterior_noise_scale > 0.f;
+    model.modelConfig["posterior_sampling_effective"] = posterior_sampling;
+    model.modelConfig["posterior_noise_scale_effective"] = posterior_noise_scale;
     const float content_weight = model.modelConfig.value("content_weight", 0.0f);
-    if (!std::isfinite(mask_ratio) || mask_ratio < 0 || mask_ratio >= 1 ||
+    if (!std::isfinite(requested_mask_ratio) || requested_mask_ratio < 0 || requested_mask_ratio >= 1 ||
         !std::isfinite(content_weight) || content_weight < 0)
         throw std::invalid_argument("VAEText: invalid text_mask_ratio/content_weight");
     size_t masked_tokens = 0;
@@ -835,6 +886,13 @@ Model::TrainStepResult VAETraining::trainText(Model& model,
             if (id != padding_id && valid > 1 && mask(random)) { id = unknown_id; ++masked_tokens; --valid; }
         }
     }
+    // Text windows resume by optimizer step, including stochastic posterior and
+    // dropout. Their draws must not depend on previous processes or validation.
+    std::seed_seq posterior_seed{uint32_t(model.modelConfig.value("seed", 1337)),
+        uint32_t(optimizer.step), uint32_t(uint64_t(optimizer.step) >> 32), uint32_t(0x56545854)};
+    uint32_t posterior_seed_value = 0;
+    posterior_seed.generate(&posterior_seed_value, &posterior_seed_value + 1);
+    MimirRng::ScopedSeed posterior_random(posterior_seed_value);
     const std::vector<float>& prediction = model.forwardPassNamedView(float_inputs, int_inputs, true);
     const int output_dim = static_cast<int>(prediction.size());
 
@@ -1000,6 +1058,48 @@ Model::TrainStepResult VAETraining::trainText(Model& model,
         }
     }
 
+    // Token policy refinement: sampled reconstruction reward, exact expected-reward
+    // baseline treated as stop-gradient. Concept/theme supervision lives on mu.
+    const float reinforce_weight = model.modelConfig.value("reinforce_weight", 0.f);
+    if (!std::isfinite(reinforce_weight) || reinforce_weight < 0 || (reinforce_weight > 0 && !reconstruction_is_ce))
+        throw std::invalid_argument("VAEText: reinforce_weight requires finite nonnegative weight and CE");
+    double policy_loss = 0., policy_reward = 0.;
+    size_t policy_tokens = 0;
+    if (reinforce_weight > 0) {
+        for (int id:text_ids) if (id != padding_id) ++policy_tokens;
+        if (!policy_tokens) throw std::invalid_argument("VAEText reinforcement has no active tokens");
+        std::seed_seq policy_seed{uint32_t(model.modelConfig.value("seed",1337)),uint32_t(optimizer.step),
+                                 uint32_t(uint64_t(optimizer.step)>>32),uint32_t(0x524c)};
+        std::mt19937 policy_rng(policy_seed);
+        std::vector<double> probability(size_t(vocab_size),0.);
+        for (size_t position=0;position<text_ids.size();++position) {
+            const int target_id=text_ids[position];
+            if (target_id==padding_id) continue;
+            if (target_id<0 || target_id>=vocab_size || position>=size_t(seq_len))
+                throw std::invalid_argument("VAEText reinforcement invalid target");
+            const size_t base=position*size_t(vocab_size);
+            const float maximum=*std::max_element(prediction.begin()+base,prediction.begin()+base+vocab_size);
+            double sum=0.;
+            for(int token=0;token<vocab_size;++token) {
+                const float logit=prediction[base+size_t(token)];
+                if(!std::isfinite(logit)) throw std::runtime_error("VAEText reinforcement non-finite logits");
+                sum+=(probability[size_t(token)]=std::exp(double(logit)-maximum));
+            }
+            for(double& value:probability) value/=sum;
+            std::discrete_distribution<int> sample(probability.begin(),probability.end());
+            const int action=sample(policy_rng);
+            const double reward=action==target_id?1.:-1.;
+            const double baseline=2.*probability[size_t(target_id)]-1.;
+            const double advantage=reward-baseline;
+            policy_reward+=reward/double(policy_tokens);
+            const double log_probability=double(prediction[base+size_t(action)])-maximum-std::log(sum);
+            policy_loss-=advantage*log_probability/double(policy_tokens);
+            for(int token=0;token<vocab_size;++token)
+                packed_gradient[base+size_t(token)]+=float(reinforce_weight*advantage*
+                    (probability[size_t(token)]-(token==action?1.:0.))/double(policy_tokens));
+        }
+    }
+
     const float kl_scale = latent_dim > 0 ? beta_effective / static_cast<float>(latent_dim) : 0.0f;
     for (int i = 0; i < latent_dim; ++i) {
         const float mu = prediction[static_cast<size_t>(mu_offset + i)];
@@ -1041,8 +1141,13 @@ Model::TrainStepResult VAETraining::trainText(Model& model,
 
     Model::TrainStepResult result;
     result.metrics = std::move(posterior);
+    result.metrics["reinforce_policy_loss"] = float(policy_loss);
+    result.metrics["reinforce_reward"] = float(policy_reward);
     result.metrics["content_ce"] = float(content_loss);
     result.metrics["masked_tokens"] = float(masked_tokens);
+    result.metrics["text_mask_ratio_effective"] = mask_ratio;
+    result.metrics["posterior_sampling_effective"] = posterior_sampling ? 1.f : 0.f;
+    result.metrics["posterior_noise_scale_effective"] = posterior_noise_scale;
     result.metrics["context_semantic_hash_mse"] = float(semantic_loss);
     result.metrics["context_bigram_hash_mse"] = float(thematic_loss);
     result.metrics["kl_mu_beta_effective"] = beta_effective * mu_weight;
@@ -1054,7 +1159,7 @@ Model::TrainStepResult VAETraining::trainText(Model& model,
                                      static_cast<double>(beta_effective) * weighted_kl + alignment +
                                      static_cast<double>(semantic_weight) * semantic_loss +
                                      static_cast<double>(thematic_weight) * thematic_loss +
-                                     static_cast<double>(dialog_weight) * dialog_loss + content_weight * content_loss);
+                                     static_cast<double>(dialog_weight) * dialog_loss + content_weight * content_loss + reinforce_weight * policy_loss);
     gradient_diagnostics(model, result.grad_norm, result.grad_max_abs);
     if (mode == Model::TrainStepMode::Optimize) model.optimizerStep(optimizer, learning_rate);
     const float timestep = std::clamp(static_cast<float>(optimizer.step + 1) / static_cast<float>(std::max(1, optimizer.total_steps)), 0.0f, 1.0f);

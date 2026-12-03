@@ -16,8 +16,8 @@ Comprendre le graphe réel de `vae_conv`, choisir une configuration cohérente e
 - [3. Le prior appris](#3-le-prior-appris)
 - [4. Contraintes de formes](#4-contraintes-de-formes)
 - [5. Paramètres importants](#5-paramètres-importants)
-- [6. Exemple : inspecter la configuration sans dataset](#6-exemple-inspecter-la-configuration-sans-dataset)
-- [7. Exemple : décoder un latent](#7-exemple-décoder-un-latent)
+- [6. Exemple : inspecter la configuration sans dataset](#6-exemple--inspecter-la-configuration-sans-dataset)
+- [7. Exemple : décoder un latent](#7-exemple--décoder-un-latent)
 - [8. Entraîner avec le script officiel](#8-entraîner-avec-le-script-officiel)
 - [9. Vérifications après modification](#9-vérifications-après-modification)
 - [10. Diagnostic rapide](#10-diagnostic-rapide)
@@ -330,18 +330,18 @@ assert(#rgb == cfg.image_w * cfg.image_h * cfg.image_c)
 
 Un décodeur initialisé aléatoirement ne produit pas une image utile. Pour une reconstruction réelle, charge les poids du décodeur provenant du checkpoint VAE compatible.
 
-Les scripts `scripts/inferences/infer_vae_conv.lua` et `scripts/inferences/edit_vae_conv.lua` partagent le chargement de `scripts/modules/vae_conv_inference.lua`. Ils lisent la configuration et les couches sérialisées d’un checkpoint `raw_folder` ou d’un SafeTensors natif contenant `model/architecture_json`, puis font construire le graphe par les classes C++ du registre. Ils ne définissent pas une architecture en Lua.
+Les scripts `scripts/inferences/infer_vae_conv_generate.lua` et `scripts/inferences/generate_edit_vae_conv.lua` partagent le chargement de `scripts/modules/vae_conv_inference.lua`. Ils lisent la configuration et les couches sérialisées d’un checkpoint `raw_folder` ou d’un SafeTensors natif contenant `model/architecture_json`, puis font construire le graphe par les classes C++ du registre. Ils ne définissent pas une architecture en Lua.
 
 Le graphe sauvegardé détermine les dimensions, les convolutions `2d`/`3d`/`4d`, l’upsampling, les normalisations et les branches de contexte ou de détails latents. Les nouvelles valeurs par défaut ne doivent pas ajouter de couches à un ancien checkpoint. Les anciens graphes Conv2d restent en `2d`. `--conv-mode` vérifie la compatibilité avec ce graphe ; il ne convertit pas les poids. Une option incompatible ou un poids requis absent ou de taille incorrecte provoque une erreur avant le forward. Cette vérification couvre aussi le chargement du sous-graphe décodeur.
 
 Pour un ancien export SafeTensors sans architecture intégrée, fournir la configuration exacte du checkpoint avec `--config chemin/config_du_checkpoint.json`. `--format raw_folder|safetensors` permet de préciser le format ; sinon l’extension `.safetensors` le sélectionne automatiquement. Les deux scripts acceptent aussi `--dtype` pour choisir le type de calcul.
 
 ```bash
-./run_mimir.sh --lua scripts/inferences/infer_vae_conv.lua -- \
+./run_mimir.sh --lua scripts/inferences/infer_vae_conv_generate.lua -- \
   --encode --checkpoint checkpoint/vae_conv_3d_demo \
   --input image.ppm --output outputs/image.raw --conv-mode 3d
 
-./run_mimir.sh --lua scripts/inferences/infer_vae_conv.lua -- \
+./run_mimir.sh --lua scripts/inferences/infer_vae_conv_generate.lua -- \
   --decode --checkpoint checkpoint/vae_conv_3d_demo \
   --input outputs/image.raw --output outputs/reconstruction.ppm
 ```
@@ -405,6 +405,24 @@ Pour reprendre un checkpoint, conserve la même topologie :
 ```
 
 Ne change pas entre deux reprises les options qui ajoutent ou retirent des couches : `conv_mode`, normalisation, skips, prior, ResBlocks, attention, dimensions ou mode d’upsampling. Le script conserve le mode sérialisé ; une valeur CLI ou `CONF.model`/`CONF.training` incompatible est refusée. Un checkpoint ancien sans ce champ reste en `2d`. Pour changer de rang, utiliser un nouveau dossier et `--resume false`.
+
+### Utiliser un index de dataset
+
+Le script accepte l’index natif produit par Annotator, directement ou via son dossier :
+
+```bash
+OMP_NUM_THREADS=10 ./run_mimir.sh --lua scripts/training/train_vae_conv.lua -- \
+  --dataset-index /chemin/mon-dataset/dataset.index.json \
+  --dataset-profile annotations
+```
+
+`--dataset-profile` est facultatif : le profil `default_profile` de l’index est alors utilisé. Le format du profil doit être `annotated_images_v1`. Les profils de texte, d’audio ou de vidéo sont refusés pour cet entraînement d’images. Les annotations JSON et masques référencés sont chargés par le loader natif, qui vérifie les tailles et empreintes des fichiers.
+
+Seul `train` est chargé pour l’entraînement ; `--dataset-split train` est accepté, `validation` et `test` sont refusés comme sources d’entraînement. Les règles habituelles de validation du modèle restent inchangées. `--dataset-root` reste utilisable pour les anciens dossiers sans index et détecte aussi un `dataset.index.json` présent dans le dossier. Ne pas combiner `--dataset-root` et `--dataset-index`.
+
+Dans la configuration JSON, les sélections correspondantes sont `dataset.index`, `dataset.profile` et `dataset.split`. Les options CLI les surchargent. `--dataset-index` nécessite un chemin ; un flag sans valeur produit une erreur explicite.
+
+Test CPU via le lanceur réel, avec un petit modèle et des données temporaires : `python3 scripts/tests/test_vae_conv_dataset_index.py`.
 
 ## 9. Vérifications après modification
 

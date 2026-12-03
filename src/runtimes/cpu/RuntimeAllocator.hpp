@@ -1,4 +1,5 @@
 #pragma once
+#include "CpuMemory.hpp"
 
 #include <vector>
 #include <string>
@@ -9,6 +10,7 @@
 #include <cstring>
 #include <sstream>
 #include <iomanip>
+#include <limits>
 #include "MemoryGuard.hpp"
 #include "DynamicTensorAllocator.hpp"
 #include "tensors.hpp"
@@ -50,20 +52,31 @@ struct TensorDescriptor {
     TensorDescriptor() = default;
     TensorDescriptor(std::vector<int> s, const std::string& dt = "float32", const std::string& n = "")
         : shape(std::move(s)), dtype(dt), name(n) {
-        size_t numel = 1;
-        for (int dim : shape) numel *= dim;
+        const size_t elements = numel();
 
         dtype_enum = Mimir::parse_dtype(dtype);
         const size_t elt = Mimir::dtype_size_bytes(dtype_enum);
         if (elt == 0) {
             throw std::runtime_error("Unsupported dtype: " + dtype);
         }
-        size_bytes = numel * elt;
+        if (elements > std::numeric_limits<size_t>::max() / elt)
+            throw std::overflow_error("TensorDescriptor: byte size overflow");
+        size_bytes = elements * elt;
     }
     
     size_t numel() const {
+        bool empty = false;
+        for (int dim : shape) {
+            if (dim < 0) throw std::invalid_argument("TensorDescriptor: negative dimension");
+            empty = empty || dim == 0;
+        }
+        if (empty) return 0;
         size_t n = 1;
-        for (int dim : shape) n *= dim;
+        for (int dim : shape) {
+            if (n > std::numeric_limits<size_t>::max() / static_cast<size_t>(dim))
+                throw std::overflow_error("TensorDescriptor: element count overflow");
+            n *= static_cast<size_t>(dim);
+        }
         return n;
     }
 };
@@ -136,7 +149,7 @@ public:
         : data_(std::move(data)), descriptor_(desc), guard_(guard) {}
     
     ~TensorHandle() {
-        if (guard_ && !data_.empty()) {
+        if (guard_) {
             guard_->releaseAllocation(descriptor_.size_bytes);
         }
     }
@@ -152,7 +165,7 @@ public:
     
     TensorHandle& operator=(TensorHandle&& other) noexcept {
         if (this != &other) {
-            if (guard_ && !data_.empty()) guard_->releaseAllocation(descriptor_.size_bytes);
+            if (guard_) guard_->releaseAllocation(descriptor_.size_bytes);
             
             data_ = std::move(other.data_);
             descriptor_ = std::move(other.descriptor_);
@@ -240,7 +253,11 @@ public:
     };
 
     RuntimeAllocator(MemoryGuard& guard, size_t max_ram_mb = 4096)
-        : memory_guard_(guard), max_ram_bytes_(max_ram_mb * 1024ULL * 1024ULL) {
+        : memory_guard_(guard), max_ram_bytes_(0) {
+        constexpr size_t megabyte = 1024u * 1024u;
+        if (max_ram_mb > std::numeric_limits<size_t>::max() / megabyte)
+            throw std::overflow_error("RuntimeAllocator: RAM cap overflow");
+        max_ram_bytes_ = max_ram_mb * megabyte;
         // IMPORTANT: ne jamais modifier la limite globale du MemoryGuard ici.
         // Le RuntimeAllocator doit respecter la limite déjà configurée ailleurs (Lua/config).
         // max_ram_bytes_ sert uniquement de cap local optionnel.
@@ -262,7 +279,7 @@ public:
         }
 
         // Cap local optionnel (sans toucher à la limite MemoryGuard)
-        if (max_ram_bytes_ > 0 && (memory_guard_.getCurrentBytes() + desc.size_bytes) > max_ram_bytes_) {
+        if (max_ram_bytes_ > 0 && desc.size_bytes > max_ram_bytes_ - std::min(max_ram_bytes_, memory_guard_.getCurrentBytes())) {
             throw std::runtime_error(
                 "RuntimeAllocator: Cannot allocate tensor '" + name + "' (" +
                 std::to_string(desc.size_bytes / (1024*1024)) + " MB) - " +
@@ -283,14 +300,17 @@ public:
             );
         }
         
-        // Allouer (comptabilisé par MemoryGuard via reserve)
-        std::vector<float> data(desc.numel(), 0.0f);
-        
-        // Tracking (optionnel, debug)
-        total_allocated_bytes_ += desc.size_bytes;
-        num_allocations_++;
-        
-        return TensorHandle(std::move(data), desc, &memory_guard_);
+        try {
+            std::vector<float> data(desc.numel(), 0.0f);
+            Mimir::CpuMemory::advise(data.data(),desc.size_bytes);
+            TensorHandle result(std::move(data), desc, &memory_guard_);
+            total_allocated_bytes_ += desc.size_bytes;
+            num_allocations_++;
+            return result;
+        } catch (...) {
+            memory_guard_.releaseAllocation(desc.size_bytes);
+            throw;
+        }
     }
 
     // Allocation d'un tensor raw (bytes) pour tous dtypes.
@@ -300,7 +320,7 @@ public:
         TensorDescriptor desc(shape, dtype, name);
 
         // Cap local optionnel (sans toucher à la limite MemoryGuard)
-        if (max_ram_bytes_ > 0 && (memory_guard_.getCurrentBytes() + desc.size_bytes) > max_ram_bytes_) {
+        if (max_ram_bytes_ > 0 && desc.size_bytes > max_ram_bytes_ - std::min(max_ram_bytes_, memory_guard_.getCurrentBytes())) {
             throw std::runtime_error(
                 "RuntimeAllocator: Cannot allocate raw tensor '" + name + "' (" +
                 std::to_string(desc.size_bytes / (1024*1024)) + " MB) - would exceed local RAM cap"
@@ -314,13 +334,17 @@ public:
             );
         }
 
-        auto mem = std::unique_ptr<uint8_t[]>(new uint8_t[desc.size_bytes]);
-        std::memset(mem.get(), 0, desc.size_bytes);
-
-        total_allocated_bytes_ += desc.size_bytes;
-        num_allocations_++;
-
-        return RawTensorHandle(std::move(mem), desc, &memory_guard_);
+        try {
+            auto mem = std::unique_ptr<uint8_t[]>(new uint8_t[desc.size_bytes]);
+            std::memset(mem.get(), 0, desc.size_bytes);
+            RawTensorHandle result(std::move(mem), desc, &memory_guard_);
+            total_allocated_bytes_ += desc.size_bytes;
+            num_allocations_++;
+            return result;
+        } catch (...) {
+            memory_guard_.releaseAllocation(desc.size_bytes);
+            throw;
+        }
     }
     
     // Allocation d'un buffer brut (pour calculs temporaires)
@@ -337,7 +361,7 @@ public:
 private:
     BufferHandle allocate_buffer_impl(size_t bytes, const std::string& tag, bool zero) {
         // Cap local optionnel (sans toucher à la limite MemoryGuard)
-        if (max_ram_bytes_ > 0 && (memory_guard_.getCurrentBytes() + bytes) > max_ram_bytes_) {
+        if (max_ram_bytes_ > 0 && bytes > max_ram_bytes_ - std::min(max_ram_bytes_, memory_guard_.getCurrentBytes())) {
             throw std::runtime_error(
                 "RuntimeAllocator: Cannot allocate buffer '" + tag + "' (" +
                 std::to_string(bytes / (1024*1024)) + " MB) - " +
@@ -360,7 +384,8 @@ private:
             // Byte-sized requests also need enough float storage for their tail.
             auto storage = std::unique_ptr<float[]>(
                 new float[bytes / sizeof(float) + (bytes % sizeof(float) != 0)]);
-            if (zero) std::memset(storage.get(), 0, bytes);
+            Mimir::CpuMemory::advise(storage.get(),bytes);
+            if (zero) Mimir::CpuMemory::zero(storage.get(),bytes);
             BufferHandle result(storage.get(), bytes, tag, &memory_guard_);
             storage.release();
             total_allocated_bytes_ += bytes;

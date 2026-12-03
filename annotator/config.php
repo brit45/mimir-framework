@@ -54,7 +54,7 @@ function image_path(string $relative): string
     if ($relative === '' || str_contains($relative, '\\') || str_starts_with($relative, '/') || in_array('..', explode('/', $relative), true)) fail('Chemin interdit.', 403);
     $lexical = $r . '/' . $relative;
     $real = realpath($lexical);
-    if (!$real || !inside($real, $r) || !is_file($real) || !in_array(strtolower(pathinfo($lexical, PATHINFO_EXTENSION)), ['jpg', 'jpeg', 'png', 'webp', 'bmp'], true)) fail('Image inaccessible.', 404);
+    if (!$real || !inside($real, $r) || !is_file($real) || !in_array(strtolower(pathinfo($lexical, PATHINFO_EXTENSION)), media_extensions(), true)) fail('Image inaccessible.', 404);
     $parent = realpath(dirname($lexical));
     if (!$parent || !inside($parent . '/', $r)) fail('Dossier interdit.', 403);
     return $lexical;
@@ -69,7 +69,7 @@ function sidecar(string $image): string
     if (!isset($stems[$directory])) {
         $stems[$directory] = [];
         foreach (new DirectoryIterator($directory) as $entry) {
-            if ($entry->isFile() && in_array(strtolower($entry->getExtension()), ['jpg', 'jpeg', 'png', 'webp', 'bmp'], true)) {
+            if ($entry->isFile() && in_array(strtolower($entry->getExtension()), media_extensions(), true)) {
                 $stem = pathinfo($entry->getFilename(), PATHINFO_FILENAME);
                 $stems[$directory][$stem] = ($stems[$directory][$stem] ?? 0) + 1;
             }
@@ -168,6 +168,7 @@ function blank_annotation(string $image): array
         'relations' => [],
         'lighting' => ['description' => '', 'source' => '', 'target' => ''],
         'composition' => ['description' => ''],
+        'character' => ['species' => '', 'locomotion_category' => '', 'anatomy' => ''],
         'quality' => ['caption_verified' => false, 'relations_verified' => false]
     ];
 }
@@ -261,8 +262,19 @@ function sync_composer_boxes(array $annotation): array
 }
 function validate_annotation(array $a, string $image): void
 {
+    validate_media_annotation($a, $image);
     if (($a['image'] ?? null) !== basename($image)) fail('Nom de l’image incompatible.');
-    if (!is_string($a['captions']['primary'] ?? null) || trim($a['captions']['primary']) === '') fail('Une description naturelle principale est requise.');
+    if (!is_string($a['captions']['primary'] ?? null)) fail('La description principale doit être un texte, éventuellement vide.');
+    if (array_key_exists('identity', $a) && (
+        !is_array($a['identity']) || !is_string($a['identity']['name'] ?? null) || trim($a['identity']['name']) === '' ||
+        (array_key_exists('work', $a['identity']) && !is_string($a['identity']['work']))
+    )) fail('Identification invalide : indiquez un nom reconnu et une œuvre ou un contexte textuel.');
+    if (array_key_exists('character', $a) && (
+        !is_array($a['character']) ||
+        (array_key_exists('species', $a['character']) && !is_string($a['character']['species'])) ||
+        (array_key_exists('locomotion_category', $a['character']) && !is_string($a['character']['locomotion_category'])) ||
+        (array_key_exists('anatomy', $a['character']) && !is_string($a['character']['anatomy']))
+    )) fail('Description du personnage invalide.');
     foreach (['entities', 'attributes', 'relations'] as $key) if (!isset($a[$key]) || !is_array($a[$key]) || !array_is_list($a[$key])) fail('Liste invalide : ' . $key);
     if (!is_array($a['captions']['alternatives'] ?? null) || !array_is_list($a['captions']['alternatives'])) fail('Alternatives invalides.');
     foreach ($a['captions']['alternatives'] as $v) if (!is_string($v)) fail('Alternative invalide.');
@@ -278,11 +290,24 @@ function validate_annotation(array $a, string $image): void
                 if (!is_array($point) || !is_string($point['name'] ?? null) || trim($point['name']) === '' || isset($names[$point['name']])) fail('Nom de point vide ou dupliqué.');
                 $names[$point['name']] = true;
                 if (array_key_exists('role', $point) && !in_array($point['role'], ['point', 'tête', 'support', 'saisie', 'articulation majeure', 'détail facial'], true)) fail('Nature de point invalide.');
+                if (array_key_exists('facial_feature', $point) && !in_array($point['facial_feature'], ['eye_left','eye_right','nose','mouth','ear_left','ear_right'], true)) fail('Repère facial invalide.');
                 if (!array_key_exists('position', $point)) fail('Position de point manquante.');
                 if ($point['position'] !== null) {
                     $pos = $point['position'];
                     if (!is_array($pos) || !array_is_list($pos) || count($pos) !== 2) fail('Position de point invalide.');
                     foreach ($pos as $n) if ((!is_int($n) && !is_float($n)) || !is_finite((float)$n) || $n < 0 || $n > 1) fail('Point hors de [0,1].');
+                }
+                if (array_key_exists('marker', $point) && !in_array($point['marker'], ['point','hand','foot'], true)) fail('Marquage de point invalide.');
+                if (array_key_exists('stance', $point) && !in_array($point['stance'], ['digitigrade','plantigrade','unguligrade'], true)) fail('Type d’appui invalide.');
+                if (array_key_exists('direction', $point)) {
+                    $direction = $point['direction'];
+                    if ($point['position'] === null || !is_array($direction)) fail('Direction sans point placé ou invalide.');
+                    foreach (['from','to'] as $endpoint) {
+                        $pos = $direction[$endpoint] ?? null;
+                        if (!is_array($pos) || !array_is_list($pos) || count($pos) !== 2) fail('Extrémité de direction invalide.');
+                        foreach ($pos as $n) if ((!is_int($n) && !is_float($n)) || !is_finite((float)$n) || $n < 0 || $n > 1) fail('Direction hors de [0,1].');
+                    }
+                    if ($direction['from'] == $direction['to']) fail('Les extrémités de la direction doivent être distinctes.');
                 }
                 if (isset($point['parent']) && !is_string($point['parent'])) fail('Liaison de squelette invalide.');
             }
@@ -366,3 +391,7 @@ function api(callable $fn): void
         respond(['error' => $e->getMessage()]);
     }
 }
+
+require_once __DIR__ . '/media.php';
+require_once __DIR__ . '/composition.php';
+require_once __DIR__ . '/dataset_index.php';

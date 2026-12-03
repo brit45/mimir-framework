@@ -1,3 +1,4 @@
+#include "runtimes/cuda/CudaHybridAttentionOps.cuh"
 #include "runtimes/GpuPointwiseFusion.hpp"
 #include "runtimes/optimizers/OptimizerDispatch.hpp"
 #include "../ops_sequence_constant.hpp"
@@ -194,8 +195,8 @@ __global__ static void cuda_binary_kernel(const float* a, const float* b, float*
             out[i] = a[i] * b[i];
             break;
         case static_cast<int>(CudaBinaryOp::Divide): {
-            const float d = b[i];
-            out[i] = (fabsf(d) > 1e-12f) ? (a[i] / d) : 0.0f;
+            const float d = fabsf(b[i]) < 1e-8f ? (b[i] >= 0.f ? 1e-8f : -1e-8f) : b[i];
+            out[i] = a[i] / d;
             break;
         }
         default:
@@ -310,6 +311,10 @@ __global__ static void cuda_unary_backward_kernel(
             const float x3 = x2 * x;
             const float u = c * (x + 0.044715f * x3);
             const float t = tanhf(u);
+            // In the saturated FP32 tails the tanh derivative is exactly zero.
+            // Avoid forming 0 * inf when x*x has overflowed for a finite input.
+            if (t == 1.0f) { d = 1.0f; break; }
+            if (t == -1.0f) { d = 0.0f; break; }
             const float sech2 = 1.0f - t * t;
             const float du = c * (1.0f + 0.134145f * x2);
             d = 0.5f * (1.0f + t) + 0.5f * x * sech2 * du;
@@ -356,7 +361,7 @@ __global__ static void cuda_binary_backward_kernel(
     const float av = a[i];
     const float bv = b[i];
     const float go = grad_out[i];
-    constexpr float kEps = 1e-12f;
+    constexpr float kEps = 1e-8f;
 
     switch (op) {
         case static_cast<int>(CudaBinaryOp::Add):
@@ -372,13 +377,10 @@ __global__ static void cuda_binary_backward_kernel(
             grad_b[i] = go * av;
             break;
         case static_cast<int>(CudaBinaryOp::Divide): {
-            if (fabsf(bv) > kEps) {
-                grad_a[i] = go / bv;
-                grad_b[i] = -go * av / (bv * bv);
-            } else {
-                grad_a[i] = 0.0f;
-                grad_b[i] = 0.0f;
-            }
+            const bool clamped = fabsf(bv) < kEps;
+            const float d = clamped ? (bv >= 0.f ? kEps : -kEps) : bv;
+            grad_a[i] = go / d;
+            grad_b[i] = clamped ? 0.f : -(go * (av / d)) / d;
             break;
         }
         default:
@@ -581,6 +583,14 @@ bool CudaRuntime::supportsBackwardLayerType(const LayerType type) const {
 }
 
 RuntimeCapabilityLevel CudaRuntime::queryForwardCapability(const LayerType type) const {
+    if(RuntimeHybridAttention::supported(type)){
+#if defined(ENABLE_CUDA) && defined(__CUDACC__)
+        return config_.disabled?RuntimeCapabilityLevel::Unsupported:RuntimeCapabilityLevel::Native;
+#else
+        return RuntimeCapabilityLevel::Unsupported;
+#endif
+    }
+
     if (!supportsForwardLayerType(type)) return RuntimeCapabilityLevel::Unsupported;
 #ifndef ENABLE_CUDA
     return RuntimeCapabilityLevel::HostFallback;
@@ -627,6 +637,14 @@ RuntimeCapabilityLevel CudaRuntime::queryForwardCapability(const LayerType type)
 }
 
 RuntimeCapabilityLevel CudaRuntime::queryBackwardCapability(const LayerType type) const {
+    if(RuntimeHybridAttention::supported(type)){
+#if defined(ENABLE_CUDA) && defined(__CUDACC__)
+        return config_.disabled?RuntimeCapabilityLevel::Unsupported:RuntimeCapabilityLevel::Native;
+#else
+        return RuntimeCapabilityLevel::Unsupported;
+#endif
+    }
+
     if (!supportsBackwardLayerType(type)) return RuntimeCapabilityLevel::Unsupported;
 #ifndef ENABLE_CUDA
     return RuntimeCapabilityLevel::HostFallback;
@@ -674,6 +692,10 @@ RuntimeCapabilityLevel CudaRuntime::queryForwardOperationCapability(
     const std::vector<const std::vector<float>*>& inputs,
     bool training
 ) const {
+    if(RuntimeHybridAttention::supported(layer.type_enum))return !config_.disabled && config_.attention_enabled &&
+        runtimeCapabilityIsNative(queryForwardCapability(layer.type_enum)) && RuntimeHybridGpu::fits(layer,inputs,false)
+        ?RuntimeCapabilityLevel::Native:RuntimeCapabilityLevel::Unsupported;
+
     if(layer.type_enum==LayerType::Constant && SequenceConstant::enabled(layer))return RuntimeCapabilityLevel::HostFallback;
     if(layer.type_enum==LayerType::NMS){
         if(config_.disabled || inputs.size()<2 || !inputs[0] || !inputs[1] || inputs[0]->size()%4 || inputs[0]->size()>INT_MAX || inputs[1]->size()>(1U<<24) || inputs[1]->size()!=inputs[0]->size()/4 ||
@@ -715,7 +737,7 @@ RuntimeCapabilityLevel CudaRuntime::queryForwardOperationCapability(
     if(layer.type_enum==LayerType::LayerNorm || layer.type_enum==LayerType::RMSNorm){
         const size_t n=inputs[0]->size(),width=layer.in_features>0?static_cast<size_t>(layer.in_features):n;
         if(!config_.norm_enabled || !Mimir::Planning::ExecutionPolicy::runtimeWorkAllowed(n,config_.norm_min_elements) || !width || n%width ||
-            (layer.affine && (!layer.getWeights() || layer.getWeightsSize()<width*(layer.type_enum==LayerType::LayerNorm && layer.use_bias?2ULL:1ULL))) || !(layer.eps>0.f) || (layer.type_enum==LayerType::RMSNorm && layer.in_features<=0 && (layer.embed_dim>0 || !layer.shape.empty() || !layer.target_shape.empty())))return RuntimeCapabilityLevel::Unsupported;
+            (layer.affine && (!layer.getWeights() || layer.getWeightsSize()<width*(layer.type_enum==LayerType::LayerNorm && layer.use_bias?2ULL:1ULL))) || !std::isfinite(layer.eps) || !(layer.eps>0.f) || (layer.type_enum==LayerType::RMSNorm && layer.in_features<=0 && (layer.embed_dim>0 || !layer.shape.empty() || !layer.target_shape.empty())))return RuntimeCapabilityLevel::Unsupported;
         return queryForwardCapability(layer.type_enum);
     }
     if(CudaOperationGeometry::poolType(layer.type_enum)) {
@@ -765,7 +787,7 @@ bool cuda_axis_geometry(const std::vector<float>& x, const Layer& layer, int& si
     return size>0 && static_cast<long long>(size)*inner<=INT_MAX && x.size()%(static_cast<size_t>(size)*inner)==0;
 }
 bool cuda_accumulate_parameters(Layer& layer,const std::vector<float>& weights,const std::vector<float>& bias){
-    return RuntimeGradientCommit::parameters(layer,weights,bias);
+    return RuntimeGradientCommit::parameters(layer,weights,bias,false,weights.size());
 }
 #endif
 }
@@ -773,6 +795,10 @@ bool cuda_accumulate_parameters(Layer& layer,const std::vector<float>& weights,c
 RuntimeCapabilityLevel CudaRuntime::queryBackwardOperationCapability(
     const Layer& layer, const std::vector<const std::vector<float>*>& inputs,
     const std::vector<const std::vector<float>*>& grad_outputs, bool training) const {
+    if(RuntimeHybridAttention::supported(layer.type_enum))return grad_outputs.size()==1 && grad_outputs[0] &&
+        runtimeCapabilityIsNative(queryForwardOperationCapability(layer,inputs,training)) && RuntimeHybridGpu::fits(layer,inputs,true) &&
+        grad_outputs[0]->size()==inputs[0]->size()?RuntimeCapabilityLevel::Native:RuntimeCapabilityLevel::Unsupported;
+
     if(layer.type_enum==LayerType::Constant && SequenceConstant::enabled(layer))return RuntimeCapabilityLevel::HostFallback;
     if(layer.type_enum==LayerType::NMS){
         return inputs.size()>=2 && inputs.size()<=3 && grad_outputs.size()==1 && grad_outputs[0] &&
@@ -805,7 +831,6 @@ RuntimeCapabilityLevel CudaRuntime::queryBackwardOperationCapability(
         CudaOperationGeometry::Projection g;return !config_.disabled && g.valid(layer,inputs) && grad_outputs.size()==1 && grad_outputs[0]->size()==g.output?queryBackwardCapability(layer.type_enum):RuntimeCapabilityLevel::Unsupported;
     }
     if(CudaOperationGeometry::poolType(layer.type_enum)) {
-        if(layer.type_enum==LayerType::MaxPool2d && (layer.get_kernel_w()!=layer.get_kernel_h() || layer.get_stride_w()!=layer.get_stride_h() || layer.get_pad_w()!=layer.get_pad_h()))return RuntimeCapabilityLevel::Unsupported;
         CudaOperationGeometry::Pool g;return !config_.disabled && g.valid(layer,inputs[0]->size()) && grad_outputs.size()==1 && grad_outputs[0]->size()==g.outputSize()?queryBackwardCapability(layer.type_enum):RuntimeCapabilityLevel::Unsupported;
     }
     if(CudaOperationGeometry::movementType(layer.type_enum)) {
@@ -964,6 +989,14 @@ bool CudaRuntime::forwardLayer(
     if (!isInitialized()) return false;
     if (config_.disabled) return false;
     if (!supportsForwardLayerType(layer.type_enum)) return false;
+#if defined(ENABLE_CUDA) && defined(__CUDACC__)
+    if(RuntimeHybridAttention::supported(layer.type_enum)){
+        if(!runtimeCapabilityIsNative(queryForwardOperationCapability(layer,inputs,training)))return false;
+        RuntimeHybridGpu::CudaDriver driver(config_.device_index);std::vector<float> y;
+        if(!RuntimeHybridGpu::execute(driver,layer,*inputs[0],y))return false;
+        outputs={std::move(y)};return true;
+    }
+#endif
 
 #ifdef ENABLE_CUDA
     if(layer.type_enum==LayerType::NMS){
@@ -1382,6 +1415,15 @@ bool CudaRuntime::backwardLayer(
     if (!isInitialized()) return false;
     if (config_.disabled) return false;
     if (!supportsBackwardLayerType(layer.type_enum)) return false;
+#if defined(ENABLE_CUDA) && defined(__CUDACC__)
+    if(RuntimeHybridAttention::supported(layer.type_enum)){
+        if(!runtimeCapabilityIsNative(queryBackwardOperationCapability(layer,inputs,grad_outputs,training)))return false;
+        RuntimeHybridGpu::CudaDriver driver(config_.device_index);std::vector<float> y,dx,dw;
+        if(!RuntimeHybridGpu::execute(driver,layer,*inputs[0],y,grad_outputs[0],&dx,&dw) ||
+           !RuntimeGradientCommit::parameters(layer,dw,{}))return false;
+        grad_inputs={std::move(dx)};return true;
+    }
+#endif
 #ifdef ENABLE_CUDA
     if (!impl_ || !impl_->handle) return false;
     if (inputs.empty() || !inputs[0] || grad_outputs.empty() || !grad_outputs[0]) return false;
@@ -1402,7 +1444,9 @@ bool CudaRuntime::backwardLayer(
         if(!runtimeCapabilityIsNative(queryBackwardOperationCapability(layer,inputs,grad_outputs,training)))return false;
         CudaOperationGeometry::Attention g;g.valid(layer,inputs,true);std::vector<float> dw;std::vector<std::vector<float>> gi;
         if(!CudaNativeOps::attention(inputs,gi,layer,g,grad_outputs[0],&dw,impl_->handle))return false;
-        if(!RuntimeGradientCommit::finite(gi) || !cuda_accumulate_parameters(layer,dw,{}))return false;
+        std::vector<float> db;
+        if(g.obias>=0)db.assign(dw.begin()+g.obias,dw.begin()+g.obias+g.ed);
+        if(!RuntimeGradientCommit::finite(gi) || !RuntimeGradientCommit::parameters(layer,dw,db,true))return false;
         grad_inputs=std::move(gi);
         return true;
     }

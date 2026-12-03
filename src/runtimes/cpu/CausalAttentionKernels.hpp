@@ -1,9 +1,15 @@
 #pragma once
+#include <limits>
 
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include <vector>
+#include "SimdDispatch.hpp"
+#include "Planning/ExecutionPolicy.hpp"
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 
 namespace CausalAttentionOps {
 
@@ -34,6 +40,8 @@ inline bool run(const std::vector<float>& x, const std::vector<float>& dy,
     if (seq <= 0 || model <= 0 || q_heads <= 0 || kv_heads <= 0 ||
         model % q_heads != 0 || q_heads % kv_heads != 0 ||
         x.size() != static_cast<size_t>(seq * model)) return false;
+    const int workers = Mimir::Planning::ExecutionPolicy::cpuWorkers(
+        static_cast<size_t>(seq) * model);
     const bool backward = dx != nullptr;
     if (backward && dy.size() != x.size()) return false;
     const int hd = model / q_heads;
@@ -51,12 +59,9 @@ inline bool run(const std::vector<float>& x, const std::vector<float>& dy,
 
     auto project = [&](const float* w, int out_dim, std::vector<float>& out) {
         out.assign(static_cast<size_t>(seq) * out_dim, 0.0f);
-        for (int t = 0; t < seq; ++t)
-            for (int o = 0; o < out_dim; ++o)
-                for (int i = 0; i < model; ++i)
-                    out[static_cast<size_t>(t) * out_dim + o] +=
-                        x[static_cast<size_t>(t) * model + i] *
-                        w[static_cast<size_t>(o) * model + i];
+        RuntimeSimd::matmulTranspose(out.data(), x.data(), w,
+            seq, out_dim, model, false,
+            workers);
     };
     std::vector<float> q, k, v;
     project(Wq, model, q); project(Wk, kv_dim, k); project(Wv, kv_dim, v);
@@ -68,12 +73,15 @@ inline bool run(const std::vector<float>& x, const std::vector<float>& dy,
     const float scale = 1.0f / std::sqrt(static_cast<float>(hd));
     std::vector<float> probs(static_cast<size_t>(q_heads) * seq * seq, 0.0f);
     std::vector<float> context(static_cast<size_t>(seq) * model, 0.0f);
+#ifdef _OPENMP
+    #pragma omp parallel for schedule(static) num_threads(workers) if(workers > 1)
+#endif
     for (int h = 0; h < q_heads; ++h) {
         const int kh = h / (q_heads / kv_heads);
         for (int i = 0; i < seq; ++i) {
-            float max_score = -1e30f;
+            float max_score = -std::numeric_limits<float>::infinity();
             for (int j = 0; j < seq; ++j) {
-                float score = -1e9f;
+                float score = -std::numeric_limits<float>::infinity();
                 if (!causal || j <= i) {
                     score = 0.0f;
                     for (int d = 0; d < hd; ++d)
@@ -101,51 +109,50 @@ inline bool run(const std::vector<float>& x, const std::vector<float>& dy,
         }
     }
     output.assign(static_cast<size_t>(seq) * model, 0.0f);
-    for (int t = 0; t < seq; ++t)
-        for (int o = 0; o < model; ++o)
-            for (int i = 0; i < model; ++i)
-                output[static_cast<size_t>(t) * model + o] +=
-                    context[static_cast<size_t>(t) * model + i] *
-                    Wo[static_cast<size_t>(o) * model + i];
+    RuntimeSimd::matmulTranspose(output.data(), context.data(), Wo,
+        seq, model, model, false,
+        workers);
     if (!backward) return true;
 
     std::vector<float> dc(context.size(), 0.0f), dq(q.size(), 0.0f);
     std::vector<float> dk(k.size(), 0.0f), dv(v.size(), 0.0f);
-    for (int t = 0; t < seq; ++t) for (int o = 0; o < model; ++o) {
-        const float g = dy[static_cast<size_t>(t) * model + o];
-        for (int i = 0; i < model; ++i) {
-            dWo[static_cast<size_t>(o) * model + i] +=
-                g * context[static_cast<size_t>(t) * model + i];
-            dc[static_cast<size_t>(t) * model + i] +=
-                g * Wo[static_cast<size_t>(o) * model + i];
-        }
-    }
-    for (int h = 0; h < q_heads; ++h) {
-        const int kh = h / (q_heads / kv_heads);
-        std::vector<float> dp(static_cast<size_t>(seq) * seq, 0.0f);
-        for (int i = 0; i < seq; ++i) for (int j = 0; j < seq; ++j) {
-            for (int d = 0; d < hd; ++d) {
-                const float g = dc[(i * q_heads + h) * hd + d];
-                dp[static_cast<size_t>(i) * seq + j] +=
-                    g * v[(j * kv_heads + kh) * hd + d];
-                dv[(j * kv_heads + kh) * hd + d] +=
-                    probs[(static_cast<size_t>(h) * seq + i) * seq + j] * g;
-            }
-        }
-        for (int i = 0; i < seq; ++i) {
-            float dot = 0.0f;
-            for (int j = 0; j < seq; ++j)
-                dot += dp[static_cast<size_t>(i) * seq + j] *
-                       probs[(static_cast<size_t>(h) * seq + i) * seq + j];
-            for (int j = 0; j < seq; ++j) {
-                if (causal && j > i) continue;
-                const float ds = (dp[static_cast<size_t>(i) * seq + j] - dot) *
-                    probs[(static_cast<size_t>(h) * seq + i) * seq + j] * scale;
+    // Keep each reduction in its original order, including accumulated dW.
+    RuntimeSimd::matmulStridedContinue(dWo, dy.data(), context.data(),
+        model, model, seq, 1, model, model, 1, model, false, workers);
+    RuntimeSimd::matmulStrided(dc.data(), dy.data(), Wo,
+        seq, model, model, model, 1, model, 1, model, false, false, workers);
+    // GQA heads sharing K/V must accumulate in their original order. Different
+    // KV groups own disjoint gradients and can run concurrently.
+#ifdef _OPENMP
+    #pragma omp parallel for schedule(static) num_threads(workers) if(workers > 1)
+#endif
+    for (int kh = 0; kh < kv_heads; ++kh) {
+        for (int h = kh * (q_heads / kv_heads); h < (kh + 1) * (q_heads / kv_heads); ++h) {
+            std::vector<float> dp(static_cast<size_t>(seq) * seq, 0.0f);
+            for (int i = 0; i < seq; ++i) for (int j = 0; j < seq; ++j) {
                 for (int d = 0; d < hd; ++d) {
-                    dq[(i * q_heads + h) * hd + d] +=
-                        ds * k[(j * kv_heads + kh) * hd + d];
-                    dk[(j * kv_heads + kh) * hd + d] +=
-                        ds * q[(i * q_heads + h) * hd + d];
+                    const float g = dc[(i * q_heads + h) * hd + d];
+                    dp[static_cast<size_t>(i) * seq + j] +=
+                        g * v[(j * kv_heads + kh) * hd + d];
+                    dv[(j * kv_heads + kh) * hd + d] +=
+                        probs[(static_cast<size_t>(h) * seq + i) * seq + j] * g;
+                }
+            }
+            for (int i = 0; i < seq; ++i) {
+                float dot = 0.0f;
+                for (int j = 0; j < seq; ++j)
+                    dot += dp[static_cast<size_t>(i) * seq + j] *
+                           probs[(static_cast<size_t>(h) * seq + i) * seq + j];
+                for (int j = 0; j < seq; ++j) {
+                    if (causal && j > i) continue;
+                    const float ds = (dp[static_cast<size_t>(i) * seq + j] - dot) *
+                        probs[(static_cast<size_t>(h) * seq + i) * seq + j] * scale;
+                    for (int d = 0; d < hd; ++d) {
+                        dq[(i * q_heads + h) * hd + d] +=
+                            ds * k[(j * kv_heads + kh) * hd + d];
+                        dk[(j * kv_heads + kh) * hd + d] +=
+                            ds * q[(i * q_heads + h) * hd + d];
+                    }
                 }
             }
         }
@@ -157,15 +164,10 @@ inline bool run(const std::vector<float>& x, const std::vector<float>& dy,
     dx->assign(x.size(), 0.0f);
     auto projection_backward = [&](const std::vector<float>& grad, const float* w,
                                    float* dw, int out_dim) {
-        for (int t = 0; t < seq; ++t) for (int o = 0; o < out_dim; ++o) {
-            const float g = grad[static_cast<size_t>(t) * out_dim + o];
-            for (int i = 0; i < model; ++i) {
-                dw[static_cast<size_t>(o) * model + i] +=
-                    g * x[static_cast<size_t>(t) * model + i];
-                (*dx)[static_cast<size_t>(t) * model + i] +=
-                    g * w[static_cast<size_t>(o) * model + i];
-            }
-        }
+        RuntimeSimd::matmulStridedContinue(dw, grad.data(), x.data(),
+            out_dim, model, seq, 1, out_dim, model, 1, model, false, workers);
+        RuntimeSimd::matmulStridedContinue(dx->data(), grad.data(), w,
+            seq, model, out_dim, out_dim, 1, model, 1, model, false, workers);
     };
     projection_backward(dq, Wq, dWq, model);
     projection_backward(dk, Wk, dWk, kv_dim);

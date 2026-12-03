@@ -1,0 +1,86 @@
+[
+  {
+    "id": "rl_free_longitude",
+    "split": "train",
+    "prompt": "La longitude repère une position à l’est ou à l’ouest du méridien de",
+    "reference": " Greenwich.",
+    "source": "complements/connaissances-fr/train.txt : La latitude et la longitude"
+  },
+  {
+    "id": "rl_free_latitude_poles",
+    "split": "train",
+    "prompt": "La latitude est mesurée au nord ou au sud de",
+    "reference": " l’équateur.",
+    "source": "complements/connaissances-fr/train.txt : La latitude et la longitude"
+  },
+  {
+    "id": "rl_free_carte_legende",
+    "split": "train",
+    "prompt": "Sur une carte, les symboles sont expliqués par",
+    "reference": " la légende.",
+    "source": "complements/connaissances-fr/train.txt : Lire une carte"
+  },
+  {
+    "id": "rl_free_sahara",
+    "split": "train",
+    "prompt": "Le Sahara est un désert situé en",
+    "reference": " Afrique du Nord.",
+    "source": "complements/connaissances-fr/train.txt : Les déserts"
+  },
+  {
+    "id": "rl_free_antarctique",
+    "split": "train",
+    "prompt": "L’Antarctique offre un exemple de désert",
+    "reference": " froid.",
+    "source": "complements/connaissances-fr/train.txt : Les déserts"
+  },
+  {
+    "id": "rl_free_ile",
+    "split": "train",
+    "prompt": "Une terre entièrement entourée d’eau est",
+    "reference": " une île.",
+    "source": "complements/connaissances-fr/train.txt : Les îles et les archipels"
+  },
+  {
+    "id": "rl_free_affluent",
+    "split": "train",
+    "prompt": "Un cours d’eau qui rejoint un autre cours d’eau est un",
+    "reference": " affluent.",
+    "source": "complements/connaissances-fr/train.txt : Les fleuves et leurs bassins"
+  },
+  {
+    "id": "rl_free_bassins",
+    "split": "train",
+    "prompt": "Les lignes de partage des eaux séparent les",
+    "reference": " bassins versants.",
+    "source": "complements/connaissances-fr/train.txt : Les fleuves et leurs bassins"
+  },
+  {
+    "id": "rl_free_densite_nouvelle",
+    "split": "train",
+    "prompt": "La densité vaut habitants divisés par km². Avec 90 habitants sur 3 km², elle vaut",
+    "reference": " 30 habitants par km².",
+    "source": "Application éditoriale de La densité de population, split train"
+  },
+  {
+    "id": "rl_free_echelle_nouvelle",
+    "split": "train",
+    "prompt": "Une carte représente 1 km par centimètre. Une distance de 6 cm correspond à",
+    "reference": " 6 km.",
+    "source": "Application éditoriale de Lire une carte, split train"
+  },
+  {
+    "id": "rl_free_addition_nouvelle",
+    "split": "train",
+    "prompt": "En C, + additionne deux nombres. Avec a = 6 et b = 2, a + b vaut",
+    "reference": " 8.",
+    "source": "Application éditoriale de docs/c-language/addition-plus.md, split train"
+  },
+  {
+    "id": "rl_free_vecteur",
+    "split": "train",
+    "prompt": "Un déplacement peut être représenté mathématiquement par",
+    "reference": " un vecteur.",
+    "source": "train/fr-00001.txt : Algèbre linéaire"
+  }
+]

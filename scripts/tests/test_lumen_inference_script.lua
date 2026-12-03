@@ -58,7 +58,7 @@ local function run(mode)
     local data=""
     return {write=function(_,value) data=data..value end,close=function() files[path]=data end}
   end
-  local ok,err=xpcall(function() original_dofile(ROOTWORK.."/scripts/inferences/lumen_text2img.lua") end,debug.traceback)
+  local ok,err=xpcall(function() original_dofile(ROOTWORK.."/scripts/inferences/lumen_text2img_generate.lua") end,debug.traceback)
   dofile=original_dofile;io.open=original_open
   assert(ok,err)
   if mode=="cancel" then

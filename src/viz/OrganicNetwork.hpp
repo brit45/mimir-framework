@@ -46,7 +46,7 @@ inline OrganicNetworkScene buildOrganicNetworkScene(const LatentSpaceProjection&
         if(coefficient>=projection.live_weight_coefficients.size())return 0.f;
         const auto& c=projection.live_weight_coefficients[coefficient];
         return c.has_delta && std::isfinite(c.value) && std::isfinite(c.delta)
-            ? float(std::sqrt(std::abs(c.delta)/max_delta)) : 0.f;
+            ? float(std::abs(c.delta)/max_delta) : 0.f;
     };
     for(const auto& link:projection.live_weight_links) {
         if(link.source>=result.plasticity.size() || link.target>=result.plasticity.size())continue;

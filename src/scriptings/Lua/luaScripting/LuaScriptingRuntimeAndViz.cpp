@@ -1,8 +1,10 @@
 #include "runtimes/tpu/TpuRuntime.hpp"
 #include "runtimes/DistributedRuntime.hpp"
 #include "runtimes/fpga/FpgaSession.hpp"
+#include "runtimes/fpga/FpgaRuntime.hpp"
 #include "LuaScripting.hpp"
 #include "Models/Registry/ModelArchitectures.hpp"
+#include "Models/NLP/VAETextModel.hpp"
 #include "Serialization/Serialization.hpp"
 #include "Serialization/DebugJsonDump.hpp"
 #include "Serialization/LayerMetadata.hpp"
@@ -235,6 +237,11 @@ int LuaScripting::lua_getModelLayers(lua_State* L) {
         lua_pushinteger(L, la.seq_len);       lua_setfield(L, -2, "seq_len");
         lua_pushinteger(L, la.embed_dim);     lua_setfield(L, -2, "embed_dim");
         lua_pushinteger(L, la.num_heads);     lua_setfield(L, -2, "num_heads");
+        lua_pushinteger(L, la.num_kv_heads);  lua_setfield(L, -2, "num_kv_heads");
+        lua_pushinteger(L, la.padding_idx);   lua_setfield(L, -2, "padding_idx");
+        lua_pushnumber(L, la.rope_theta);     lua_setfield(L, -2, "rope_theta");
+        lua_pushboolean(L, la.affine);        lua_setfield(L, -2, "affine");
+        lua_pushstring(L, la.shared_weights_from.c_str()); lua_setfield(L, -2, "shared_weights_from");
         lua_pushinteger(L, la.vocab_size);    lua_setfield(L, -2, "vocab_size");
         lua_pushinteger(L, la.input_height);  lua_setfield(L, -2, "input_height");
         lua_pushinteger(L, la.input_width);   lua_setfield(L, -2, "input_width");
@@ -399,6 +406,10 @@ int LuaScripting::lua_pushLayer(lua_State* L) {
             set_int("output_h", layer->out_h);
             set_int("output_w", layer->out_w);
             set_int("num_heads", layer->num_heads);
+            set_int("num_kv_heads", layer->num_kv_heads);
+            set_float("rope_theta", layer->rope_theta);
+            if (p.contains("shared_weights_from"))
+                layer->shared_weights_from = p.at("shared_weights_from").get<std::string>();
             set_int("head_dim", layer->head_dim);
             set_int("seq_len", layer->seq_len);
             set_bool("causal", layer->causal);
@@ -499,6 +510,45 @@ int LuaScripting::lua_forwardPass(lua_State* L) {
         Mimir::Scripting::bindModelProjection(ctx);
     }
 
+    // Natural text inference defaults to flat raw logits. Optional native top-k
+    // avoids materializing seq_len * vocab_size values in Lua for compact exports.
+    if (lua_type(L, 1) == LUA_TSTRING) {
+        try {
+            auto* vae = dynamic_cast<VAETextModel*>(ctx.currentModel.get());
+            if (!vae) throw std::invalid_argument("String forward requires vae_text");
+            size_t prompt_bytes = 0;
+            const char* prompt_data = lua_tolstring(L, 1, &prompt_bytes);
+            const std::string prompt(prompt_data, prompt_bytes);
+            size_t top_k = 0;
+            if (!lua_isnoneornil(L, 3)) {
+                if (!lua_istable(L, 3)) throw std::invalid_argument("VAEText forward options must be a table");
+                lua_getfield(L, 3, "top_k");
+                if (!lua_isnil(L, -1)) {
+                    int valid = 0;
+                    const lua_Integer requested = lua_tointegerx(L, -1, &valid);
+                    if (!valid || requested < 1)
+                        throw std::invalid_argument("VAEText top_k must be a positive integer");
+                    top_k = size_t(requested);
+                }
+                lua_pop(L, 1);
+            }
+            if (top_k) {
+                jsonToLuaTable(L, vae->promptTopK(prompt, top_k));
+                return 1;
+            }
+            const auto logits = vae->promptLogitsView(prompt);
+            if (logits.size > size_t(std::numeric_limits<int>::max()))
+                throw std::runtime_error("VAEText logits exceed Lua array capacity; use top_k");
+            lua_createtable(L, static_cast<int>(logits.size), 0);
+            for (size_t i=0; i<logits.size; ++i) {
+                lua_pushnumber(L, logits.data[i]); lua_rawseti(L, -2, i+1);
+            }
+            return 1;
+        } catch (const std::exception& error) {
+            lua_pushnil(L); lua_pushstring(L, error.what()); return 2;
+        }
+    }
+
     // Argument 1: input
     // - soit un tableau (array) de floats/ints
     // - soit une table nommée { __input__ = <array_float>, text_ids = <array_int> }
@@ -536,6 +586,7 @@ int LuaScripting::lua_forwardPass(lua_State* L) {
             bf.tensor_values = std::move(f.tensor_values);
             bf.tensor_indices = std::move(f.tensor_indices);
             bf.tensor_sample_channels = f.tensor_sample_channels;
+            bf.spatial = std::move(f.spatial);
                             bf.label = std::move(f.label);
             frames.push_back(std::move(bf));
         }
@@ -1759,6 +1810,12 @@ int LuaScripting::lua_memoryGetStats(lua_State* L) {
     lua_pushnumber(L, static_cast<double>(usage));
     lua_setfield(L, -2, "usage_percent");
     
+    const auto streamed = DynamicTensorAllocator::instance().getStatsSnapshot();
+    lua_pushinteger(L, static_cast<lua_Integer>(streamed.streamed_count));
+    lua_setfield(L, -2, "streamed_tensors");
+    lua_pushnumber(L, static_cast<double>(streamed.streamed_bytes)/(1024.0*1024.0));
+    lua_setfield(L, -2, "streamed_logical_mb");
+
     return 1;
 }
 
@@ -1970,19 +2027,23 @@ int LuaScripting::lua_allocatorPrintStats(lua_State* L) {
 }
 
 int LuaScripting::lua_allocatorGetStats(lua_State* L) {
-    auto& allocator = DynamicTensorAllocator::instance();
+    const auto snapshot = DynamicTensorAllocator::instance().getStatsSnapshot();
     
     // Retourner une table avec les statistiques
     lua_newtable(L);
     
     // tensor_count
-    lua_pushnumber(L, static_cast<double>(allocator.getTensorCount()));
+    lua_pushnumber(L, static_cast<double>(snapshot.tensor_count));
     lua_setfield(L, -2, "tensor_count");
     
     // loaded_count
-    lua_pushnumber(L, static_cast<double>(allocator.getLoadedCount()));
+    lua_pushnumber(L, static_cast<double>(snapshot.loaded_count));
     lua_setfield(L, -2, "loaded_count");
     
+    lua_pushnumber(L, static_cast<double>(snapshot.streamed_count));
+    lua_setfield(L, -2, "streamed_tensors");
+    lua_pushnumber(L, static_cast<double>(snapshot.streamed_bytes)/(1024.0*1024.0));
+    lua_setfield(L, -2, "streamed_logical_mb");
     return 1;
 }
 
@@ -2847,6 +2908,145 @@ int LuaScripting::lua_vizPollEvents(lua_State* L) {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     } while (true);
     jsonToLuaTable(L, events);
+    return 1;
+}
+
+int LuaScripting::lua_fpgaSetRgbLed(lua_State* L) {
+    const std::string name=luaL_checkstring(L,1);
+    Mimir::FpgaProtocol::RgbLedColor color;
+    if(name=="off") color=Mimir::FpgaProtocol::RgbLedColor::Off;
+    else if(name=="red") color=Mimir::FpgaProtocol::RgbLedColor::Red;
+    else if(name=="green") color=Mimir::FpgaProtocol::RgbLedColor::Green;
+    else if(name=="yellow") color=Mimir::FpgaProtocol::RgbLedColor::Yellow;
+    else if(name=="blue") color=Mimir::FpgaProtocol::RgbLedColor::Blue;
+    else if(name=="magenta") color=Mimir::FpgaProtocol::RgbLedColor::Magenta;
+    else if(name=="cyan") color=Mimir::FpgaProtocol::RgbLedColor::Cyan;
+    else if(name=="white") color=Mimir::FpgaProtocol::RgbLedColor::White;
+    else {
+        lua_pushboolean(L,false);
+        lua_pushstring(L,"Couleur LED non autorisée; choix : off, red, green, yellow, blue, magenta, cyan, white.");
+        return 2;
+    }
+
+    const lua_Integer lease_seconds=luaL_optinteger(
+        L,2,color==Mimir::FpgaProtocol::RgbLedColor::Off?0:1);
+    if(lease_seconds<0 || lease_seconds>Mimir::FpgaProtocol::kRgbLedMaximumLeaseSeconds ||
+        (color==Mimir::FpgaProtocol::RgbLedColor::Off && lease_seconds!=0) ||
+        (color!=Mimir::FpgaProtocol::RgbLedColor::Off && lease_seconds==0)) {
+        lua_pushboolean(L,false);
+        lua_pushstring(L,"La durée doit être de 1 à 5 secondes; utilisez off,0 pour arrêter immédiatement.");
+        return 2;
+    }
+
+    const char* allow_control=std::getenv("MIMIR_FPGA_ALLOW_RGB_LED");
+    if(!allow_control || std::string(allow_control)!="1") {
+        lua_pushboolean(L,false);
+        lua_pushstring(L,"Contrôle LED désactivé; définissez MIMIR_FPGA_ALLOW_RGB_LED=1 pour autoriser cette sortie.");
+        return 2;
+    }
+
+    Mimir::initializeFpgaSession();
+    FpgaRuntime* runtime=Mimir::fpgaSessionRuntime();
+    if(!runtime) {
+        lua_pushboolean(L,false);
+        lua_pushstring(L,"Aucune session FPGA iCESugar-Pro valide n'est connectée.");
+        return 2;
+    }
+    if(!runtime->setRgbLed(color,static_cast<uint8_t>(lease_seconds))) {
+        lua_pushboolean(L,false);
+        lua_pushstring(L,"Commande LED refusée par le firmware ou capacité RGB absente.");
+        return 2;
+    }
+    lua_pushboolean(L,true);
+    return 1;
+}
+
+int LuaScripting::lua_fpgaReadGpio(lua_State* L) {
+    const std::string_view connector=luaL_checkstring(L,1);
+    const std::string_view site=luaL_checkstring(L,2);
+    const auto pin=Mimir::FpgaProtocol::gpioPinIndex(connector,site);
+    if(!pin) {
+        lua_pushnil(L);
+        lua_pushstring(L,"Broche inconnue ou non exposée par le brochage officiel P2-P6.");
+        return 2;
+    }
+
+    Mimir::initializeFpgaSession();
+    FpgaRuntime* runtime=Mimir::fpgaSessionRuntime();
+    if(!runtime) {
+        lua_pushnil(L);
+        lua_pushstring(L,"Aucune session FPGA iCESugar-Pro valide n'est connectée.");
+        return 2;
+    }
+    bool high=false;
+    if(!runtime->readGpio(*pin,high)) {
+        lua_pushnil(L);
+        lua_pushstring(L,"Lecture GPIO refusée par le firmware ou capacité GPIO absente.");
+        return 2;
+    }
+    lua_pushboolean(L,high);
+    return 1;
+}
+
+int LuaScripting::lua_fpgaSetGpioInput(lua_State* L) {
+    const std::string_view connector=luaL_checkstring(L,1);
+    const std::string_view site=luaL_checkstring(L,2);
+    const auto pin=Mimir::FpgaProtocol::gpioPinIndex(connector,site);
+    if(!pin) {
+        lua_pushboolean(L,false);
+        lua_pushstring(L,"Broche inconnue ou non exposée par le brochage officiel P2-P6.");
+        return 2;
+    }
+
+    Mimir::initializeFpgaSession();
+    FpgaRuntime* runtime=Mimir::fpgaSessionRuntime();
+    if(!runtime || !runtime->setGpioInput(*pin)) {
+        lua_pushboolean(L,false);
+        lua_pushstring(L,"Impossible de libérer la broche GPIO en entrée haute impédance.");
+        return 2;
+    }
+    lua_pushboolean(L,true);
+    return 1;
+}
+
+int LuaScripting::lua_fpgaWriteGpio(lua_State* L) {
+    const std::string_view connector=luaL_checkstring(L,1);
+    const std::string_view site=luaL_checkstring(L,2);
+    const lua_Integer level=luaL_checkinteger(L,3);
+    const lua_Integer lease_seconds=luaL_optinteger(L,4,1);
+    const auto pin=Mimir::FpgaProtocol::gpioPinIndex(connector,site);
+    if(!pin) {
+        lua_pushboolean(L,false);
+        lua_pushstring(L,"Broche inconnue ou non exposée par le brochage officiel P2-P6.");
+        return 2;
+    }
+    if(level<0 || level>1) {
+        lua_pushboolean(L,false);
+        lua_pushstring(L,"La sortie GPIO accepte uniquement le niveau numérique 0 ou 1.");
+        return 2;
+    }
+    if(lease_seconds<1 ||
+       lease_seconds>Mimir::FpgaProtocol::kGpioMaximumLeaseSeconds) {
+        lua_pushboolean(L,false);
+        lua_pushstring(L,"La durée de sortie GPIO doit être comprise entre 1 et 5 secondes.");
+        return 2;
+    }
+    const char* allow_control=std::getenv("MIMIR_FPGA_ALLOW_GPIO");
+    if(!allow_control || std::string(allow_control)!="1") {
+        lua_pushboolean(L,false);
+        lua_pushstring(L,"Sorties GPIO désactivées; définissez MIMIR_FPGA_ALLOW_GPIO=1 pour autoriser leur pilotage.");
+        return 2;
+    }
+
+    Mimir::initializeFpgaSession();
+    FpgaRuntime* runtime=Mimir::fpgaSessionRuntime();
+    if(!runtime || !runtime->writeGpio(
+            *pin,level==1,static_cast<uint8_t>(lease_seconds))) {
+        lua_pushboolean(L,false);
+        lua_pushstring(L,"Commande GPIO refusée par le firmware ou capacité GPIO absente.");
+        return 2;
+    }
+    lua_pushboolean(L,true);
     return 1;
 }
 

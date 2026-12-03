@@ -6,9 +6,15 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <cstddef>
+#include <functional>
+#include <string_view>
+#include <cstdint>
+#include <memory>
 #include "include/json.hpp"
 
 using json = nlohmann::json;
+
+class TokenizerCountsSpool;
 
 class Tokenizer {
 public:
@@ -26,9 +32,29 @@ public:
     bool hasToken(const std::string &tok) const;
     bool isSpecialToken(const std::string &tok) const;
     void ensureVocabFromText(const std::string &text);
+    // Append missing encoding units without modifying IDs or BPE merge rules.
+    size_t appendMissingTokens(const std::string &text);
+    std::vector<std::string> normalizeTextTokens(const std::string& text) const;
+    size_t appendNormalizedTokens(const std::vector<std::string>& words);
 
     // tokenization
     std::vector<int> tokenize(const std::string &text) const;
+    // Incremental equivalent of tokenize/tokenizeBPE, without BOS/EOS framing.
+    struct BPEEncodingState;
+    struct StreamState {
+        std::string pending, word, utf8_pending;
+        // Derived encoding rules and a bounded word cache; not persisted.
+        std::shared_ptr<BPEEncodingState> bpe;
+    };
+    bool tokenizeChunk(std::string_view raw, bool final, StreamState& state,
+                       const std::function<bool(int)>& emit, bool sanitize = true,
+                       bool use_bpe = false) const;
+    // Stop after limit IDs without materializing the rest of a large prompt.
+    std::vector<int> tokenizeLimited(const std::string& text, size_t limit,
+                                     bool use_bpe = false) const;
+    bool isBPEEnabled() const { return bpeReady; }
+    uint64_t revision() const { return revision_; }
+
     std::vector<int> tokenizeEnsure(const std::string &text);
 
     // decode / serialize
@@ -58,7 +84,16 @@ public:
     std::string escapePunctuation(const std::string &text) const;  // Pour regex
 
     // Méthodes améliorées pour FLUX
-    void learnBPEFromCorpus(const std::vector<std::string>& corpus, int num_merges = 1000);
+    void learnBPEFromCorpus(const std::vector<std::string>& corpus, int num_merges = 1000, int threads = 0);
+    using BPECounts = std::unordered_map<std::string, size_t>;
+    void countBPEText(const std::string& text, BPECounts& counts) const;
+    using BPEProgress = std::function<void(size_t learned_merges, bool complete)>;
+    void learnBPEFromCounts(const BPECounts& counts, int num_merges, bool ensure_coverage = false, int threads = 0,
+                           const BPEProgress& checkpoint = {});
+    // Exact disk-backed learner. Progress callbacks run only after a durable commit.
+    size_t learnBPEFromSpool(TokenizerCountsSpool& counts, const std::string& database, const std::string& identity,
+                            int num_merges, int threads = 0,
+                            const std::function<void(const std::string&,size_t)>& committed = {});
     std::vector<int> tokenizeBPE(const std::string& text) const;
     size_t getBPEMergeCount() const;
     void setMaxSequenceLength(int max_len);
@@ -89,6 +124,7 @@ public:
     std::unordered_map<std::string, float> analyzeSentiment(const std::string& text) const;
     
 private:
+    uint64_t revision_ = 0;
     size_t maxVocab = 4096;
     std::unordered_map<std::string, int> vocab;  // token -> id (structure principale)
     std::unordered_map<int, std::string> reverse_vocab;  // id -> token (cache inverse)

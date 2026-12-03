@@ -53,8 +53,11 @@ inline bool reparameterize(const std::vector<const std::vector<float>*>& in,std:
     if(dy){if(!grad.alloc(n) || !grad.upload(dy->data(),n) || !b.alloc(n))return false;
         if(in.size()>2 && in[2] && in[2]->size()==n && (!noise.alloc(n) || !noise.upload(in[2]->data(),n)))return false;
     }else if(training){
-        // Same independent, fixed-seed stream as the existing CPU contract.
-        static thread_local std::mt19937 rng(1337);std::normal_distribution<float> normal(0.f,1.f);
+        // Honor an explicit Mimir seed, retaining the historical stream when
+        // no seed was requested, exactly like the CPU reparameterization.
+        static thread_local std::mt19937 legacy_rng(1337);
+        auto& rng=MimirRng::hasSeed()?MimirRng::generator():legacy_rng;
+        std::normal_distribution<float> normal(0.f,1.f);
         std::vector<float> epsilon(n);for(float& v:epsilon)v=normal(rng);
         if(!noise.alloc(n) || !noise.upload(epsilon.data(),n))return false;
     }

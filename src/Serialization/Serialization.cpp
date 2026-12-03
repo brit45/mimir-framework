@@ -1,10 +1,12 @@
 #include "runtimes/fpga/FpgaIo.hpp"
 #include "Serialization.hpp"
+#include "Onnx.hpp"
 #include "SafeTensorsWriter.hpp"
 #include "SafeTensorsReader.hpp"
 #include "RawCheckpointWriter.hpp"
 #include "RawCheckpointReader.hpp"
 #include "DebugJsonDump.hpp"
+#include "CheckpointLoadTransaction.hpp"
 #include "../Model.hpp"
 #include "../DType.hpp"
 #include <fstream>
@@ -33,18 +35,25 @@ bool save_checkpoint(
 ) {
     try {
         FpgaCheckpointTransaction fpga_transaction(true);
+        const auto before_publish=[&](const std::string& staged_path){
+            fpga_transaction.verifyFiles(staged_path);
+            fpga_transaction.finish();
+        };
         const bool completed = [&]() {
         switch (options.format) {
             case CheckpointFormat::SafeTensors: {
                 SafeTensorsWriter writer;
-                return writer.save(model, path, options, error);
+                return writer.save(model, path, options, error,before_publish);
             }
             
             case CheckpointFormat::RawFolder: {
                 RawCheckpointWriter writer;
-                return writer.save(model, path, options, error);
+                return writer.save(model, path, options, error,before_publish);
             }
             
+            case CheckpointFormat::Onnx:
+                return save_onnx(model, path, options, error, before_publish);
+
             case CheckpointFormat::DebugJson: {
                 DebugJsonDump dumper;
                 
@@ -56,6 +65,7 @@ bool save_checkpoint(
                 debug_opts.include_activations = options.include_activations;
                 debug_opts.include_checksums = options.include_checksums;
                 debug_opts.include_weight_deltas = options.include_weight_deltas;
+                debug_opts.include_visualizations = options.include_visualizations;
                 debug_opts.include_git_info = options.include_git_info;
                 debug_opts.save_tokenizer = options.save_tokenizer;
                 debug_opts.save_encoder = options.save_encoder;
@@ -70,7 +80,7 @@ bool save_checkpoint(
                 return false;
         }
         }();
-        if(completed) {
+        if(completed && options.format==CheckpointFormat::DebugJson) {
             fpga_transaction.verifyFiles(path);
             fpga_transaction.finish();
         }
@@ -90,6 +100,7 @@ bool load_checkpoint(
     std::string* error
 ) {
     try {
+        CheckpointLoadTransaction transaction(model,options);
         FpgaCheckpointTransaction fpga_transaction(false);
         fpga_transaction.verifyFiles(path);
         const bool completed = [&]() {
@@ -104,6 +115,9 @@ bool load_checkpoint(
                 return reader.load(model, path, options, error);
             }
             
+            case CheckpointFormat::Onnx:
+                return load_onnx(model, path, options, error);
+
             case CheckpointFormat::DebugJson: {
                 if (error) {
                     *error = "DebugJson format is write-only (for debugging)";
@@ -120,7 +134,9 @@ bool load_checkpoint(
         }();
         if(completed) {
             fpga_transaction.finish();
+            transaction.commit();
         }
+        else transaction.rollback(error);
         return completed;
     } catch (const std::exception& e) {
         if (error) {
@@ -226,6 +242,7 @@ CheckpointFormat detect_format(const std::string& path) {
     } else if (fs::is_regular_file(p)) {
         // Check extension
         std::string ext = p.extension().string();
+        if (ext == ".onnx") return CheckpointFormat::Onnx;
         if (ext == ".safetensors" || ext == ".st") {
             return CheckpointFormat::SafeTensors;
         } else if (ext == ".json") {

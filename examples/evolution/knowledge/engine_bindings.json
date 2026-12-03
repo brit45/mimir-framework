@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "status": "executable_reduced_hypotheses_not_biological_validation",
+  "implementation": "../gestational_lifecycle.hpp",
+  "scope": "Profils synthetiques Generic/Mouse/Cat/Dolphin seulement ; pas une identification du taxon par le genome.",
+  "reference_catalog": "biology_rules.json",
+  "bindings": [
+    {
+      "rule_id": "life_implantation",
+      "state": "implantation",
+      "effects": [
+        "arret des divisions au budget preimplantatoire du modele si nidation impossible",
+        "dependance a receptivite et perfusion maternelle"
+      ]
+    },
+    {
+      "rule_id": "life_placental_exchange",
+      "state": "placenta",
+      "effects": [
+        "limitation des apports energetiques et oxygene cellulaires",
+        "couplage a la mere conservee dans les sessions multisujets"
+      ]
+    },
+    {
+      "rule_id": "life_fetus",
+      "state": "fetus",
+      "effects": [
+        "attente du remplissage du plan tissulaire, support placentaire et etat fonctionnel"
+      ]
+    },
+    {
+      "rule_id": "life_birth",
+      "state": "delivery",
+      "effects": [
+        "parturition sous condition de contractilite",
+        "detachement des apports maternels apres naissance"
+      ]
+    },
+    {
+      "rule_id": "life_neonatal_transition",
+      "state": "neonatal",
+      "effects": [
+        "adaptation dependante de capacite respiratoire",
+        "hypoxie en cas echec",
+        "disparition progressive du milieu protecteur"
+      ]
+    },
+    {
+      "rule_id": "life_puberty",
+      "state": "canReproduce",
+      "effects": [
+        "autorisation de production des gametes sous condition de maturite et reserve"
+      ]
+    },
+    {
+      "rule_id": "life_reproductive_cycle",
+      "state": "retainedSubjects",
+      "effects": [
+        "descendant distinct, parents conserves et simules",
+        "export des relations dans subjects.json"
+      ]
+    },
+    {
+      "rule_id": "life_aging",
+      "state": "damageLoad/reserve",
+      "effects": [
+        "diminution de reserve fonctionnelle et des apports utilisables",
+        "ralentissement de proliferation et reparation",
+        "perte possible de capacite reproductive"
+      ]
+    },
+    {
+      "rule_id": "life_death_distinction",
+      "state": "LifeState::VitalFailure",
+      "effects": [
+        "arret sur cellules absentes ou insuffisance physiologique persistante",
+        "etat terminal distinct de pause et arret utilisateur"
+      ]
+    }
+  ],
+  "assumptions": [
+    "Le seuil de 32 cellules avant nidation est une convention numerique, pas un seuil universel humain.",
+    "Les vitesses de formation et les delais sont des hypotheses en secondes de simulation.",
+    "Les stocks et reserves sont normalises ; absence de conservation moleculaire exhaustive.",
+    "Le stade foetal ne valide pas une anatomie de foetus reel.",
+    "Pas de modele complet des lignees trophoblastiques, des shunts foetaux ou du travail obstetrical.",
+    "La senescence moleculaire, les telomeres et les horloges epigenetiques ne sont pas resolus."
+  ],
+  "validation": "Tests logiciels de causalite et de regression uniquement ; aucune calibration experimentale."
+}

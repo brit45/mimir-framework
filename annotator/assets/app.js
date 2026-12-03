@@ -2,24 +2,234 @@
 const $ = id => document.getElementById(id);
 const csrf = document.querySelector('meta[name="csrf-token"]').content;
 let dataset = null, index = -1, annotation = null, revision = null, selected = -1, dirty = false, busy = false, gesture = null, forceDraw = false, skeletonTarget = null, forceMask = null, pendingCreation = null, importedMasks = {};
+let annotationUndo=[],annotationRedo=[],annotationSnapshot='',savedAnnotationSnapshot='',activeOllamaRequest=null;
+const datasetBrowserState={folder:'',query:'',kind:'',page:0};
 let linkResults = [], focusedLink = null, linkResultsSignature = '';
+let pngConversionRunning=false,pngCancelRequested=false;
 const canvas = $('canvas'), ctx = canvas.getContext('2d'), img = $('image');
+const stage=$('stage'),stageContent=$('stage-content');
+let imageZoom=1;
+let cursorPointer=null;
+let overlayRoot=null,identityColor=AnnotationOverlays.palette();
+const hiddenEntities=new Set();
+const overlayKinds=['all','boxes','masks','skeletons','faces','relations','labels'];
+const editorTabs=['description','entities','relations','context'];
+function selectEditorTab(name,focus=false) {
+  for(const tab of editorTabs) {
+    const active=tab===name,button=$(`editor-tab-${tab}`),panel=$(`editor-panel-${tab}`);
+    button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;panel.hidden=!active;
+  }
+  if(focus)$(`editor-tab-${name}`).focus();
+}
+for(const tab of editorTabs) {
+  $(`editor-tab-${tab}`).onclick=()=>selectEditorTab(tab);
+  $(`editor-tab-${tab}`).onkeydown=event=>{
+    const current=editorTabs.indexOf(tab);let next=null;
+    if(event.key==='ArrowRight')next=(current+1)%editorTabs.length;
+    else if(event.key==='ArrowLeft')next=(current+editorTabs.length-1)%editorTabs.length;
+    else if(event.key==='Home')next=0;else if(event.key==='End')next=editorTabs.length-1;
+    if(next!==null){event.preventDefault();selectEditorTab(editorTabs[next],true);}
+  };
+}
+selectEditorTab('description');
+function selectWorkspacePage(page) {
+  const annotationPage=page==='annotation' && Boolean(dataset?.images.length);
+  $('filesystem-page').hidden=annotationPage;
+  $('annotation-page').hidden=!annotationPage;
+  $('page-files').setAttribute('aria-selected',String(!annotationPage));
+  $('page-annotation').setAttribute('aria-selected',String(annotationPage));
+}
+$('page-files').onclick=()=>selectWorkspacePage('files');
+$('page-annotation').onclick=()=>selectWorkspacePage('annotation');
+function overlayVisible(kind){return $('overlay-all').checked && $('overlay-'+kind).checked;}
+function entityColor(entity){return entity.track?.id?identityColor(entity.track.id):AnnotationOverlays.roleColor(entity.role);}
+function entityShapeVisible(entity){return Boolean(entity && !hiddenEntities.has(entity.id) && overlayVisible(entity.mask?'masks':'boxes'));}
+function revealOverlay(kind,entity){$('overlay-all').checked=true;$('overlay-'+kind).checked=true;if(entity)hiddenEntities.delete(entity.id);}
+function colorBadge(text,color){const badge=document.createElement('span');badge.className='color-badge';badge.style.setProperty('--trace-color',color);badge.textContent=text;return badge;}
+let legendSignature='';
+function updateOverlayLegend(){
+  if(!annotation)return;
+  const entries=new Map();
+  for(const entity of annotation.entities){
+    entries.set('Rôle : '+entity.role,AnnotationOverlays.roleColor(entity.role));
+    if(entity.track?.id)entries.set(`Suivi : ${entity.track.name || entity.track.id} (${entity.track.id})`,entityColor(entity));
+    for(const joint of entity.skeleton?.points || [])entries.set('Point : '+jointRole(joint),AnnotationOverlays.roleColor(jointRole(joint)));
+  }
+  const signature=JSON.stringify([...entries]);
+  if(signature!==legendSignature){legendSignature=signature;$('overlay-legend').replaceChildren(...[...entries].map(([text,color])=>colorBadge(text,color)));}
+  // Update swatches without rebuilding the inputs currently being edited.
+  [...$('entities').children].forEach((card,i)=>{
+    const entity=annotation.entities[i],row=card.querySelector('.entity-swatches');if(!entity || !row)return;
+    const badges=row.querySelectorAll('.color-badge');
+    if(badges[0]){badges[0].textContent='Rôle : '+entity.role;badges[0].style.setProperty('--trace-color',AnnotationOverlays.roleColor(entity.role));}
+    if(entity.track?.id){const badge=badges[1] || colorBadge('',entityColor(entity));badge.textContent='Suivi : '+(entity.track.name || entity.track.id);badge.style.setProperty('--trace-color',entityColor(entity));if(!badges[1])row.insertBefore(badge,row.lastChild);}
+    else badges[1]?.remove();
+  });
+}
+for(const kind of overlayKinds){
+  try{const stored=JSON.parse(localStorage.getItem('mimir-overlay-visibility') || '{}');if(typeof stored[kind]==='boolean')$('overlay-'+kind).checked=stored[kind];}catch{}
+  $('overlay-'+kind).onchange=()=>{
+    // Cancel an unfinished gesture before disabling its overlay.
+    cancelCanvasGesture();
+    gesture=null;forceDraw=false;forceMask=null;skeletonTarget=null;
+    try{localStorage.setItem('mimir-overlay-visibility',JSON.stringify(Object.fromEntries(overlayKinds.map(k=>[k,$('overlay-'+k).checked]))));}catch{}
+    draw();
+  };
+}
+
 function message(text = '', error = false) { $('message').textContent = text; $('message').className = error ? 'error' : ''; }
-async function api(name, data) {
+function skeletonVisionCrop(bbox) {
+  const width=img.naturalWidth,height=img.naturalHeight;
+  if(!img.complete || !width || !height || !Array.isArray(bbox) || bbox.length!==4)throw new Error('Image ou boîte du personnage indisponible.');
+  const [x1,y1,x2,y2]=bbox;
+  if(![x1,y1,x2,y2].every(Number.isFinite) || x1<0 || y1<0 || x2>1 || y2>1 || x1>=x2 || y1>=y2)throw new Error('Boîte du personnage invalide.');
+  const left=Math.max(0,Math.floor(x1*width-(x2-x1)*width*.2));
+  const top=Math.max(0,Math.floor(y1*height-(y2-y1)*height*.2));
+  const right=Math.min(width,Math.ceil(x2*width+(x2-x1)*width*.2));
+  const bottom=Math.min(height,Math.ceil(y2*height+(y2-y1)*height*.2));
+  const cropWidth=right-left,cropHeight=bottom-top;
+  if(cropWidth<1 || cropHeight<1)throw new Error('Boîte du personnage trop petite pour être analysée.');
+  const scale=Math.min(1,768/Math.max(cropWidth,cropHeight));
+  const preview=document.createElement('canvas');
+  preview.width=Math.max(1,Math.round(cropWidth*scale));preview.height=Math.max(1,Math.round(cropHeight*scale));
+  const context=preview.getContext('2d');
+  context.fillStyle='#fff';context.fillRect(0,0,preview.width,preview.height);
+  context.drawImage(img,left,top,cropWidth,cropHeight,0,0,preview.width,preview.height);
+  return {
+    image_data:preview.toDataURL('image/jpeg',.84),
+    bbox:[(x1*width-left)/cropWidth,(y1*height-top)/cropHeight,(x2*width-left)/cropWidth,(y2*height-top)/cropHeight],
+    crop:{left:left/width,top:top/height,width:cropWidth/width,height:cropHeight/height}
+  };
+}
+function visionDetectionPreview() {
+  const width=img.naturalWidth,height=img.naturalHeight;
+  if(!img.complete || !width || !height)throw new Error('Image indisponible pour l’analyse visuelle.');
+  const scale=Math.min(1,768/Math.max(width,height));
+  const preview=document.createElement('canvas');
+  preview.width=Math.max(1,Math.round(width*scale));preview.height=Math.max(1,Math.round(height*scale));
+  const context=preview.getContext('2d');
+  context.drawImage(img,0,0,width,height,0,0,preview.width,preview.height);
+  return preview.toDataURL('image/jpeg',.84);
+}
+async function api(name, data, options={}) {
   if (name !== 'scan') data = {...data, dataset_root:dataset?.root};
-  const res = await fetch(`api/${name}.php`, {method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':csrf}, body:JSON.stringify(data)});
+  const res = await fetch(`api/${name}.php`, {method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':csrf}, body:JSON.stringify(data),signal:options.signal});
   const value = await res.json(); if (!res.ok || value.error) throw new Error(value.error || `Erreur ${res.status}`); return value;
 }
+async function ollamaApi(name,data,labelText) {
+  if(activeOllamaRequest)throw new Error('Une requête Ollama est déjà en cours.');
+  const controller=new AbortController();activeOllamaRequest=controller;
+  message('');
+  $('ollama-progress-label').textContent=labelText;$('ollama-progress').hidden=false;$('cancel-ollama').disabled=false;
+  try{
+    const result=await api(name,data,{signal:controller.signal});
+    if(controller.signal.aborted)throw new DOMException('Requête annulée.','AbortError');
+    return result;
+  }
+  finally{
+    if(activeOllamaRequest===controller){
+      activeOllamaRequest=null;$('ollama-progress').hidden=true;$('cancel-ollama').disabled=false;
+    }
+  }
+}
 function status(text) { $('status').textContent = text; $('status').classList.toggle('dirty', dirty); }
-function changed() { dirty = true; status('Modifiée · non sauvegardée'); }
+function updateHistoryButtons() {
+  $('undo').disabled=busy || annotationUndo.length===0;
+  $('redo').disabled=busy || annotationRedo.length===0;
+}
+function changed() {
+  if(!annotation)return;
+  const next=JSON.stringify(annotation);
+  if(annotationSnapshot && next!==annotationSnapshot) {
+    annotationUndo.push(annotationSnapshot);
+    if(annotationUndo.length>50)annotationUndo.shift();
+    annotationRedo=[];
+  }
+  annotationSnapshot=next;dirty=next!==savedAnnotationSnapshot;
+  status(dirty?'Modifiée · non sauvegardée':'Annotation sauvegardée');
+  updateHistoryButtons();draw();
+}
+function restoreAnnotationHistory(undo) {
+  if(busy || !annotation)return;
+  const source=undo?annotationUndo:annotationRedo,target=undo?annotationRedo:annotationUndo;
+  if(!source.length)return;
+  target.push(JSON.stringify(annotation));
+  annotation=JSON.parse(source.pop());annotationSnapshot=JSON.stringify(annotation);
+  dirty=annotationSnapshot!==savedAnnotationSnapshot;selected=Math.min(selected,annotation.entities.length-1);
+  gesture=null;skeletonTarget=null;forceDraw=false;forceMask=null;
+  status(dirty?'Modifiée · non sauvegardée':'Annotation sauvegardée');
+  renderForm();renderSegments();draw();updateHistoryButtons();
+}
+function updatePageTitle(resource=null) {
+  const title=`MIMIR / DATASET${dataset?` / FILESYSTEM / ${resource || 'Index'}`:''}`;
+  $('page-breadcrumb').textContent=title;document.title=title;
+}
+function setDatasetSetupVisible(visible) {
+  $('dataset-setup').hidden=!visible;
+  $('manage-dataset').hidden=!dataset;
+  $('manage-dataset').textContent=visible?'Fermer les options':'Ouvrir un autre dataset';
+}
+$('manage-dataset').onclick=()=>setDatasetSetupVisible($('dataset-setup').hidden);
 function discard() { return !dirty || confirm('Des modifications ne sont pas sauvegardées. Les abandonner ?'); }
 function progress() {
   const total = dataset.images.length, done = dataset.annotated.length, percent = total ? done / total * 100 : 0;
-  $('counter').textContent = `Image ${index + 1} / ${total}`;
+  $('counter').textContent = `Média ${index + 1} / ${total}`;
   $('counts').textContent = `Annotées : ${done} · Restantes : ${total - done} · Progression : ${percent.toFixed(1)} %`;
   $('progress').value = percent; $('prev').disabled = index <= 0; $('next').disabled = index >= total - 1;
   $('last').disabled = !dataset.state.last_annotation;
 }
+function renderDatasetBrowser() {
+  if(!dataset)return;
+  const entries=dataset.images.map(path=>({
+    path,kind:dataset.media[path]?.kind || 'image',bytes:dataset.media[path]?.bytes ?? null,
+    annotated:dataset.annotated.includes(path)
+  }));
+  const view=AnnotatorDatasetBrowser.browseDataset(entries,datasetBrowserState);
+  datasetBrowserState.page=view.page;
+  const breadcrumb=$('dataset-breadcrumb');
+  breadcrumb.replaceChildren(button('Racine',()=>{datasetBrowserState.folder='';datasetBrowserState.page=0;renderDatasetBrowser();}));
+  let path='';
+  for(const part of datasetBrowserState.folder.split('/').filter(Boolean)) {
+    path+=(path?'/':'')+part;const folder=path;
+    breadcrumb.append(' / ',button(part,()=>{datasetBrowserState.folder=folder;datasetBrowserState.page=0;renderDatasetBrowser();}));
+  }
+  const rows=$('dataset-files');rows.replaceChildren();
+  const folders=view.rows.filter(entry=>entry.folder),files=view.rows.filter(entry=>!entry.folder);
+  function groupHeading(title,count) {
+    const row=document.createElement('tr');row.className='filesystem-group';
+    const heading=document.createElement('th');heading.scope='rowgroup';heading.colSpan=4;heading.textContent=`${title} (${count})`;row.append(heading);rows.append(row);
+  }
+  if(folders.length)groupHeading('Dossiers',folders.length);
+  for(const entry of folders) {
+    const row=document.createElement('tr');
+    row.className='folder-row';
+    const name=document.createElement('td'),kind=document.createElement('td');
+    name.append(button('📁 '+entry.name,()=>{datasetBrowserState.folder=entry.folder;datasetBrowserState.page=0;renderDatasetBrowser();}));
+    kind.textContent='Dossier';row.append(name,kind,document.createElement('td'),document.createElement('td'));
+    rows.append(row);
+  }
+  if(files.length)groupHeading('Médias',files.length);
+  for(const entry of files) {
+    const row=document.createElement('tr'),name=document.createElement('td'),kind=document.createElement('td'),state=document.createElement('td'),size=document.createElement('td');
+    row.classList.toggle('selected',dataset.images[index]===entry.path);
+    name.append(button(entry.name,()=>{const target=dataset.images.indexOf(entry.path);if(target>=0)navigate(target,'annotation');}));
+    kind.textContent={image:'Image',video:'Vidéo',audio:'Audio',text:'Texte'}[entry.kind] || entry.kind;
+    state.textContent=entry.annotated?'JSON':'À vérifier';
+    size.textContent=entry.bytes===null?'—':new Intl.NumberFormat('fr').format(entry.bytes)+' o';
+    row.append(name,kind,state,size);rows.append(row);
+  }
+  $('dataset-browser-status').textContent=view.rows.length
+    ? `${view.items} ressource(s) dans les filtres · ${view.total} entrée(s) ici`
+    : 'Aucune ressource dans ce dossier ou pour ces filtres.';
+  $('dataset-page').textContent=`${view.page+1} / ${view.pages}`;
+  $('dataset-previous').disabled=view.page===0;$('dataset-next').disabled=view.page+1===view.pages;
+}
+for(const id of ['dataset-search','dataset-kind'])$(id).addEventListener(id==='dataset-search'?'input':'change',()=>{
+  datasetBrowserState[id==='dataset-search'?'query':'kind']=$(id).value;
+  datasetBrowserState.page=0;renderDatasetBrowser();
+});
+$('dataset-previous').onclick=()=>{datasetBrowserState.page--;renderDatasetBrowser();};
+$('dataset-next').onclick=()=>{datasetBrowserState.page++;renderDatasetBrowser();};
 async function prepareMaskBoxes(next) {
   const found={};
   for(const [image, masks] of Object.entries(next.mask_links || {})) {
@@ -49,16 +259,16 @@ async function prepareMaskBoxes(next) {
   }
   importedMasks=found;
 }
-async function run(fn) { if (busy) return; busy = true; document.body.setAttribute('aria-busy','true'); document.querySelector('.editor').inert = true; document.querySelector('nav').inert = true; $('open').inert = true; $('create-form').inert = true; try { await fn(); } catch (e) { message(e.message, true); } finally { busy = false; document.body.removeAttribute('aria-busy'); document.querySelector('.editor').inert = false; document.querySelector('nav').inert = false; $('open').inert = false; $('create-form').inert = false; } }
+async function run(fn) { if (busy) return; busy = true; updateCanvasCursor(); updatePngButton(); updateHistoryButtons(); document.body.setAttribute('aria-busy','true'); document.querySelector('.editor').inert = true; document.querySelector('.viewer').inert = true; $('page-navigation').inert = true; $('workspace-navigation').inert = true; $('open').inert = true; $('create-form').inert = true; try { await fn(); } catch (e) { message(e.name==='AbortError'?'Requête Ollama annulée.':e.message,e.name!=='AbortError'); } finally { busy = false; document.body.removeAttribute('aria-busy'); document.querySelector('.editor').inert = false; document.querySelector('.viewer').inert = false; $('page-navigation').inert = false; $('workspace-navigation').inert = false; $('open').inert = false; $('create-form').inert = false; updateCanvasCursor(); updatePngButton(); updateHistoryButtons(); } }
 function input(value, onInput, placeholder = '') { const el = document.createElement('input'); el.value = value; el.placeholder = placeholder; el.setAttribute('aria-label', placeholder); el.oninput = () => { onInput(el.value); changed(); }; return el; }
 function button(text, action) { const el = document.createElement('button'); el.type = 'button'; el.textContent = text; el.onclick = event => { event.stopPropagation(); action(); }; return el; }
-function select(value, values, onChange, label) {
+function select(value, values, onChange, label, optionLabels={}) {
   const el = document.createElement('select'); el.setAttribute('aria-label', label);
-  for (const v of [...new Set([value, ...values])]) { const option = document.createElement('option'); option.value = v; option.textContent = v || (label === 'Point parent' ? 'Aucune liaison' : 'Choisir une entité'); el.append(option); }
+  for (const v of [...new Set([value, ...values])]) { const option = document.createElement('option'); option.value = v; option.textContent = (Object.hasOwn(optionLabels,v)?optionLabels[v]:v) || (label === 'Point parent' ? 'Aucune liaison' : 'Choisir une entité'); el.append(option); }
   el.value = value; el.onchange = () => { onChange(el.value); changed(); }; return el;
 }
 function label(text, el) { const wrapper = document.createElement('label'); wrapper.append(document.createTextNode(text), el); return wrapper; }
-function newEntity(box) { let n = 1; while (annotation.entities.some(e => e.id === `entity_${n}`)) n++; const entity = {id:`entity_${n}`,phrase:'',role:'object'}; if (box) entity.bbox = box; annotation.entities.push(entity); selected = annotation.entities.length - 1; changed(); renderEntities(); renderRecords(); draw(); return entity; }
+function newEntity(box) { let n = 1; while (annotation.entities.some(e => e.id === `entity_${n}`)) n++; const entity = {id:`entity_${n}`,phrase:'',role:'object'}; hiddenEntities.delete(entity.id); if (box) entity.bbox = box; annotation.entities.push(entity); selected = annotation.entities.length - 1; changed(); renderEntities(); renderRecords(); draw(); return entity; }
 function maskBounds(points) {
   return [Math.min(...points.map(p=>p[0])),Math.min(...points.map(p=>p[1])),Math.max(...points.map(p=>p[0])),Math.max(...points.map(p=>p[1]))];
 }
@@ -72,6 +282,36 @@ function pointInPolygon(p, points) {
     if((y>p[1])!==(yy>p[1]) && p[0]<(xx-x)*(p[1]-y)/(yy-y)+x)inside=!inside;
   }
   return inside;
+}
+function simplifyMaskTrace(points, rect, tolerance=1.5) {
+  if(points.length<=3)return points;
+  const keep=new Uint8Array(points.length);keep[0]=keep[points.length-1]=1;
+  const distance=(p,a,b)=>{
+    const px=p[0]*rect.w,py=p[1]*rect.h,ax=a[0]*rect.w,ay=a[1]*rect.h,bx=b[0]*rect.w,by=b[1]*rect.h;
+    const dx=bx-ax,dy=by-ay,length=dx*dx+dy*dy;
+    const t=length?Math.max(0,Math.min(1,((px-ax)*dx+(py-ay)*dy)/length)):0;
+    return Math.hypot(px-(ax+t*dx),py-(ay+t*dy));
+  };
+  const stack=[[0,points.length-1]];
+  while(stack.length){
+    const [start,end]=stack.pop();let farthest=tolerance,index=-1;
+    for(let i=start+1;i<end;i++){const d=distance(points[i],points[start],points[end]);if(d>farthest){farthest=d;index=i;}}
+    if(index>=0){keep[index]=1;stack.push([index,end],[start,index]);}
+  }
+  const simplified=points.filter((_,i)=>keep[i]);
+  return simplified.length>=3?simplified:points;
+}
+function finishMaskPolygon() {
+  if(gesture?.type!=='mask-polygon')return;
+  const current=gesture;gesture=null;
+  setMask(current.points,current.target,current.kind);
+}
+function startMaskTrace(target,kind,mode='freehand') {
+  revealOverlay('masks',target>=0?annotation.entities[target]:undefined);
+  selected=target;forceDraw=false;skeletonTarget=null;forceMask={target,kind,mode};renderEntities();draw();
+  message(mode==='polygon'
+    ? 'Cliquez le long du contour, puis cliquez près du premier point ou appuyez sur Entrée. Retour arrière annule le dernier point ; Échap annule le tracé.'
+    : 'Glissez le long du contour pour tracer le masque. Échap pour annuler.');
 }
 function setMask(points, target, kind = 'decor') {
   if(points.length<3 || polygonArea(points)<=1e-8) { message('Masque ignoré : tracez une forme fermée avec une aire visible.',true);return; }
@@ -89,7 +329,7 @@ function setMask(points, target, kind = 'decor') {
   message(kind==='ocr'?'Zone OCR créée. Saisissez le texte, sa traduction, les langues et les tags dans sa fiche.':kind==='track'?'Masque de l’occurrence suivie enregistré.':'Masque enregistré comme entité de décor. Décrivez-le et liez-y les points du personnage.');
 }
 function renameEntity(entity, next) {
-  const prev = entity.id; entity.id = next;
+  const prev = entity.id; entity.id = next; if(hiddenEntities.delete(prev))hiddenEntities.add(next);
   for (const a of annotation.attributes) if (a.entity === prev) a.entity = next;
   for (const r of annotation.relations) { if (r.subject === prev) r.subject = next; if (r.object === prev) r.object = next; }
   for (const e of annotation.entities) for (const p of e.skeleton?.points || []) if(p.entities) p.entities=p.entities.map(id=>id===prev?next:id);
@@ -99,9 +339,14 @@ function renderEntities() {
   $('entities').replaceChildren();
   annotation.entities.forEach((entity, i) => {
     const card = document.createElement('div'); card.className = `entity${selected === i ? ' selected' : ''}`;
+    const swatches=document.createElement('div');swatches.className='entity-swatches';
+    swatches.append(colorBadge('Rôle : '+entity.role,AnnotationOverlays.roleColor(entity.role)));
+    if(entity.track?.id)swatches.append(colorBadge('Suivi : '+(entity.track.name || entity.track.id),entityColor(entity)));
+    const visibility=document.createElement('input');visibility.type='checkbox';visibility.checked=!hiddenEntities.has(entity.id);visibility.onchange=()=>{if(visibility.checked)hiddenEntities.delete(entity.id);else {if(selected===i)cancelCanvasGesture();if(skeletonTarget?.entity===entity)skeletonTarget=null;hiddenEntities.add(entity.id);if(selected===i){selected=-1;card.classList.remove('selected');}}draw();};
+    const toggle=label('Afficher le tracé',visibility);toggle.className='check';toggle.onclick=e=>e.stopPropagation();swatches.append(toggle);card.append(swatches);
     card.onclick = () => { selected = i; for (const [j, el] of [...$('entities').children].entries()) el.classList.toggle('selected', j === i); draw(); };
     const row = document.createElement('div'); row.className = 'mini-row';
-    row.append(label('Identifiant', input(entity.id, v => renameEntity(entity, v), 'Identifiant')), label('Rôle', select(entity.role, ['primary_subject','secondary_subject','object','background'], v => { entity.role = v; }, 'Rôle')));
+    row.append(label('Identifiant', input(entity.id, v => renameEntity(entity, v), 'Identifiant')), label('Rôle', select(entity.role, ['primary_subject','secondary_subject','object','background'], v => { entity.role = v; renderEntities(); }, 'Rôle')));
     card.append(row, label('Description de l’entité', input(entity.phrase, v => { entity.phrase = v; }, 'Une femme aux cheveux noirs')));
     const trackRow=document.createElement('div');trackRow.className='mini-row';
     const trackId=input(entity.track?.id || '',()=>syncTrack(), 'ex. personnage-asha');trackId.setAttribute('list','track-identities');
@@ -109,6 +354,7 @@ function renderEntities() {
     function syncTrack() {
       if(trackId.value.trim() || trackName.value.trim()) entity.track={id:trackId.value.trim(),name:trackName.value.trim()};
       else delete entity.track;
+      draw();
     }
     trackId.addEventListener('change',()=>{
       const known=dataset?.identities?.find(item=>item.id===trackId.value);
@@ -133,15 +379,25 @@ function renderEntities() {
       const languages=document.createElement('div');languages.className='mini-row';languages.append(label('Langue source',sourceLanguage),label('Langue cible',targetLanguage));ocr.append(languages,label('Tags OCR (séparés par des virgules)',tags));
       card.append(ocr);
     }
-    const coordinates = document.createElement('small'); coordinates.textContent = entity.mask
+    const coordinates = document.createElement('small'); coordinates.textContent = entity.text_span ? `Passage : caractères ${entity.text_span.start} à ${entity.text_span.end} · ${entity.text_span.text}` : entity.mask
       ? `Masque polygonal · ${entity.mask.points.length} sommets · boîte englobante : ${(entity.bbox || maskBounds(entity.mask.points)).map(v => v.toFixed(3)).join(', ')}`
       : entity.bbox ? `BBox : ${entity.bbox.map(v => v.toFixed(3)).join(', ')}` : 'Sans boîte · sélectionnez cette entité et dessinez sur une zone libre.';
     renderSkeleton(entity, card);
-    const drawBox=button('Sélectionner / dessiner', () => { selected = i; forceDraw = true; skeletonTarget = null; renderEntities(); draw(); message('Glissez sur l’image pour dessiner la boîte de cette entité.'); });
+    const drawBox=button('Sélectionner / dessiner', () => { revealOverlay('boxes',entity); selected = i; forceDraw = true; forceMask = null; skeletonTarget = null; renderEntities(); draw(); message('Glissez sur l’image pour dessiner la boîte de cette entité.'); });
     drawBox.disabled=Boolean(entity.mask);
-    card.append(coordinates, document.createElement('br'), button(entity.mask?'Redessiner le masque':'Tracer un masque', () => { selected=i;forceMask={target:i,kind:entity.ocr?'ocr':'decor'};forceDraw=false;skeletonTarget=null;renderEntities();draw();message('Glissez sur l’image pour tracer le masque de cette entité.'); }), drawBox, button('Supprimer l’entité', () => {
+    const traceMask=button(entity.mask?'Redessiner le masque':'Tracer un masque',()=>startMaskTrace(i,entity.ocr?'ocr':entity.track?.id?'track':'decor'));
+    const traceMaskPoints=button('Contour par points',()=>startMaskTrace(i,entity.ocr?'ocr':entity.track?.id?'track':'decor','polygon'));
+    const refineContour=!entity.mask && entity.bbox ? button('Détourer depuis la boîte',()=>run(async()=>{
+      const currentIndex=annotation.entities.indexOf(entity);if(currentIndex<0 || entity.mask)return;
+      const result=await api('segment',{image:dataset.images[index],bbox:entity.bbox});
+      if(entity.mask)return;
+      entity.mask={type:'polygon',points:result.points};entity.bbox=maskBounds(result.points);
+      selected=currentIndex;changed();renderEntities();draw();
+      message('Contour proposé automatiquement. Vérifiez-le avant de sauvegarder.');
+    })) : null;
+    card.append(coordinates, document.createElement('br'), traceMask, traceMaskPoints, ...(refineContour?[refineContour]:[]), drawBox, button('Supprimer l’entité', () => {
       if (!confirm(`Supprimer ${entity.id}, ses attributs et ses relations ?`)) return;
-      annotation.entities.splice(i,1); for(const e of annotation.entities) for(const p of e.skeleton?.points || []) if(p.entities) p.entities=p.entities.filter(id=>id!==entity.id); skeletonTarget=null; annotation.attributes = annotation.attributes.filter(a => a.entity !== entity.id); annotation.relations = annotation.relations.filter(r => r.subject !== entity.id && r.object !== entity.id); selected = -1; changed(); renderEntities(); renderRecords(); draw();
+      hiddenEntities.delete(entity.id); annotation.entities.splice(i,1); for(const e of annotation.entities) for(const p of e.skeleton?.points || []) if(p.entities) p.entities=p.entities.filter(id=>id!==entity.id); skeletonTarget=null; annotation.attributes = annotation.attributes.filter(a => a.entity !== entity.id); annotation.relations = annotation.relations.filter(r => r.subject !== entity.id && r.object !== entity.id); selected = -1; changed(); renderEntities(); renderRecords(); draw();
     })); $('entities').append(card);
   });
   renderIdentityChoices();
@@ -203,16 +459,20 @@ async function createDataset(event) {
   run(async()=>{
     if(!discard())return;
     const parent=$('dataset-parent').value.trim(),name=$('dataset-name').value.trim();
+    const dataset_type=$('dataset-type').value,image_format=$('image-format').value;
+    if(!dataset_type)throw new Error('Choisissez un type de dataset.');
     const files=selectedImportFiles();
     if(!parent || !name)throw new Error('Choisissez un dossier parent et un nom de dataset.');
-    if(!files.length)throw new Error('Sélectionnez au moins une image ou un dossier d’images à importer.');
-    const accepted=files.filter(({file,path})=>/\.(jpe?g|png|webp|bmp|json|mimir-meta)$/i.test(path || file.name));
-    if(!accepted.some(({file,path})=>/\.(jpe?g|png|webp|bmp)$/i.test(path || file.name)))throw new Error('Aucune image JPG, PNG, WebP ou BMP dans la sélection.');
+    if(!files.length)throw new Error('Sélectionnez des médias ou un dossier à importer.');
+    const accepted=files.filter(({file,path})=>!['dataset.index.json','.annotation_config.json','.annotation_state.json'].includes(path.split('/').pop()) && /\.(jpe?g|png|webp|bmp|gif|tiff?|avif|hei[cf]|ppm|pgm|pnm|tga|ico|txt|md|csv|mp4|webm|mov|mkv|wav|mp3|ogg|flac|m4a|json|mimir-meta)$/i.test(path || file.name));
+    if(!accepted.some(({file,path})=>/\.(jpe?g|png|webp|bmp|gif|tiff?|avif|hei[cf]|ppm|pgm|pnm|tga|ico|txt|md|csv|mp4|webm|mov|mkv|wav|mp3|ogg|flac|m4a)$/i.test(path || file.name)))throw new Error('Aucun média compatible dans la sélection.');
+    const incompatible=accepted.filter(({path})=>{const kind=importMediaKind(path);return kind && dataset_type!=='mixed' && kind!==dataset_type;});
+    if(incompatible.length)throw new Error(`Fichiers incompatibles avec le type choisi : ${incompatible.map(({path})=>path).join(', ')}`);
     let root;
-    if(pendingCreation?.parent===parent && pendingCreation.name===name) root=pendingCreation.root;
+    if(pendingCreation?.parent===parent && pendingCreation.name===name && pendingCreation.dataset_type===dataset_type && pendingCreation.image_format===image_format) root=pendingCreation.root;
     else {
-      const created=await api('create',{parent,name});
-      root=created.root;pendingCreation={parent,name,root};
+      const created=await api('create',{parent,name,dataset_type,image_format});
+      root=created.root;pendingCreation={parent,name,root,dataset_type,image_format};
     }
     $('root').value=root;
     const failures=[];let imported=0,skipped=0,metadataImported=0;
@@ -223,25 +483,28 @@ async function createDataset(event) {
         const {file,path}=accepted[i];$('import-status').textContent=`Import ${i+1}/${accepted.length} · ${path}`;
         try {
           const result=await uploadImage(file,importPathForFile(path),root);
-          if(/\.(jpe?g|png|webp|bmp)$/i.test(path)) {
+          if(/\.(jpe?g|png|webp|bmp|gif|tiff?|avif|hei[cf]|ppm|pgm|pnm|tga|ico|txt|md|csv|mp4|webm|mov|mkv|wav|mp3|ogg|flac|m4a)$/i.test(path)) {
             if(result.skipped)skipped++;else imported++;
           } else if(!result.skipped)metadataImported++;
         } catch(error) { failures.push(`${path} : ${error.message}`); }
         $('import-progress').value=i+1;
       }
     } finally { $('create-submit').disabled=false; }
-    const next=await api('scan',{root});dataset=next;index=-1;annotation=null;dirty=false;
+    const next=await api('scan',{root}),rootChanged=dataset?.root!==next.root;
+    dataset=next;index=-1;annotation=null;dirty=false;
+    if(rootChanged){datasetBrowserState.folder='';datasetBrowserState.query='';datasetBrowserState.kind='';datasetBrowserState.page=0;$('dataset-search').value='';$('dataset-kind').value='';}
+    renderDatasetBrowser();updatePageTitle();
     await prepareMaskBoxes(next);
     $('workspace').hidden=true;img.removeAttribute('src');
-    $('warnings').hidden=!next.warnings.length;$('warnings').querySelector('pre').textContent=next.warnings.join('\n');
-    if(next.images.length)await load(next.resume_index);
+    $('warnings').hidden=!next.warnings.length && !next.repairs.length;$('warnings').querySelector('pre').textContent=[...next.repairs.map(v=>'Réparé : '+v), ...next.warnings].join('\n');
+    if(next.images.length){await load(next.resume_index);selectWorkspacePage('files');setDatasetSetupVisible(false);}
     if(!failures.length) {
       pendingCreation=null;$('import-files').value='';$('import-folder').value='';
     }
-    const summary=`Dataset créé · ${imported} image(s) importée(s)${metadataImported?` · ${metadataImported} fichier(s) de métadonnées importé(s)`:''}${skipped?` · ${skipped} image(s) déjà identique(s) ignorée(s)`:''} · ${next.images.length} image(s) prête(s).`;
+    const summary=`Dataset créé · ${imported} média(s) importé(s)${metadataImported?` · ${metadataImported} fichier(s) de métadonnées importé(s)`:''}${skipped?` · ${skipped} média(s) déjà identique(s) ignoré(s)`:''} · ${next.images.length} média(s) prêt(s)${next.index?.written?' · index Mímir créé':''}.`;
     $('import-status').textContent=failures.length?`${failures.length} échec(s)`:summary;
     message(failures.length?`${summary}\n${failures.join('\n')}`:summary,failures.length>0);
-    status(next.images.length?'Dataset prêt':'Aucune image importée');
+    status(next.images.length?'Dataset prêt':'Aucun média importé');
     if(next.images.length)progress();
   });
 }
@@ -258,29 +521,53 @@ function renderRecords() {
   }
 }
 const fields = {
-  caption: ['captions','primary'], 'light-description':['lighting','description'], 'light-source':['lighting','source'], 'light-target':['lighting','target'], composition:['composition','description'], 'caption-verified':['quality','caption_verified'], 'relations-verified':['quality','relations_verified']
+  caption: ['captions','primary'], 'character-species':['character','species'], 'character-locomotion':['character','locomotion_category'], 'character-anatomy':['character','anatomy'], 'light-description':['lighting','description'], 'light-source':['lighting','source'], 'light-target':['lighting','target'], composition:['composition','description'], 'caption-verified':['quality','caption_verified'], 'relations-verified':['quality','relations_verified']
 };
 for (const [id, [group, key]] of Object.entries(fields)) $(id).addEventListener('input', () => { if (!annotation || busy) return; annotation[group][key] = $(id).type === 'checkbox' ? $(id).checked : $(id).value; changed(); });
+function updateRecognizedIdentity() {
+  if(!annotation || busy)return;
+  const name=$('identity-name').value.trim(),work=$('identity-work').value.trim(),before=JSON.stringify(annotation.identity ?? null);
+  if(name)annotation.identity={name,...(work?{work}:{})};
+  else delete annotation.identity;
+  if(before!==JSON.stringify(annotation.identity ?? null))changed();
+}
+for(const id of ['identity-name','identity-work'])$(id).addEventListener('input',updateRecognizedIdentity);
 $('alternatives').oninput = () => { if (!annotation || busy) return; annotation.captions.alternatives = $('alternatives').value.split('\n').filter(v => v.trim()); changed(); };
 function renderForm() {
-  for (const [id, [group, key]] of Object.entries(fields)) { if ($(id).type === 'checkbox') $(id).checked = annotation[group][key]; else $(id).value = annotation[group][key]; }
+  for (const [id, [group, key]] of Object.entries(fields)) {
+    if (!annotation[group])annotation[group]={};
+    if ($(id).type === 'checkbox') $(id).checked = !!annotation[group][key]; else $(id).value = annotation[group][key] || '';
+  }
+  $('identity-name').value=annotation.identity?.name || '';$('identity-work').value=annotation.identity?.work || '';
   $('alternatives').value = annotation.captions.alternatives.join('\n'); renderEntities(); renderRecords();
 }
 async function load(i) {
   if (i < 0 || i >= dataset.images.length) return;
   const relative = dataset.images[i], result = await api('load', {image:relative});
+  if(overlayRoot!==dataset.root){
+    overlayRoot=dataset.root;let saved=[];const key='mimir-track-colors:'+overlayRoot;
+    try{saved=JSON.parse(localStorage.getItem(key) || '[]');}catch{}
+    identityColor=AnnotationOverlays.palette(saved,entries=>{try{localStorage.setItem(key,JSON.stringify(entries));}catch{}});
+  }
+  for(const id of [...new Set([...(dataset.identities || []).map(v=>v.id),...result.annotation.entities.filter(e=>e.track?.id).map(e=>e.track.id)])].sort())identityColor(id);
+  hiddenEntities.clear();
   index = i; annotation = result.annotation; revision = result.revision; dirty = false; selected = -1; forceDraw = false; forceMask = null; skeletonTarget = null; focusedLink = null; gesture = null;
+  for(const entity of annotation.entities)if(entity.mask?.type==='polygon' && Array.isArray(entity.mask.points) && entity.mask.points.length>=3)entity.bbox=maskBounds(entity.mask.points);
+  annotationUndo=[];annotationRedo=[];savedAnnotationSnapshot=JSON.stringify(annotation);annotationSnapshot=savedAnnotationSnapshot;
+  let masksAdded=false;
   for(const mask of importedMasks[relative] || []) {
     if(annotation.entities.some(entity=>entity.mask_source===mask.source))continue;
     let n=1;while(annotation.entities.some(entity=>entity.id===`mask_${n}`))n++;
     const label=dataset.class_names?.[0] || 'Masque';
     annotation.entities.push({id:`mask_${n}`,phrase:label,role:'object',bbox:mask.bbox,class_id:0,mask_source:mask.source});
     if(!annotation.captions.primary.trim())annotation.captions.primary=`Zone annotée : ${label}.`;
-    dirty=true;
+    masksAdded=true;
   }
-  for(const entity of annotation.entities)if(entity.mask?.type==='polygon' && Array.isArray(entity.mask.points) && entity.mask.points.length>=3)entity.bbox=maskBounds(entity.mask.points);
-  $('workspace').hidden = false; $('filename').textContent = relative; message(); renderForm(); progress(); status(dirty ? 'Masques importés · non sauvegardés' : result.exists ? 'Annotation existante' : 'Nouvelle annotation');
-  img.src = `api/image.php?image=${encodeURIComponent(relative)}&dataset_root=${encodeURIComponent(dataset.root)}`;
+  $('workspace').hidden = false; $('filename').textContent = relative; message(); renderForm(); progress(); renderDatasetBrowser();updatePageTitle(relative);
+  if(masksAdded)changed();else updateHistoryButtons();
+  status(dirty ? 'Masques importés · non sauvegardés' : result.exists ? 'Annotation existante' : 'Préremplissage à vérifier · non sauvegardé');
+  showMedia(relative, result.media);
+  renderSegments();
   try { dataset.state = (await api('state', {image:relative})).state; progress(); } catch (e) { message(`Image chargée ; historique non enregistré : ${e.message}`,true); }
 }
 async function save() {
@@ -290,13 +577,13 @@ async function save() {
   revision = result.revision;
   if (result.state) dataset.state = result.state;
   if (!dataset.annotated.includes(savedImage)) dataset.annotated.push(savedImage);
-  dirty = false; status('Annotation sauvegardée'); progress();
+  dirty = false;savedAnnotationSnapshot=annotationSnapshot=JSON.stringify(annotation); status('Annotation sauvegardée'); progress();updateHistoryButtons();
   let warning=result.warning || '';
   try {
-    const refreshed=await api('scan',{root:dataset.root});
+    const refreshed=await api('scan',{root:dataset.root,refresh_index:!result.index?.written});
     const savedIndex=refreshed.images.indexOf(savedImage);
     if(savedIndex<0) throw new Error('L’image sauvegardée ne figure plus dans le dataset.');
-    dataset=refreshed;index=savedIndex;
+    dataset=refreshed;index=savedIndex;renderDatasetBrowser();updatePageTitle(savedImage);
   } catch(e) {
     warning=[warning,`Liste des identités non actualisée : ${e.message}`].filter(Boolean).join('\n');
   }
@@ -304,16 +591,111 @@ async function save() {
   message(warning || 'JSON enregistré à côté de l’image.', Boolean(warning));
   progress();
 }
-function navigate(i) { run(async () => { if (discard()) await load(i); }); }
+function navigate(i,page=null) { run(async () => { if (discard()) { await load(i); if(page)selectWorkspacePage(page); } }); }
+async function showScannedDataset(next,preferredImage=null) {
+  const rootChanged=dataset?.root!==next.root;
+  setDatasetSetupVisible(true);
+  dataset = next; index = -1; annotation = null; dirty = false; $('workspace').hidden = true; img.removeAttribute('src');
+  if(rootChanged){datasetBrowserState.folder='';datasetBrowserState.query='';datasetBrowserState.kind='';datasetBrowserState.page=0;$('dataset-search').value='';$('dataset-kind').value='';}
+  annotationUndo=[];annotationRedo=[];annotationSnapshot='';savedAnnotationSnapshot='';updateHistoryButtons();renderDatasetBrowser();updatePageTitle();
+  try { localStorage.setItem('lumen-annotation-root', next.root); } catch (_) { /* Storage may be disabled. */ }
+  $('root').value = next.root; $('warnings').hidden = !next.warnings.length && !next.repairs.length; $('warnings').querySelector('pre').textContent = [...next.repairs.map(v=>'Réparé : '+v), ...next.warnings].join('\n');
+  await prepareMaskBoxes(next);
+  if (!next.images.length) { status('Aucun média'); message('Aucun média compatible dans ce dossier.'); return; }
+  const preferred=preferredImage===null?-1:next.images.indexOf(preferredImage);
+  await load(preferred>=0?preferred:next.resume_index);
+  selectWorkspacePage('files');
+  setDatasetSetupVisible(false);
+}
 $('open').onsubmit = event => { event.preventDefault(); run(async () => {
   if (!discard()) return;
-  const next = await api('scan', {root:$('root').value}); dataset = next; index = -1; annotation = null; dirty = false; $('workspace').hidden = true; img.removeAttribute('src');
-  try { localStorage.setItem('lumen-annotation-root', next.root); } catch (_) { /* Storage may be disabled. */ }
-  $('root').value = next.root; $('warnings').hidden = !next.warnings.length; $('warnings').querySelector('pre').textContent = next.warnings.join('\n');
-  await prepareMaskBoxes(next);
-  if (!next.images.length) { status('Aucune image'); message('Aucune image supportée dans ce dossier.'); return; }
-  await load(next.resume_index);
+  await showScannedDataset(await api('scan', {root:$('root').value}));
 }); };
+function updatePngButton() {
+  const ready=Boolean(dataset && $('root').value.trim()===dataset.root);
+  $('convert-png').disabled=busy || !ready;
+  $('convert-png').title=ready?'Convertir les images du dataset ouvert en PNG':'Ouvrez ce dossier pour convertir ses images en PNG';
+}
+function renderPngProgress(job,phase='running',current='') {
+  const panel=$('png-conversion'),bar=$('png-conversion-progress');panel.hidden=false;panel.dataset.state=phase;
+  const cancel=$('png-conversion-cancel');cancel.hidden=!pngConversionRunning || ['done','error'].includes(phase);cancel.disabled=pngCancelRequested;
+  if(!job){
+    $('png-conversion-title').textContent='Conversion en PNG';bar.max=1;bar.removeAttribute('value');
+    $('png-conversion-status').textContent='Recherche des images à convertir…';$('png-conversion-counts').textContent='';$('png-conversion-current').textContent='';$('png-conversion-preserved').hidden=true;
+    panel.scrollIntoView({block:'nearest'});return;
+  }
+  const total=job.total,processed=job.processed,percent=total?Math.floor(processed*100/total):(job.done?100:0);
+  bar.max=Math.max(1,total);bar.value=total?processed:(job.done?1:0);
+  $('png-conversion-title').textContent=phase==='error'?'Conversion interrompue':job.cancelled?'Conversion arrêtée':phase==='done'?(total?'Conversion terminée':'Aucune image à convertir'):'Conversion en PNG';
+  $('png-conversion-status').textContent=phase==='refreshing'?'Actualisation du dataset…':`${processed} / ${total} images traitées · ${percent} %`;
+  $('png-conversion-counts').textContent=`Converties : ${job.converted} · Ignorées : ${job.skipped} · Échecs : ${job.failed}`;
+  $('png-conversion-current').textContent=current || (job.current?'Dernier fichier : '+job.current:'');
+  const kept=job.preserved || {},preserved=[];
+  if(kept.png)preserved.push(`Déjà en PNG : ${kept.png}`);
+  if(kept.masks)preserved.push(`Masques conservés : ${kept.masks}`);
+  if(kept.symlinks || kept.linked_sources)preserved.push(`Images liées conservées : ${(kept.symlinks || 0)+(kept.linked_sources || 0)}`);
+  $('png-conversion-preserved').hidden=!preserved.length;$('png-conversion-preserved').textContent=preserved.join(' · ');
+}
+async function convertPngDataset() {
+  if(!dataset || !discard())return;
+  const conversionRoot=dataset.root,previousImage=dataset.images[index] || null;
+  let job=null;const renamed={},errors=new Set();
+  pngConversionRunning=true;pngCancelRequested=false;
+  $('png-conversion-errors').replaceChildren();$('png-conversion-errors').hidden=true;
+  const showError=entry=>{
+    const text=typeof entry==='string'?entry:(entry.source?entry.source+' : ':'')+(entry.error || entry.message || 'Conversion impossible');
+    if(errors.has(text))return;errors.add(text);
+    const item=document.createElement('li');item.textContent=text;$('png-conversion-errors').append(item);$('png-conversion-errors').hidden=false;
+  };
+  const remember=state=>{
+    Object.assign(renamed,state.renamed || {});
+    for(const error of state.errors || [])showError(error);
+    if(state.result){
+      if(state.result.status==='converted')renamed[state.result.source]=state.result.destination;
+      if(state.result.error)showError(state.result);
+    }
+  };
+  try {
+    renderPngProgress(null);
+    const previous=await api('convert',{action:'status'});
+    // A final step may have completed while its HTTP response was lost. Keep
+    // that mapping even when planning a fresh, already-empty conversion.
+    Object.assign(renamed,previous.renamed || {});
+    job=previous.job_id && !previous.done && !previous.cancelled?previous:await api('convert',{action:'plan'});
+    remember(job);const files=job.files || [];
+    renderPngProgress(job);
+    while(!job.done && !pngCancelRequested){
+      const file=files[job.processed],current=typeof file==='string'?file:file?.source;
+      renderPngProgress(job,'running',current?'Conversion : '+current:'Conversion de l’image suivante…');
+      const next=await api('convert',{action:'step',job_id:job.job_id,processed:job.processed});
+      if(!next.done && next.processed<=job.processed)throw new Error('La conversion n’a pas progressé. Relancez le bouton pour reprendre.');
+      job=next;remember(job);renderPngProgress(job);
+    }
+    if(pngCancelRequested && !job.done){job=await api('convert',{action:'cancel',job_id:job.job_id});remember(job);}
+    // Recover mappings from already completed requests after a connection loss.
+    const latest=await api('convert',{action:'status'});if(latest.job_id===job.job_id)remember(latest);
+    renderPngProgress(job,'refreshing');
+    const next=await api('scan',{root:conversionRoot});
+    await showScannedDataset(next,renamed[previousImage] || previousImage);
+    renderPngProgress(job,'done');
+    message(job.cancelled?`Conversion arrêtée : ${job.processed} / ${job.total} images traitées.`:
+      job.total?`Conversion PNG terminée : ${job.converted} convertie(s), ${job.failed} échec(s).`:'Aucune image éligible à convertir en PNG.',job.failed>0);
+  }catch(error){
+    renderPngProgress(job,'error');
+    $('png-conversion-title').textContent='Conversion interrompue';$('png-conversion-status').textContent=error.message;
+    if(!job)$('png-conversion-progress').value=0;
+    message(error.message,true);
+  }finally{
+    pngConversionRunning=false;$('png-conversion-cancel').hidden=true;
+  }
+}
+$('convert-png').onclick=()=>run(convertPngDataset);
+$('png-conversion-cancel').onclick=()=>{
+  pngCancelRequested=true;$('png-conversion-cancel').disabled=true;
+  $('png-conversion-status').textContent='Arrêt demandé : l’image en cours sera terminée.';
+};
+$('root').addEventListener('input',updatePngButton);
+updatePngButton();
 $('create-form').onsubmit=createDataset;
 $('browse-parent').onclick=()=>{
   const fallback=dataset?.root?.split('/').slice(0,-1).join('/') || '/';
@@ -346,18 +728,37 @@ $('draw-track-occurrence').onclick = () => {
   const identity=dataset?.identities.find(item=>item.id===$('track-identity').value);
   if(!identity){message('Choisissez une identité déjà annotée dans le dataset.',true);return;}
   const entity=newEntity();entity.phrase=identity.name;entity.role='primary_subject';entity.track={id:identity.id,name:identity.name};
-  forceMask={target:selected,kind:'track'};forceDraw=false;skeletonTarget=null;renderEntities();draw();
+  revealOverlay('masks',entity);forceMask={target:selected,kind:'track'};forceDraw=false;skeletonTarget=null;renderEntities();draw();
   message(`Tracez le masque de ${identity.name} (${identity.id}) dans cette image.`);
 };
 $('add-attribute').onclick = () => { if (busy) return; annotation.attributes.push({entity:annotation.entities[selected]?.id || annotation.entities[0]?.id || '',property:'',value:''}); changed(); renderRecords(); };
 $('add-relation').onclick = () => { if (busy) return; annotation.relations.push({subject:annotation.entities[0]?.id || '',predicate:'',object:annotation.entities[1]?.id || annotation.entities[0]?.id || ''}); changed(); renderRecords(); };
-$('draw').onclick = () => { skeletonTarget = null;forceMask=null;forceDraw = true; selected = -1; renderEntities(); draw(); message('Glissez sur l’image pour créer une nouvelle entité.'); };
-$('draw-mask').onclick = () => { skeletonTarget=null;forceDraw=false;forceMask={target:-1,kind:'decor'};selected=-1;renderEntities();draw();message('Glissez librement sur le décor pour tracer un nouveau masque polygonal.'); };
-$('draw-ocr').onclick = () => { skeletonTarget=null;forceDraw=false;forceMask={target:-1,kind:'ocr'};selected=-1;renderEntities();draw();message('Glissez autour du texte à transcrire et traduire.'); };
-function removeBox() { const entity=annotation?.entities[selected];if(!busy && entity?.bbox) { delete entity.bbox;delete entity.mask;if(entity.ocr)delete entity.ocr;if(entity.track)delete entity.track;changed();renderEntities();draw(); } }
+$('draw').onclick = () => { revealOverlay('boxes');skeletonTarget = null;forceMask=null;forceDraw = true; selected = -1; renderEntities(); draw(); message('Glissez sur l’image pour créer une nouvelle entité.'); };
+$('draw-mask').onclick = () => startMaskTrace(-1,'decor');
+$('draw-mask-points').onclick = () => startMaskTrace(-1,'decor','polygon');
+$('draw-ocr').onclick = () => startMaskTrace(-1,'ocr');
+function removeBox() { const entity=annotation?.entities[selected];if(!busy && entity?.bbox && entityShapeVisible(entity)) { delete entity.bbox;delete entity.mask;if(entity.ocr)delete entity.ocr;if(entity.track)delete entity.track;changed();renderEntities();draw(); } }
 $('remove-box').onclick = removeBox;
 window.addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue=''; } });
-canvas.addEventListener('keydown', e => { if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); removeBox(); } });
+function cancelCanvasTool(){cancelCanvasGesture();skeletonTarget=null;forceMask=null;forceDraw=false;draw();}
+canvas.addEventListener('keydown', e => {
+  if(e.key==='Escape'){e.preventDefault();cancelCanvasTool();return;}
+  if(gesture?.type==='mask-polygon' && ['Delete','Backspace'].includes(e.key)) {
+    e.preventDefault();if(gesture.points.length>1)gesture.points.pop();gesture.preview=gesture.points.at(-1);draw();return;
+  }
+  if(gesture?.type==='mask-polygon' && e.key==='Enter') {
+    e.preventDefault();
+    if(gesture.points.length<3){message('Ajoutez au moins trois points pour fermer le contour.',true);return;}
+    finishMaskPolygon();return;
+  }
+  if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); removeBox(); }
+});
+document.addEventListener('keydown',e=>{
+  // Tool buttons retain keyboard focus until the first click on the image.
+  if(e.key!=='Escape' || e.defaultPrevented || e.isComposing || busy || !(gesture || skeletonTarget || forceMask || forceDraw))return;
+  if(document.querySelector('dialog[open]') || e.target.closest('input,textarea,select,[contenteditable="true"]'))return;
+  e.preventDefault();cancelCanvasTool();
+});
 // Work in the displayed image rectangle, excluding object-fit letterboxing.
 function rect() {
   const w=canvas.clientWidth, h=canvas.clientHeight, ratio=img.naturalWidth/img.naturalHeight;
@@ -369,6 +770,67 @@ function point(e, clamp=true) {
   if (!clamp && (x<0 || x>1 || y<0 || y>1)) return null; return [Math.max(0,Math.min(1,x)),Math.max(0,Math.min(1,y))];
 }
 function handles(b) { return [[b[0],b[1]],[b[2],b[1]],[b[2],b[3]],[b[0],b[3]],[(b[0]+b[2])/2,b[1]],[b[2],(b[1]+b[3])/2],[(b[0]+b[2])/2,b[3]],[b[0],(b[1]+b[3])/2]]; }
+// One hit test for the action and its cursor, in the same overlay priority order.
+function canvasHit(p,r) {
+  if(!forceDraw && overlayVisible('skeletons'))for(let i=annotation.entities.length-1;i>=0;i--){
+    const entity=annotation.entities[i];if(hiddenEntities.has(entity.id))continue;
+    let hit=null,nearest=13;
+    for(const candidate of [...(entity.skeleton?.points || [])].reverse()){
+      if(!candidate.position)continue;
+      const keys=AnnotationSkeleton.markerKind(candidate) && AnnotationSkeleton.validDirection(candidate.direction)?['from','to']:[];
+      const targets=[...keys.map(key=>({position:candidate.direction[key],key})),{position:candidate.position,key:null}];
+      for(const target of targets){
+        const distance=Math.hypot((target.position[0]-p[0])*r.w,(target.position[1]-p[1])*r.h);
+        if(distance<Math.min(nearest,target.key?7:AnnotationSkeleton.markerKind(candidate)?13:9)){hit={type:target.key?'direction':'joint',index:i,joint:candidate,key:target.key};nearest=distance;}
+      }
+    }
+    if(hit)return hit;
+  }
+  if(!forceDraw)for(let i=annotation.entities.length-1;i>=0;i--){
+    const entity=annotation.entities[i];
+    if(entityShapeVisible(entity) && entity.mask?.type==='polygon' && pointInPolygon(p,entity.mask.points))return {type:'mask',index:i};
+  }
+  if(!overlayVisible('boxes'))return null;
+  const entity=annotation.entities[selected];
+  if(!forceDraw && entityShapeVisible(entity) && entity.bbox && !entity.mask){
+    const handle=handles(entity.bbox).findIndex(h=>Math.abs(h[0]-p[0])*r.w<9 && Math.abs(h[1]-p[1])*r.h<9);
+    if(handle>=0)return {type:'resize',index:selected,handle};
+  }
+  if(!forceDraw)for(let i=annotation.entities.length-1;i>=0;i--){
+    const entity=annotation.entities[i],b=entity.bbox;
+    if(entityShapeVisible(entity) && !entity.mask && b && p[0]>=b[0] && p[0]<=b[2] && p[1]>=b[1] && p[1]<=b[3])return {type:'move',index:i};
+  }
+  return {type:'new'};
+}
+function updateCanvasCursor() {
+  const enabled=Boolean(annotation && !$('stage').hidden && img.complete && img.naturalWidth>0 && overlayVisible('all'));
+  const p=cursorPointer && point(cursorPointer,false),r=rect();
+  const target=skeletonTarget && overlayVisible('skeletons') && !hiddenEntities.has(skeletonTarget.entity.id)?{...skeletonTarget,marker:AnnotationSkeleton.markerKind(skeletonTarget.joint)}:null;
+  const mask=forceMask && overlayVisible('masks')?forceMask:gesture?.type==='mask-polygon'?gesture:null;
+  const hit=enabled && p && !gesture && !target && !mask && !forceDraw?canvasHit(p,r):null;
+  const key=AnnotationCursors.resolve({enabled,busy,inside:!cursorPointer || Boolean(p),gesture,mask,target,forceDraw,hit,boxes:overlayVisible('boxes')});
+  const appearance=AnnotationCursors.appearance(key);
+  const label=appearance.label+(target && ['joint','hand','foot'].includes(key)?' · '+target.joint.name:'');
+  if(canvas.dataset.cursor!==key){canvas.dataset.cursor=key;canvas.style.cursor=appearance.cursor;}
+  if(canvas.title!==label){canvas.title=label;canvas.setAttribute('aria-description',label);}
+  const hint=$('cursor-hint');
+  hint.hidden=!(enabled && !busy && appearance.drawing && cursorPointer && p);
+  if(!hint.hidden){
+    if(hint.textContent!==label)hint.textContent=label;
+    // Avoid layout reads or canvas repaints on ordinary pointer hover.
+    const x=cursorPointer.clientX,y=cursorPointer.clientY;
+    hint.style.left=Math.max(8,x>innerWidth-300?x-290:x+18)+'px';
+    hint.style.top=Math.max(8,Math.min(y+22,innerHeight-32))+'px';
+  }
+}
+function rememberCanvasPointer(e){cursorPointer=e.pointerType==='touch'?null:{clientX:e.clientX,clientY:e.clientY};}
+canvas.onpointerenter=e=>{rememberCanvasPointer(e);updateCanvasCursor();};
+canvas.onpointerleave=()=>{cursorPointer=null;updateCanvasCursor();};
+// Scrolling can move the image away from a stationary pointer.
+window.addEventListener('scroll',()=>{
+  if(cursorPointer && !gesture && document.elementFromPoint(cursorPointer.clientX,cursorPointer.clientY)!==canvas)cursorPointer=null;
+  updateCanvasCursor();
+},true);
 function updateLinkSimulation() {
   const enabled=$('simulate-links').checked;
   const tolerance=Number($('link-tolerance').value);
@@ -396,6 +858,7 @@ $('simulate-links').onchange=()=>{focusedLink=null;draw();};
 $('link-tolerance').oninput=()=>draw();
 function drawLinkSimulation(r) {
   for(const result of linkResults) {
+    if(hiddenEntities.has(result.owner) || hiddenEntities.has(result.target))continue;
     if(!result.position || !result.endpoint)continue;
     const target=annotation.entities.find(e=>e.id===result.target);if(!target?.bbox)continue;
     const focused=focusedLink && ['owner','point','target'].every(key=>focusedLink[key]===result[key]);
@@ -404,92 +867,234 @@ function drawLinkSimulation(r) {
     const [x,y]=result.position,[tx,ty]=result.endpoint;
     ctx.beginPath();ctx.moveTo(r.x+x*r.w,r.y+y*r.h);ctx.lineTo(r.x+tx*r.w,r.y+ty*r.h);ctx.stroke();ctx.setLineDash([]);
     ctx.beginPath();ctx.arc(r.x+x*r.w,r.y+y*r.h,focused?11:8,0,2*Math.PI);ctx.stroke();
-    if(focused) {ctx.font='13px system-ui';ctx.fillText(`→ ${result.target}`,r.x+x*r.w+12,r.y+y*r.h+18);}ctx.restore();
+    if(focused && overlayVisible('labels')) {ctx.font='13px system-ui';ctx.fillText(`→ ${result.target}`,r.x+x*r.w+12,r.y+y*r.h+18);}ctx.restore();
   }
 }
+function drawOverlayLabel(text,x,y,color,r) {
+  if(!overlayVisible('labels'))return;
+  ctx.font='12px system-ui';const width=Math.min(r.w,ctx.measureText(text).width+10);
+  x=Math.max(r.x,Math.min(r.x+r.w-width,x));y=Math.max(r.y+17,Math.min(r.y+r.h,y));
+  ctx.fillStyle='#101820e8';ctx.fillRect(x,y-17,width,20);ctx.fillStyle=color;ctx.fillText(text,x+5,y-3,Math.max(1,width-10));
+}
+function drawRelations(r) {
+  if(!overlayVisible('relations'))return;
+  for(const path of AnnotationOverlays.relationPaths(annotation.entities,annotation.relations,r,e=>!hiddenEntities.has(e.id))) {
+    const {start,end,control,label}=path,color=entityColor(path.subject);
+    ctx.strokeStyle=ctx.fillStyle=color;ctx.lineWidth=2;ctx.setLineDash([]);
+    ctx.beginPath();ctx.moveTo(start.x,start.y);ctx.quadraticCurveTo(control.x,control.y,end.x,end.y);ctx.stroke();
+    const angle=Math.atan2(end.y-control.y,end.x-control.x),length=10;
+    ctx.beginPath();ctx.moveTo(end.x,end.y);ctx.lineTo(end.x-length*Math.cos(angle-.45),end.y-length*Math.sin(angle-.45));ctx.lineTo(end.x-length*Math.cos(angle+.45),end.y-length*Math.sin(angle+.45));ctx.closePath();ctx.fill();
+    drawOverlayLabel(path.text,label.x,label.y,color,r);
+  }
+}
+function restoreDirection(joint,direction) {
+  if(direction)joint.direction=AnnotationSkeleton.copyDirection(direction);else delete joint.direction;
+}
+function cancelCanvasGesture() {
+  if(gesture?.type==='joint') {gesture.joint.position=[...gesture.initial];restoreDirection(gesture.joint,gesture.initialDirection);}
+  else if(gesture?.type==='direction')restoreDirection(gesture.joint,gesture.initialDirection);
+  else if(gesture && ['move','resize'].includes(gesture.type))annotation.entities[selected].bbox=gesture.initial;
+  gesture=null;
+}
+function moveSkeletonPoint(joint,p,initial=joint.position,direction=joint.direction) {
+  const result=AnnotationSkeleton.translatedGeometry(initial,direction,p);
+  joint.position=result.position;restoreDirection(joint,result.direction);
+}
+function beginDirection(entity,joint) {
+  if(!joint.position){message('Placez d’abord le point de la main ou du pied.',true);return;}
+  cancelCanvasGesture();forceMask=null;forceDraw=false;revealOverlay('skeletons',entity);
+  skeletonTarget={entity,joint,direction:true};canvas.focus();
+  const hand=AnnotationSkeleton.markerKind(joint)==='hand';
+  message(hand?'Direction de la main : cliquez au poignet, puis vers le bout des doigts. Échap pour annuler.':'Direction du pied : cliquez au talon, puis vers les orteils. Échap pour annuler.');draw();
+}
+function drawDirectionArrow(geometry,color,preview=false) {
+  const {from,to,angle}=geometry,length=Math.hypot(to[0]-from[0],to[1]-from[1]);
+  ctx.save();ctx.strokeStyle=ctx.fillStyle=color;ctx.lineWidth=2.2;ctx.setLineDash(preview?[4,3]:[]);
+  ctx.beginPath();ctx.moveTo(...from);ctx.lineTo(...to);ctx.stroke();ctx.setLineDash([]);
+  const size=Math.min(10,Math.max(3,length*.35));
+  ctx.beginPath();ctx.moveTo(...to);ctx.lineTo(to[0]-size*Math.cos(angle-.45),to[1]-size*Math.sin(angle-.45));ctx.lineTo(to[0]-size*Math.cos(angle+.45),to[1]-size*Math.sin(angle+.45));ctx.closePath();ctx.fill();
+  ctx.fillRect(from[0]-3,from[1]-3,6,6);ctx.strokeStyle='#ffffff';ctx.strokeRect(from[0]-3,from[1]-3,6,6);
+  ctx.beginPath();ctx.arc(to[0],to[1],3,0,Math.PI*2);ctx.stroke();ctx.restore();
+}
+function drawSkeletonMarker(joint,x,y,r,color) {
+  const kind=AnnotationSkeleton.markerKind(joint),direction=kind?AnnotationSkeleton.directionGeometry(joint,r):null;
+  if(direction)drawDirectionArrow(direction,color);
+  ctx.save();ctx.translate(x,y);ctx.rotate(direction?.angle || 0);ctx.lineWidth=1.6;ctx.strokeStyle='#101820';ctx.fillStyle=color;
+  ctx.beginPath();
+  if(kind==='hand') {ctx.rect(-5,-5,9,10);ctx.fill();ctx.stroke();ctx.strokeStyle=color;ctx.lineWidth=2;for(const y of [-4,-1,2,5]){ctx.beginPath();ctx.moveTo(4,y);ctx.lineTo(10,y);ctx.stroke();}ctx.beginPath();ctx.moveTo(-1,5);ctx.lineTo(3,9);ctx.stroke();}
+  else if(kind==='foot') {ctx.moveTo(-8,-3);ctx.lineTo(-8,3);ctx.quadraticCurveTo(-2,5,5,4);ctx.quadraticCurveTo(12,3,10,-2);ctx.quadraticCurveTo(8,-6,2,-5);ctx.closePath();ctx.fill();ctx.stroke();ctx.beginPath();ctx.moveTo(-5,-3);ctx.lineTo(-5,3);ctx.stroke();}
+  else {ctx.arc(0,0,5,0,Math.PI*2);ctx.fill();ctx.stroke();}
+  ctx.restore();return kind;
+}
 function draw() {
-  updateLinkSimulation();
+  updateCanvasCursor();updateLinkSimulation();updateOverlayLegend();
   const dpr=window.devicePixelRatio || 1; const width=Math.round(canvas.clientWidth*dpr), height=Math.round(canvas.clientHeight*dpr);
   if(canvas.width!==width || canvas.height!==height) {canvas.width=width;canvas.height=height;}
-  ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,canvas.clientWidth,canvas.clientHeight); const r=rect(); if (!r || !annotation) return;
-  annotation.entities.forEach((entity,i) => {
-    if(entity.mask?.type==='polygon' && Array.isArray(entity.mask.points) && entity.mask.points.length>=3) {
-      const points=entity.mask.points,b=entity.bbox || maskBounds(points), x=r.x+b[0]*r.w, y=r.y+b[1]*r.h;
-      ctx.beginPath();points.forEach((p,j)=>j?ctx.lineTo(r.x+p[0]*r.w,r.y+p[1]*r.h):ctx.moveTo(r.x+p[0]*r.w,r.y+p[1]*r.h));ctx.closePath();
-      ctx.fillStyle=i===selected?'#ffd58a44':'#f0a45b33';ctx.strokeStyle=i===selected?'#ffd58a':'#f0a45b';ctx.lineWidth=i===selected?3:2;ctx.fill();ctx.stroke();
-      ctx.font='13px system-ui';const text=entity.id,tw=ctx.measureText(text).width+10;ctx.fillStyle='#101820';ctx.fillRect(x,Math.max(r.y,y-21),tw,21);ctx.fillStyle='#e7edf3';ctx.fillText(text,x+5,Math.max(r.y,y-21)+15);
-      if(i===selected)for(const p of points){ctx.beginPath();ctx.arc(r.x+p[0]*r.w,r.y+p[1]*r.h,3,0,Math.PI*2);ctx.fillStyle='#fff0c2';ctx.fill();}
-      return;
-    }
-    if (!entity.bbox) return; const b=entity.bbox, x=r.x+b[0]*r.w, y=r.y+b[1]*r.h;
-    ctx.strokeStyle=i===selected?'#7ce1ba':'#91bafa'; ctx.fillStyle=i===selected?'#7ce1ba22':'#91bafa15'; ctx.lineWidth=i===selected?2.5:1.5; ctx.fillRect(x,y,(b[2]-b[0])*r.w,(b[3]-b[1])*r.h); ctx.strokeRect(x,y,(b[2]-b[0])*r.w,(b[3]-b[1])*r.h);
-    ctx.font='13px system-ui'; const text=entity.id, tw=ctx.measureText(text).width+10; ctx.fillStyle='#101820'; ctx.fillRect(x,Math.max(r.y,y-21),tw,21); ctx.fillStyle='#e7edf3'; ctx.fillText(text,x+5,Math.max(r.y,y-21)+15);
-    if(i===selected) {ctx.fillStyle='#7ce1ba'; for(const [hx,hy] of handles(b)) ctx.fillRect(r.x+hx*r.w-4,r.y+hy*r.h-4,8,8);}
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,canvas.clientWidth,canvas.clientHeight);
+  const r=rect();if(!r || !annotation || !overlayVisible('all'))return;
+  ctx.save();ctx.beginPath();ctx.rect(r.x,r.y,r.w,r.h);ctx.clip();
+  annotation.entities.forEach((entity,i)=>{
+    if(!entityShapeVisible(entity))return;
+    const b=AnnotationOverlays.bounds(entity);if(!b)return;
+    const color=entityColor(entity),x=r.x+b[0]*r.w,y=r.y+b[1]*r.h,points=entity.mask?.points;
+    ctx.strokeStyle=ctx.fillStyle=color;ctx.lineWidth=i===selected?3.5:2;ctx.setLineDash([]);
+    ctx.beginPath();
+    if(points?.length>=3){points.forEach((p,j)=>j?ctx.lineTo(r.x+p[0]*r.w,r.y+p[1]*r.h):ctx.moveTo(r.x+p[0]*r.w,r.y+p[1]*r.h));ctx.closePath();}
+    else ctx.rect(x,y,(b[2]-b[0])*r.w,(b[3]-b[1])*r.h);
+    ctx.save();ctx.globalAlpha=i===selected?.24:.12;ctx.fill();ctx.restore();ctx.stroke();
+    // The inner dashed outline also shows the role of a tracked identity.
+    if(entity.track?.id){ctx.save();ctx.strokeStyle=AnnotationOverlays.roleColor(entity.role);ctx.lineWidth=1;ctx.setLineDash([4,4]);ctx.stroke();ctx.restore();}
+    drawOverlayLabel(`${entity.track?.name || entity.id} · ${entity.role}`,x,y,color,r);
+    if(i===selected){ctx.fillStyle=color;ctx.strokeStyle='#ffffff';ctx.lineWidth=1;for(const [hx,hy] of points || handles(b)){ctx.fillRect(r.x+hx*r.w-3,r.y+hy*r.h-3,6,6);ctx.strokeRect(r.x+hx*r.w-3,r.y+hy*r.h-3,6,6);}}
   });
-  annotation.entities.forEach((entity,i) => {
-    const points=entity.skeleton?.points || []; ctx.strokeStyle=ctx.fillStyle=i===selected?'#ffd58a':'#f3a4df'; ctx.lineWidth=2;
-    for(const edge of entity.skeleton?.edges || []) {
-      const a=points.find(p=>p.name===edge.from)?.position,b=points.find(p=>p.name===edge.to)?.position;
-      if(a && b) {ctx.beginPath();ctx.moveTo(r.x+a[0]*r.w,r.y+a[1]*r.h);ctx.lineTo(r.x+b[0]*r.w,r.y+b[1]*r.h);ctx.stroke();if(edge.label)ctx.fillText(edge.label,r.x+(a[0]+b[0])/2*r.w,r.y+(a[1]+b[1])/2*r.h);}
+  if(overlayVisible('faces'))annotation.entities.forEach(entity=>{
+    if(hiddenEntities.has(entity.id))return;
+    for(const mesh of AnnotationSkeleton.faceMeshes(entity.skeleton)) {
+      for(const triangle of mesh.triangles) {
+        ctx.save();ctx.setLineDash([]);ctx.lineWidth=1.2;
+        ctx.strokeStyle=ctx.fillStyle=mesh.folded?'#ffb347':entityColor(entity);
+        ctx.beginPath();triangle.vertices.forEach(([x,y],i)=>i?ctx.lineTo(r.x+x*r.w,r.y+y*r.h):ctx.moveTo(r.x+x*r.w,r.y+y*r.h));
+        ctx.closePath();ctx.globalAlpha=.14;ctx.fill();ctx.globalAlpha=.85;ctx.stroke();ctx.restore();
+      }
     }
-    for(const joint of points) {
-      if(!joint.position) continue;
-      for(const id of joint.entities || []) {
-        const target=annotation.entities.find(e=>e.id===id),b=target?.bbox;
-        if(!b || target===entity) continue;
+  });
+  if(overlayVisible('skeletons'))annotation.entities.forEach(entity=>{
+    if(hiddenEntities.has(entity.id))return;
+    const points=entity.skeleton?.points || [];ctx.lineWidth=2;ctx.strokeStyle=ctx.fillStyle=entityColor(entity);ctx.setLineDash([]);
+    for(const edge of entity.skeleton?.edges || []){
+      const a=points.find(p=>p.name===edge.from)?.position,b=points.find(p=>p.name===edge.to)?.position;
+      if(a && b){ctx.beginPath();ctx.moveTo(r.x+a[0]*r.w,r.y+a[1]*r.h);ctx.lineTo(r.x+b[0]*r.w,r.y+b[1]*r.h);ctx.stroke();if(edge.label)drawOverlayLabel(edge.label,r.x+(a[0]+b[0])/2*r.w,r.y+(a[1]+b[1])/2*r.h,entityColor(entity),r);}
+    }
+    for(const joint of points){
+      if(!joint.position)continue;const color=AnnotationOverlays.roleColor(jointRole(joint));ctx.strokeStyle=ctx.fillStyle=color;
+      for(const id of joint.entities || []){
+        const target=annotation.entities.find(e=>e.id===id),b=AnnotationOverlays.bounds(target);if(!b || target===entity || hiddenEntities.has(id))continue;
         ctx.save();ctx.setLineDash([5,4]);ctx.beginPath();ctx.moveTo(r.x+joint.position[0]*r.w,r.y+joint.position[1]*r.h);ctx.lineTo(r.x+(b[0]+b[2])/2*r.w,r.y+(b[1]+b[3])/2*r.h);ctx.stroke();ctx.restore();
       }
-      const [x,y]=joint.position, parent=points.find(p=>p.name===joint.parent);
-      if(parent?.position) {ctx.beginPath();ctx.moveTo(r.x+x*r.w,r.y+y*r.h);ctx.lineTo(r.x+parent.position[0]*r.w,r.y+parent.position[1]*r.h);ctx.stroke();}
-      ctx.beginPath();ctx.arc(r.x+x*r.w,r.y+y*r.h,5,0,Math.PI*2);ctx.fill();ctx.font='12px system-ui';ctx.fillText(joint.name,r.x+x*r.w+8,r.y+y*r.h-6);
+      const [x,y]=joint.position,parent=points.find(p=>p.name===joint.parent);
+      if(parent?.position){ctx.beginPath();ctx.moveTo(r.x+x*r.w,r.y+y*r.h);ctx.lineTo(r.x+parent.position[0]*r.w,r.y+parent.position[1]*r.h);ctx.stroke();}
+      const kind=drawSkeletonMarker(joint,r.x+x*r.w,r.y+y*r.h,r,color),stance=AnnotationSkeleton.stanceLabel(joint);
+      drawOverlayLabel(joint.name+(stance?' · '+stance:''),r.x+x*r.w+(kind?18:8),r.y+y*r.h-6,color,r);
     }
   });
-  drawLinkSimulation(r);
-  if (gesture?.type==='new') { const [x,y]=gesture.start, [xx,yy]=gesture.end; ctx.strokeStyle='#ffd58a'; ctx.strokeRect(r.x+x*r.w,r.y+y*r.h,(xx-x)*r.w,(yy-y)*r.h); }
-  if (gesture?.type==='mask') { ctx.beginPath();gesture.points.forEach((p,i)=>i?ctx.lineTo(r.x+p[0]*r.w,r.y+p[1]*r.h):ctx.moveTo(r.x+p[0]*r.w,r.y+p[1]*r.h));ctx.strokeStyle='#ffd58a';ctx.fillStyle='#ffd58a33';ctx.lineWidth=2;ctx.closePath();ctx.fill();ctx.stroke(); }
+  if(skeletonTarget?.direction && skeletonTarget.from && overlayVisible('skeletons') && !hiddenEntities.has(skeletonTarget.entity.id)) {
+    const preview={direction:{from:skeletonTarget.from,to:skeletonTarget.preview || skeletonTarget.from}};
+    const geometry=AnnotationSkeleton.directionGeometry(preview,r);
+    if(geometry)drawDirectionArrow(geometry,AnnotationOverlays.roleColor(jointRole(skeletonTarget.joint)),true);
+    else {ctx.fillStyle='#ffffff';ctx.fillRect(r.x+skeletonTarget.from[0]*r.w-3,r.y+skeletonTarget.from[1]*r.h-3,6,6);}
+  }
+  drawRelations(r);
+  if(overlayVisible('skeletons'))drawLinkSimulation(r);
+  if(gesture?.type==='new' && overlayVisible('boxes')){const [x,y]=gesture.start,[xx,yy]=gesture.end;ctx.strokeStyle='#ffd58a';ctx.strokeRect(r.x+x*r.w,r.y+y*r.h,(xx-x)*r.w,(yy-y)*r.h);}
+  if(gesture?.type==='mask' && overlayVisible('masks')){ctx.beginPath();gesture.points.forEach((p,i)=>i?ctx.lineTo(r.x+p[0]*r.w,r.y+p[1]*r.h):ctx.moveTo(r.x+p[0]*r.w,r.y+p[1]*r.h));ctx.strokeStyle='#ffd58a';ctx.fillStyle='#ffd58a33';ctx.lineWidth=2;ctx.closePath();ctx.fill();ctx.stroke();}
+  if(gesture?.type==='mask-polygon' && overlayVisible('masks')){
+    const points=gesture.points;
+    ctx.beginPath();points.forEach((p,i)=>i?ctx.lineTo(r.x+p[0]*r.w,r.y+p[1]*r.h):ctx.moveTo(r.x+p[0]*r.w,r.y+p[1]*r.h));
+    if(gesture.preview)ctx.lineTo(r.x+gesture.preview[0]*r.w,r.y+gesture.preview[1]*r.h);
+    ctx.strokeStyle='#ffd58a';ctx.lineWidth=2;ctx.setLineDash([5,3]);ctx.stroke();ctx.setLineDash([]);
+    for(const p of points){ctx.beginPath();ctx.arc(r.x+p[0]*r.w,r.y+p[1]*r.h,3.5,0,Math.PI*2);ctx.fillStyle='#ffd58a';ctx.fill();ctx.strokeStyle='#101820';ctx.stroke();}
+  }
+  ctx.restore();
 }
-img.onload = () => { $('dimensions').textContent=`${img.naturalWidth} × ${img.naturalHeight}`; draw(); };
-img.onerror = () => { $('dimensions').textContent=''; ctx.clearRect(0,0,canvas.width,canvas.height); message('Image illisible ou format non affichable par ce navigateur.',true); };
-new ResizeObserver(draw).observe($('stage'));
+let baseStageWidth=0,baseStageHeight=0;
+function layoutStage() {
+  if(!img.naturalWidth || !img.naturalHeight)return;
+  const style=getComputedStyle(stage),borderX=parseFloat(style.borderLeftWidth)+parseFloat(style.borderRightWidth);
+  const borderY=parseFloat(style.borderTopWidth)+parseFloat(style.borderBottomWidth);
+  const width=Math.max(1,stage.offsetWidth-borderX),viewer=stage.parentElement;
+  const occupied=[...viewer.children].filter(child=>child!==stage && !child.hidden).reduce((total,child)=>{
+    const childStyle=getComputedStyle(child);
+    return total+child.getBoundingClientRect().height+(parseFloat(childStyle.marginTop)||0)+(parseFloat(childStyle.marginBottom)||0);
+  },0);
+  const availableHeight=Math.max(1,viewer.clientHeight-occupied-borderY);
+  const height=Math.max(1,Math.min(availableHeight,innerHeight*.72));
+  baseStageWidth=width;baseStageHeight=height;
+  stage.style.height=`${height+borderY}px`;
+  stageContent.style.width=`${width*imageZoom}px`;stageContent.style.height=`${height*imageZoom}px`;
+  stageContent.style.margin=imageZoom<1?'0 auto':'0';
+  updateZoomControls();draw();
+}
+function updateZoomControls() {
+  $('zoom-level').textContent=`${Math.round(imageZoom*100)} %`;
+  $('zoom-out').disabled=imageZoom<=.5;$('zoom-in').disabled=imageZoom>=4;
+}
+function setImageZoom(value,clientX=null,clientY=null) {
+  const next=Math.max(.5,Math.min(4,value));if(next===imageZoom || !img.naturalWidth)return;
+  const bounds=stage.getBoundingClientRect(),x=clientX??bounds.left+bounds.width/2,y=clientY??bounds.top+bounds.height/2;
+  const anchorX=baseStageWidth?(stage.scrollLeft+x-bounds.left)/(baseStageWidth*imageZoom):.5;
+  const anchorY=baseStageHeight?(stage.scrollTop+y-bounds.top)/(baseStageHeight*imageZoom):.5;
+  imageZoom=next;layoutStage();
+  if(next===1){stage.scrollLeft=0;stage.scrollTop=0;}
+  else {
+    stage.scrollLeft=anchorX*baseStageWidth*imageZoom-(x-bounds.left);
+    stage.scrollTop=anchorY*baseStageHeight*imageZoom-(y-bounds.top);
+  }
+}
+$('zoom-in').onclick=()=>setImageZoom(imageZoom*1.25);
+$('zoom-out').onclick=()=>setImageZoom(imageZoom/1.25);
+$('zoom-reset').onclick=()=>setImageZoom(1);
+stage.addEventListener('wheel',event=>{
+  if(!event.ctrlKey)return;
+  event.preventDefault();setImageZoom(imageZoom*(event.deltaY<0?1.15:1/1.15),event.clientX,event.clientY);
+},{passive:false});
+img.onload = () => { $('dimensions').textContent=`${img.naturalWidth} × ${img.naturalHeight}`; layoutStage(); };
+img.onerror = () => { $('dimensions').textContent=''; ctx.clearRect(0,0,canvas.width,canvas.height); updateCanvasCursor(); message('Image illisible ou format non affichable par ce navigateur.',true); };
+new ResizeObserver(layoutStage).observe(document.querySelector('.viewer'));
+window.addEventListener('resize',layoutStage);
 canvas.onpointerdown = e => {
-  if (busy || !annotation || e.button!==0) return; const p=point(e,false), r=rect(); if(!p) return;
+  rememberCanvasPointer(e);
+  if (busy || !annotation || !overlayVisible('all') || e.button!==0) return; const p=point(e,false), r=rect(); if(!p) return;
   canvas.focus();
-  if(forceMask) { canvas.setPointerCapture(e.pointerId);gesture={type:'mask',points:[p],target:forceMask.target,kind:forceMask.kind};forceMask=null;draw();return; }
-  if (skeletonTarget) {
+  if(gesture?.type==='mask-polygon') {
+    const first=gesture.points[0],last=gesture.points.at(-1);
+    if(gesture.points.length>=3 && Math.hypot((p[0]-first[0])*r.w,(p[1]-first[1])*r.h)<=12) finishMaskPolygon();
+    else if(Math.hypot((p[0]-last[0])*r.w,(p[1]-last[1])*r.h)>2) {gesture.points.push(p);gesture.preview=p;draw();}
+    return;
+  }
+  if(forceMask && overlayVisible('masks')) {
+    const target=forceMask;forceMask=null;
+    if(target.mode==='polygon')gesture={type:'mask-polygon',points:[p],preview:p,target:target.target,kind:target.kind};
+    else {canvas.setPointerCapture(e.pointerId);gesture={type:'mask',points:[p],target:target.target,kind:target.kind};}
+    draw();return;
+  }
+  if (skeletonTarget && overlayVisible('skeletons')) {
     const {entity, joint, face} = skeletonTarget;
+    if(!annotation.entities.includes(entity) || !entity.skeleton?.points.includes(joint)){skeletonTarget=null;draw();return;}
+    if(skeletonTarget.direction) {
+      if(!skeletonTarget.from){skeletonTarget.from=[...p];message(AnnotationSkeleton.markerKind(joint)==='hand'?'Cliquez maintenant vers le bout des doigts.':'Cliquez maintenant vers les orteils.');draw();return;}
+      if(Math.hypot((p[0]-skeletonTarget.from[0])*r.w,(p[1]-skeletonTarget.from[1])*r.h)<3){message('Choisissez une extrémité distincte, à au moins 3 pixels du départ.',true);return;}
+      joint.direction={...joint.direction,from:[...skeletonTarget.from],to:[...p]};skeletonTarget=null;changed();renderEntities();draw();return;
+    }
     if (face) {
       const scale=.08, aspect=img.naturalWidth/img.naturalHeight;
       for (const feature of face) feature.joint.position=[Math.max(0,Math.min(1,p[0]+feature.offset[0]*scale)),Math.max(0,Math.min(1,p[1]+feature.offset[1]*scale*aspect))];
     }
-    if (annotation.entities.includes(entity) && entity.skeleton?.points.includes(joint)) { joint.position = p; changed(); renderEntities(); }
+    if (annotation.entities.includes(entity) && entity.skeleton?.points.includes(joint)) { moveSkeletonPoint(joint,p); changed(); renderEntities(); }
     skeletonTarget = null; draw(); return;
   }
-  for (let i=annotation.entities.length-1; i>=0 && !forceDraw; i--) {
-    const entity=annotation.entities[i];
-    const joint=entity.skeleton?.points.find(j => j.position && Math.hypot((j.position[0]-p[0])*r.w,(j.position[1]-p[1])*r.h)<9);
-    if(joint) { selected=i;gesture={type:'joint',joint,initial:[...joint.position]}; canvas.setPointerCapture(e.pointerId); renderEntities(); draw(); return; }
+  const hit=canvasHit(p,r);if(!hit)return;
+  if(hit.type==='joint' || hit.type==='direction'){
+    selected=hit.index;gesture={type:hit.type,joint:hit.joint,key:hit.key,initial:[...hit.joint.position],initialDirection:AnnotationSkeleton.copyDirection(hit.joint.direction)};
+    canvas.setPointerCapture(e.pointerId);renderEntities();draw();return;
   }
-  for(let i=annotation.entities.length-1;i>=0 && !forceDraw;i--) {
-    const entity=annotation.entities[i];
-    if(entity.mask?.type==='polygon' && pointInPolygon(p,entity.mask.points)) { selected=i;renderEntities();draw();return; }
-  }
+  if(hit.type==='mask'){selected=hit.index;renderEntities();draw();return;}
   canvas.setPointerCapture(e.pointerId);
-  let hit=-1, handle=-1;
-  if (!forceDraw && annotation.entities[selected]?.bbox && !annotation.entities[selected]?.mask) handle=handles(annotation.entities[selected].bbox).findIndex(h=>Math.abs(h[0]-p[0])*r.w<9 && Math.abs(h[1]-p[1])*r.h<9);
-  if(handle>=0) gesture={type:'resize',start:p,initial:[...annotation.entities[selected].bbox],handle};
-  else {
-    if(!forceDraw) for(let i=annotation.entities.length-1;i>=0;i--) { const e=annotation.entities[i],b=e.bbox; if(!e.mask && b && p[0]>=b[0] && p[0]<=b[2] && p[1]>=b[1] && p[1]<=b[3]) {hit=i;break;} }
-    if(hit>=0) { selected=hit;gesture={type:'move',start:p,initial:[...annotation.entities[hit].bbox]};renderEntities(); }
-    else gesture={type:'new',start:p,end:p,target:selected};
-  } draw();
+  if(hit.type==='resize')gesture={type:'resize',start:p,initial:[...annotation.entities[selected].bbox],handle:hit.handle};
+  else if(hit.type==='move'){selected=hit.index;gesture={type:'move',start:p,initial:[...annotation.entities[selected].bbox]};renderEntities();}
+  else gesture={type:'new',start:p,end:p,target:entityShapeVisible(annotation.entities[selected])?selected:-1};
+  draw();
 };
 canvas.onpointermove = e => {
-  if(!gesture) return; const p=point(e); if(!p) return;
-  if(gesture.type==='joint') gesture.joint.position=p;
+  rememberCanvasPointer(e);
+  if(!gesture){updateCanvasCursor();if(skeletonTarget?.direction && skeletonTarget.from){const p=point(e);if(p){skeletonTarget.preview=p;draw();}}return;}
+  const p=point(e); if(!p) return;
+  if(gesture.type==='joint') moveSkeletonPoint(gesture.joint,p,gesture.initial,gesture.initialDirection);
+  else if(gesture.type==='direction')gesture.joint.direction[gesture.key]=[...p];
   else if(gesture.type==='mask') {
     const last=gesture.points[gesture.points.length-1],r=rect();
     if(Math.hypot((p[0]-last[0])*r.w,(p[1]-last[1])*r.h)>=3)gesture.points.push(p);
   }
+  else if(gesture.type==='mask-polygon')gesture.preview=p;
   else if(gesture.type==='new') gesture.end=p;
   else {
     const b=[...gesture.initial];
@@ -499,12 +1104,15 @@ canvas.onpointermove = e => {
   } draw();
 };
 canvas.onpointerup = e => {
-  if(!gesture) return; const g=gesture; gesture=null;
+  rememberCanvasPointer(e);
+  if(gesture?.type==='mask-polygon'){updateCanvasCursor();return;}
+  if(!gesture){updateCanvasCursor();return;} const g=gesture; gesture=null;
   if(g.type==='joint') { if(JSON.stringify(g.initial)!==JSON.stringify(g.joint.position)) changed(); renderEntities(); }
+  else if(g.type==='direction') {if(!AnnotationSkeleton.validDirection(g.joint.direction))restoreDirection(g.joint,g.initialDirection);else if(JSON.stringify(g.initialDirection)!==JSON.stringify(g.joint.direction))changed();renderEntities();}
   else if(g.type==='mask') {
     const p=point(e),last=g.points[g.points.length-1],r=rect();
     if(p && Math.hypot((p[0]-last[0])*r.w,(p[1]-last[1])*r.h)>=1)g.points.push(p);
-    setMask(g.points,g.target,g.kind);
+    setMask(simplifyMaskTrace(g.points,r),g.target,g.kind);
   }
   else if(g.type==='new') {
     const [x,y]=g.start,[xx,yy]=g.end, r=rect();
@@ -513,7 +1121,8 @@ canvas.onpointerup = e => {
   } else if(JSON.stringify(g.initial)!==JSON.stringify(annotation.entities[selected].bbox)) {changed();renderEntities();}
   draw();
 };
-canvas.onpointercancel = () => { if(gesture?.type==='joint') gesture.joint.position=gesture.initial; else if(gesture && gesture.type!=='new' && gesture.type!=='mask') annotation.entities[selected].bbox=gesture.initial; gesture=null;draw(); };
+canvas.onpointercancel = () => {cancelCanvasGesture();draw();};
+canvas.onlostpointercapture = () => {if(gesture){cancelCanvasGesture();draw();}};
 
 function addTail(entity) {
   const skeleton = entity.skeleton ||= {name:'personnalisé',points:[]};
@@ -539,46 +1148,90 @@ function jointRole(joint) {
   if (/^(tête|tete|head)(\s|$)/.test(name)) return 'tête';
   if (/^(main|hand)(\s|$)/.test(name)) return 'saisie';
   if (/^(pied|foot)(\s|$)/.test(name)) return 'support';
-  if (/^(hanche|hanches|bassin|pelvis|hip)(\s|$)/.test(name)) return 'articulation majeure';
+  if (/^(hanche|hanches|bassin|pelvis|hip|épaule|epaule|coude|poignet|genou|cheville|cou)(\s|$)/.test(name)) return 'articulation majeure';
   return 'point';
 }
 function placeFace(entity, head) {
-  const template=[['œil gauche',[-.25,-.15]],['œil droit',[.25,-.15]],['nez',[0,0]],['bouche',[0,.3]],['oreille gauche',[-.5,0]],['oreille droite',[.5,0]]];
-  const face=template.map(([part,offset])=>{
+  const face=AnnotationSkeleton.facialFeatures.map(([feature,part,offset])=>{
     const name=`${head.name} · ${part}`;
-    let joint=entity.skeleton.points.find(p=>p.name===name && p.parent===head.name);
+    let joint=entity.skeleton.points.find(p=>p.parent===head.name && (p.facial_feature===feature || (!p.facial_feature && p.name===name)));
     if(!joint) {
       let unique=name,n=2;while(entity.skeleton.points.some(p=>p.name===unique))unique=`${name} ${n++}`;
       joint={name:unique,parent:head.name,position:null,role:'détail facial'};
       entity.skeleton.points.push(joint);
     }
+    joint.facial_feature=feature;
     return {joint,offset};
   });
-  skeletonTarget={entity,joint:head,face};forceDraw=false;changed();renderEntities();
-  message('Cliquez au centre du visage pour positionner le calque. Ajustez ensuite chaque œil, oreille, le nez et la bouche en glissant les points.');
+  skeletonTarget={entity,joint:head,face};forceDraw=false;forceMask=null;gesture=null;changed();renderEntities();
+  revealOverlay('faces',entity);
+  updateCanvasCursor();
+  message('Cliquez au centre du visage, puis ajustez les six repères. Gauche/droite désignent le personnage (placement initial de face). Le maillage suit les points, sans détecter le contour réel du visage.');
 }
 function renderSkeleton(entity, card) {
   const section=document.createElement('div'); section.className='skeleton';
   if(!entity.skeleton) {
     section.append(button('+ Squelette humain',()=>{
-      const names=[['hanche',null],['cou','hanche'],['tête','cou'],['épaule gauche','cou'],['bras gauche','épaule gauche'],['main gauche','bras gauche'],['épaule droite','cou'],['bras droit','épaule droite'],['main droite','bras droit'],['hanche gauche','hanche'],['jambe gauche','hanche gauche'],['pied gauche','jambe gauche'],['hanche droite','hanche'],['jambe droite','hanche droite'],['pied droit','jambe droite']];
-      entity.skeleton={name:'humain',points:names.map(([name,parent])=>({name,parent,position:null,role:jointRole({name})}))}; changed();renderEntities();draw();
+      entity.skeleton=AnnotationSkeleton.humanPreset(); changed();renderEntities();draw();
     }),button('+ Squelette personnalisé',()=>{entity.skeleton={name:'personnalisé',points:[]};changed();renderEntities();}));
   } else {
     const skeleton=entity.skeleton;
     section.append(label('Nom du squelette',input(skeleton.name,v=>{skeleton.name=v;},'Nom du squelette')));
+    const guide=document.createElement('p');guide.className='hint';guide.textContent='Placez les points au centre des articulations : épaules, coudes, poignets, hanches, genoux, chevilles. Gauche/droite sont celles du personnage. Les mains et pieds désignent les extrémités. L’assistance nécessite une boîte autour du personnage.';section.append(guide);
+    const missingPoints=skeleton.points.filter(point=>point.position==null);
+    const poseAssist=button('Assister le positionnement',()=>run(async()=>{
+      const missing=skeleton.points.filter(point=>point.position==null);
+      if(!entity.bbox)throw new Error('Dessinez d’abord la boîte englobante du personnage.');
+      if(!missing.length)return;
+      const crop=skeletonVisionCrop(entity.bbox);
+      const result=await ollamaApi('pose',{image:dataset.images[index],image_data:crop.image_data,bbox:crop.bbox,points:missing.map(point=>point.name)},'Analyse du personnage avec Ollama…');
+      let placed=0;
+      for(const point of missing) {
+        const suggestion=result.points?.[point.name]?.position;
+        if(point.position==null && Array.isArray(suggestion) && suggestion.length===2 &&
+           suggestion.every(value=>Number.isFinite(value) && value>=0 && value<=1)) {
+          point.position=[crop.crop.left+suggestion[0]*crop.crop.width,crop.crop.top+suggestion[1]*crop.crop.height];placed++;
+        }
+      }
+      if(placed){revealOverlay('skeletons',entity);changed();renderEntities();draw();}
+      message(placed
+        ? `${placed} position(s) proposée(s). Vérifiez et ajustez chaque repère avant sauvegarde.`
+        : 'Aucune position suffisamment fiable proposée ; les points existants sont restés inchangés.');
+    }));
+    poseAssist.disabled=!entity.bbox || missingPoints.length===0;
+    section.append(poseAssist);
+    if(skeleton.name==='humain')section.append(button('Compléter / corriger les articulations',()=>{
+      entity.skeleton=AnnotationSkeleton.upgradeHuman(skeleton);skeletonTarget=null;changed();renderEntities();draw();
+      message('Articulations complétées. Les positions existantes sont conservées : vérifiez les anciens repères « bras » / « jambe », renommés en coudes / genoux, puis placez les nouveaux points.');
+    }));
+    for(const mesh of AnnotationSkeleton.faceMeshes(skeleton)) {
+      const status=document.createElement('p');status.className='hint';status.dataset.faceMesh=mesh.head;
+      status.textContent=`${mesh.head} : maillage 2D · ${mesh.placed}/6 repères · ${mesh.triangles.length}/5 facettes. `+(mesh.folded || mesh.degenerate.length?'Géométrie à vérifier : facettes repliées ou points alignés/confondus.':'Repère visuel, pas un masque de segmentation ni une validation automatique.');section.append(status);
+    }
     skeleton.points.forEach((joint,i)=>{
       const row=document.createElement('div');row.className='joint';
-      row.append(label('Point nommé',input(joint.name,v=>{const old=joint.name;joint.name=v;for(const p of skeleton.points) if(p.parent===old)p.parent=v;for(const edge of skeleton.edges || []) {if(edge.from===old)edge.from=v;if(edge.to===old)edge.to=v;}draw();},'tête, bras, jambe…')),
+      row.append(label('Point nommé',input(joint.name,v=>{const old=joint.name,kind=AnnotationSkeleton.markerKind(joint);if(kind && !joint.marker)joint.marker=kind;joint.name=v;for(const p of skeleton.points) if(p.parent===old)p.parent=v;for(const edge of skeleton.edges || []) {if(edge.from===old)edge.from=v;if(edge.to===old)edge.to=v;}draw();},'tête, coude, genou…')),
         label('Relié à',select(joint.parent || '',skeleton.points.filter(p=>p!==joint).map(p=>p.name),v=>{joint.parent=v || null;draw();},'Point parent')),
-        button(joint.position?'Replacer':'Placer',()=>{skeletonTarget={entity,joint};forceDraw=false;message(`Cliquez sur l’image pour placer « ${joint.name} ». Puis glissez le point pour le déplacer.`);}),
+        button(joint.position?'Replacer':'Placer',()=>{cancelCanvasGesture();forceMask=null;revealOverlay('skeletons',entity);skeletonTarget={entity,joint};forceDraw=false;updateCanvasCursor();message(`Cliquez sur l’image pour placer « ${joint.name} ». Puis glissez le point pour le déplacer.`);}),
         button('×',()=>{skeleton.points.splice(i,1);if(skeleton.edges)skeleton.edges=skeleton.edges.filter(edge=>edge.from!==joint.name && edge.to!==joint.name);for(const p of skeleton.points)if(p.parent===joint.name)p.parent=null;skeletonTarget=null;changed();renderEntities();draw();}));
       const role=jointRole(joint);
-      row.append(label('Nature du point',select(role,jointRoles,v=>{joint.role=v;renderEntities();draw();},'Nature du point')));
-      if(role==='tête') row.append(button('Positionner le calque du visage',()=>placeFace(entity,joint)));
+      row.append(label('Nature du point',select(role,jointRoles,v=>{cancelCanvasGesture();if(skeletonTarget?.joint===joint)skeletonTarget=null;joint.role=v;renderEntities();draw();},'Nature du point')));
+      const marker=AnnotationSkeleton.markerKind(joint);
+      row.append(label('Marquage',select(joint.marker || marker || 'point',['point','hand','foot'],v=>{cancelCanvasGesture();joint.marker=v;if(v==='point')delete joint.direction;skeletonTarget=null;changed();renderEntities();draw();},'Marquage', {point:'Point classique',hand:'Main · poignet → doigts',foot:'Pied · talon → orteils'})));
+      if(marker || Object.hasOwn(joint,'stance')){
+        row.append(label('Type d’appui',select(joint.stance || '', ['',...Object.keys(AnnotationSkeleton.stances)],v=>{
+          if(v)joint.stance=v;else delete joint.stance;
+        },'Type d’appui',{'':'Non précisé',...AnnotationSkeleton.stances})));
+      }
+      if(marker) {
+        const directionButton=button(joint.direction?'Redéfinir la direction':'Tracer la direction',()=>beginDirection(entity,joint));directionButton.disabled=!joint.position;row.append(directionButton);
+        if(joint.direction)row.append(button('Effacer la direction',()=>{cancelCanvasGesture();delete joint.direction;skeletonTarget=null;changed();renderEntities();draw();}));
+        const orientation=document.createElement('small');orientation.textContent=(marker==='hand'?'Main : poignet → doigts.':'Pied : talon → orteils.')+(joint.direction?' Carré = départ ; pointe = arrivée. Glissez les deux poignées pour ajuster.':' Direction non définie ; aucun sens déduit du parent.');row.append(orientation);
+      }
+      if(role==='tête') row.append(button('Positionner le calque du visage',()=>{revealOverlay('skeletons',entity);placeFace(entity,joint);}));
       const description=document.createElement('small');
       description.textContent={tête:'Tête : yeux, bouche, nez et oreilles.',support:'Membre de support du personnage : associez le sol ou un élément d’appui.',saisie:'Membre de saisie : associez les objets ou éléments tenus.', 'articulation majeure':'Articulation majeure du personnage.', 'détail facial':'Détail du calque facial : position ajustable.'}[role] || '';
-      row.append(description);
+      row.append(colorBadge(role,AnnotationOverlays.roleColor(role)),description);
       const bindings=document.createElement('div');bindings.className='point-bindings';
       const title=document.createElement('small');title.textContent=role==='saisie'?'Objets / éléments saisis':role==='support'?'Sol / éléments de support':'Entités liées à ce point';bindings.append(title);
       for(const target of annotation.entities) {
@@ -586,7 +1239,7 @@ function renderSkeleton(entity, card) {
         checkbox.onchange=()=>{joint.entities=checkbox.checked?[...new Set([...(joint.entities || []),target.id])]:(joint.entities || []).filter(id=>id!==target.id);changed();draw();};
         const l=label(target.id,checkbox);l.className='check';bindings.append(l);
       }
-      row.append(bindings,button('Effacer la position',()=>{joint.position=null;changed();renderEntities();draw();}));
+      row.append(bindings,button('Effacer la position',()=>{cancelCanvasGesture();joint.position=null;delete joint.direction;skeletonTarget=null;changed();renderEntities();draw();}));
       row.querySelector('input').onchange = () => renderEntities();
       const coords=document.createElement('small');coords.textContent=joint.position?joint.position.map(v=>v.toFixed(3)).join(', '):'Non placé';row.append(coords);section.append(row);
     });
@@ -601,3 +1254,126 @@ function renderSkeleton(entity, card) {
   section.append(button('+ Queue', () => addTail(entity)));
   card.append(section);
 }
+
+function showMedia(relative, info = {kind:'image'}) {
+  for (const id of ['video-preview','audio-preview']) { $(id).pause(); $(id).removeAttribute('src'); $(id).load(); $(id).hidden=true; }
+  img.removeAttribute('src');
+  $('stage').hidden=info.kind!=='image'; $('text-preview').hidden=info.kind!=='text'; $('annotate-selection').hidden=info.kind!=='text';
+  $('temporal-editor').hidden=!['video','audio'].includes(info.kind);
+  imageZoom=1;stage.scrollLeft=stage.scrollTop=0;updateZoomControls();
+  $('dimensions').textContent='';
+  $('media-info').textContent=[`Type : ${info.kind}`,info.width?`${info.width} × ${info.height}`:'',info.duration?`Durée : ${info.duration.toFixed(2)} s`:'',info.sample_rate?`${info.sample_rate} Hz · ${info.channels} canal(aux)`:'',info.warning || annotation.detection_warning || '',info.truncated?'Aperçu limité à 64 Kio.':'','Préremplissage automatique à vérifier avant sauvegarde.'].filter(Boolean).join(' · ');
+  const url=`api/image.php?image=${encodeURIComponent(relative)}&dataset_root=${encodeURIComponent(dataset.root)}`;
+  if(info.kind==='image')img.src=url;
+  else if(info.kind==='text')$('text-preview').textContent=info.text;
+  else {const player=$(info.kind+'-preview');player.hidden=false;player.src=url;}
+}
+function renderSegments() {
+  $('segments').replaceChildren();
+  (annotation.segments || []).forEach((segment,i)=>{
+    const row=document.createElement('div');row.className='record';
+    for(const key of ['start','end']) {
+      const field=document.createElement('input');field.type='number';field.min='0';field.step='0.01';field.value=segment[key];field.setAttribute('aria-label',key==='start'?'Début en secondes':'Fin en secondes');
+      field.oninput=()=>{segment[key]=field.valueAsNumber;changed();};row.append(field);
+    }
+    const text=document.createElement('textarea');text.value=segment.text;text.setAttribute('aria-label','Transcription ou description du segment');text.oninput=()=>{segment.text=text.value;changed();};
+    row.append(text,button('Lire',()=>{const player=$('video-preview').hidden?$('audio-preview'):$('video-preview');player.currentTime=segment.start;player.play().catch(e=>message(e.message,true));}),button('Supprimer',()=>{annotation.segments.splice(i,1);changed();renderSegments();}));
+    $('segments').append(row);
+  });
+}
+$('annotate-selection').onclick=()=>{
+  if(!annotation || busy)return;const selection=window.getSelection(),preview=$('text-preview');
+  if(!selection.rangeCount || selection.isCollapsed)return;const range=selection.getRangeAt(0);
+  if(!preview.contains(range.startContainer) || !preview.contains(range.endContainer)){message('Sélectionnez un passage dans le texte source.',true);return;}
+  const prefix=range.cloneRange();prefix.selectNodeContents(preview);prefix.setEnd(range.startContainer,range.startOffset);
+  const text=selection.toString(),start=[...prefix.toString()].length,entity=newEntity();entity.phrase=text;entity.text_span={start,end:start+[...text].length,text};renderEntities();
+};
+$('add-segment').onclick=()=>{if(!annotation || busy)return;const player=$('video-preview').hidden?$('audio-preview'):$('video-preview');const start=Number(player.currentTime.toFixed(2));(annotation.segments ||= []).push({start,end:start+1,text:''});changed();renderSegments();};
+$('repair').onclick=()=>{ $('open').requestSubmit(); };
+for(const [id,undo] of [['undo',true],['redo',false]])$(id).onclick=()=>restoreAnnotationHistory(undo);
+$('cancel-ollama').onclick=()=>{
+  if(!activeOllamaRequest)return;
+  activeOllamaRequest.abort();$('cancel-ollama').disabled=true;
+  $('ollama-progress-label').textContent='Annulation de la requête…';
+};
+document.addEventListener('keydown',event=>{
+  if(!(event.ctrlKey||event.metaKey) || event.altKey || event.isComposing || busy ||
+     event.target.closest?.('input,textarea,select,[contenteditable="true"]'))return;
+  const key=event.key.toLowerCase();
+  if(key==='z'){event.preventDefault();restoreAnnotationHistory(!event.shiftKey);}
+  else if(key==='y'){event.preventDefault();restoreAnnotationHistory(false);}
+});
+
+function detectionOverlap(a,b) {
+  if(!a?.bbox || !b?.bbox)return 0;
+  const [x1,y1,x2,y2]=a.bbox,[xx1,yy1,xx2,yy2]=b.bbox;
+  const intersection=Math.max(0,Math.min(x2,xx2)-Math.max(x1,xx1))*Math.max(0,Math.min(y2,yy2)-Math.max(y1,yy1));
+  const areaA=Math.max(0,x2-x1)*Math.max(0,y2-y1),areaB=Math.max(0,xx2-xx1)*Math.max(0,yy2-yy1);
+  return areaA+areaB>intersection?intersection/(areaA+areaB-intersection):0;
+}
+function sameDetectedEntity(existing,candidate) {
+  const overlap=detectionOverlap(existing,candidate);
+  const phrase=value=>(value || '').trim().replace(/\s+/g,' ').toLocaleLowerCase();
+  return overlap>=.6 || (overlap>=.25 && phrase(existing.phrase)===phrase(candidate.phrase));
+}
+$('detect-media').onclick=()=>run(async()=>{
+  if(!annotation)return;
+  const result=await ollamaApi('detect',{image:dataset.images[index],image_data:visionDetectionPreview()},'Analyse de l’image avec Ollama…');
+  let modified=false;
+  const filename=dataset.images[index].split('/').pop().replace(/\.[^.]+$/,'').replace(/[_-]+/g,' ').trim();
+  if(result.annotation.captions.primary?.trim() &&
+     (!annotation.captions.primary.trim() || (annotation.prefill_source==='filename' && annotation.captions.primary===filename))) {
+    annotation.captions.primary=result.annotation.captions.primary;
+    annotation.prefill_source=result.annotation.prefill_source;
+    modified=true;
+  }
+  const identity=result.annotation.identity;
+  if(typeof identity?.name==='string' && identity.name.trim() && !annotation.identity?.name?.trim()) {
+    annotation.identity={name:identity.name.trim(),...(typeof identity.work==='string'&&identity.work.trim()?{work:identity.work.trim()}:{})};
+    modified=true;
+  }
+  const character=result.annotation.character;
+  if(character) {
+    if(!annotation.character)annotation.character={species:'',locomotion_category:'',anatomy:''};
+    for(const [sourceKey,limit] of [['species',300],['locomotion_category',300],['anatomy',1000]]) {
+      if(!annotation.character[sourceKey]?.trim() && typeof character[sourceKey]==='string' && character[sourceKey].trim()) {
+        annotation.character[sourceKey]=character[sourceKey].trim().slice(0,limit);
+        modified=true;
+      }
+    }
+  }
+  for(const key of ['description','source','target']) {
+    if(!annotation.lighting[key].trim() && result.annotation.lighting[key]?.trim()) {
+      annotation.lighting[key]=result.annotation.lighting[key];modified=true;
+    }
+  }
+  if(!annotation.composition.description.trim() && result.annotation.composition.description?.trim()) {
+    annotation.composition.description=result.annotation.composition.description;modified=true;
+  }
+  let added=0;
+  for(const candidate of result.annotation.entities) {
+    if(annotation.entities.some(e=>sameDetectedEntity(e,candidate)))continue;
+    let n=1;while(annotation.entities.some(e=>e.id===`detected_${n}`))n++;candidate.id=`detected_${n}`;annotation.entities.push(candidate);added++;
+  }
+  modified ||= added>0;
+  if(modified)changed();
+  renderForm();draw();
+  const summary=modified?`${added} entité(s) ajoutée(s)${annotation.identity?.name?` · identité suggérée : ${annotation.identity.name}${annotation.identity.work?` (${annotation.identity.work})`:''}`:''} ; les champs renseignés ont été conservés. Vérifiez les suggestions avant sauvegarde.`
+    :'Aucun champ vide ni nouvel élément à compléter : les annotations existantes ont été conservées.';
+  message([summary,result.annotation.detection_warning].filter(Boolean).join('\n'));
+});
+
+function importMediaKind(path) {
+  if(/\.(jpe?g|png|webp|bmp|gif|tiff?|avif|hei[cf]|ppm|pgm|pnm|tga|ico)$/i.test(path))return 'image';
+  if(/\.(txt|md|csv)$/i.test(path))return 'text';
+  if(/\.(mp4|webm|mov|mkv)$/i.test(path))return 'video';
+  if(/\.(wav|mp3|ogg|flac|m4a)$/i.test(path))return 'audio';
+  return null;
+}
+$('dataset-type').onchange=()=>{
+  const kind=$('dataset-type').value;
+  $('image-format-options').hidden=!['image','mixed'].includes(kind);
+  if($('image-format-options').hidden)$('image-format').value='original';
+  const extensions={image:'.jpg,.jpeg,.png,.webp,.bmp,.gif,.tif,.tiff,.avif,.heic,.heif,.ppm,.pgm,.pnm,.tga,.ico',text:'.txt,.md,.csv',video:'.mp4,.webm,.mov,.mkv',audio:'.wav,.mp3,.ogg,.flac,.m4a',mixed:'.jpg,.jpeg,.png,.webp,.bmp,.gif,.tif,.tiff,.avif,.heic,.heif,.ppm,.pgm,.pnm,.tga,.ico,.txt,.md,.csv,.mp4,.webm,.mov,.mkv,.wav,.mp3,.ogg,.flac,.m4a'};
+  for(const id of ['import-files','import-folder'])$(id).accept=(extensions[kind] || extensions.mixed)+',.json,.mimir-meta';
+};

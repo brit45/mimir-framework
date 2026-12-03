@@ -1,143 +1,25 @@
--- ============================================================================
 -- Mímir Framework - Pipeline API
 -- Système de pipeline pour piloter tous les modèles depuis Lua
--- ============================================================================
 
 ---@class PipelineAPI
 local Pipeline = {}
 Pipeline.__index = Pipeline
 
--- ==========================================================================
--- Utilitaires (logger + config helpers)
--- ==========================================================================
-
-local function default_log(...)
-    local out = {}
-    for i = 1, select("#", ...) do
-        out[#out + 1] = tostring(select(i, ...))
-    end
-    io.stdout:write(table.concat(out, " ") .. "\n")
+-- Only composition helpers live here; model work stays in the native API.
+local function allocate_init(init, seed)
+    local ok, err = Mimir.Model.allocate_params()
+    if not ok then return false, err end
+    ok, err = Mimir.Model.init_weights(init or "xavier", seed or 1337)
+    if not ok then return false, err end
+    return true, Mimir.Model.total_params()
 end
 
-local log = (type(_G) == "table" and type(_G.log) == "function") and _G.log or default_log
-
-local function ensure_mimir()
-    if type(_G.Mimir) ~= "table" or type(_G.Mimir.Model) ~= "table" then
-        error("Mimir indisponible: lancez via ./bin/mimir --lua ...")
-    end
-end
-
-local function architecture_available(arch)
-    if type(Mimir.Architectures) ~= "table" or type(Mimir.Architectures.available) ~= "function" then
-        return true
-    end
-    local list = Mimir.Architectures.available()
-    if type(list) ~= "table" then return true end
-    for _, name in ipairs(list) do
-        if tostring(name) == tostring(arch) then
-            return true
-        end
-    end
-    return false
-end
-
-local function create_model_from_registry(arch, cfg)
-    if type(Mimir.Model) ~= "table" or type(Mimir.Model.create) ~= "function" then
-        return false, "Model.create indisponible"
-    end
-    if not architecture_available(arch) then
-        return false, "Architecture inconnue dans le registre: " .. tostring(arch)
-    end
-    local ok_create, err_create = Mimir.Model.create(arch, cfg)
-    if not ok_create then
-        return false, err_create
-    end
-    return true
-end
-
-local function tokenizer_create(vocab_size)
-    if type(Mimir.Tokenizer) ~= "table" or type(Mimir.Tokenizer.create) ~= "function" then
-        return true
-    end
-    local ok_tok, err_tok = Mimir.Tokenizer.create(vocab_size)
-    if ok_tok == false then
-        return false, err_tok
-    end
-    return true
-end
-
-local function dataset_load(dataset_path, ...)
-    if type(Mimir.Dataset) ~= "table" or type(Mimir.Dataset.load) ~= "function" then
-        return false, "Dataset API indisponible"
-    end
-    local ok_ds, n_or_err = Mimir.Dataset.load(dataset_path, ...)
-    if ok_ds == false then
-        return false, n_or_err
-    end
-    return true, n_or_err
-end
-
-local function build_allocate_init(init, seed)
-    if type(Mimir.Model.build) ~= "function" then
-        return false, "Model.build indisponible"
-    end
-    local ok_build, params_or_err = Mimir.Model.build()
-    if not ok_build then
-        return false, params_or_err
-    end
-
-    if type(Mimir.Model.allocate_params) == "function" then
-        local ok_alloc, err_alloc = Mimir.Model.allocate_params()
-        if not ok_alloc then
-            return false, err_alloc
-        end
-    end
-
-    if type(Mimir.Model.init_weights) == "function" then
-        local ok_init, err_init = Mimir.Model.init_weights(init or "xavier", seed or 1337)
-        if not ok_init then
-            return false, err_init
-        end
-    end
-
-    return true, params_or_err
-end
-
-local function model_train(epochs, lr)
-    if type(Mimir.Model.train) ~= "function" then
-        return false, "Model.train indisponible"
-    end
-    local ok_train, err_train = Mimir.Model.train(epochs, lr)
-    if ok_train == false then
-        return false, err_train
-    end
-    return true
-end
-
-local function infer_save_format(path)
-    if type(path) ~= "string" then return "raw_folder" end
-    if path:match("%.safetensors$") then return "safetensors" end
+local function save_format(path)
+    local extension = path:match("%.([^./]+)$")
+    if extension == "onnx" then return "onnx" end
+    if extension == "safetensors" or extension == "st" then return "safetensors" end
+    if extension == "json" then return "debug_json" end
     return "raw_folder"
-end
-
-local function serialization_save(path, format, options)
-    if type(Mimir.Serialization) ~= "table" or type(Mimir.Serialization.save) ~= "function" then
-        return false, "Serialization.save indisponible"
-    end
-    local ok_save, err_save = Mimir.Serialization.save(path, format, options)
-    if ok_save == false then
-        return false, err_save
-    end
-    return true
-end
-
-local function try_arch_default_config(model_type)
-    if type(_G.Mimir) ~= "table" then return nil end
-    if type(Mimir.Architectures) ~= "table" then return nil end
-    if type(Mimir.Architectures.default_config) ~= "function" then return nil end
-    local cfg = Mimir.Architectures.default_config(model_type)
-    if type(cfg) ~= "table" then return nil end
-    return cfg
 end
 
 local function pick_keys(src, keys)
@@ -173,7 +55,7 @@ end
 
 local function build_config(model_type, user_cfg, allowed_keys, fallback_cfg, legacy_mapper)
     user_cfg = user_cfg or {}
-    local base = try_arch_default_config(model_type) or (fallback_cfg or {})
+    local base = Mimir.Architectures.default_config(model_type) or (fallback_cfg or {})
     local cfg = pick_keys(base, allowed_keys)
     if type(legacy_mapper) == "function" then
         legacy_mapper(cfg, user_cfg)
@@ -187,33 +69,11 @@ local function build_config(model_type, user_cfg, allowed_keys, fallback_cfg, le
 end
 
 local function apply_model_dtype(cfg)
-    if type(cfg) ~= "table" then return true end
-    local dtype = cfg.dtype
-    if dtype == nil then return true end
-
-    local dtype_fn = nil
-    if type(Mimir) == "table" then
-        if type(Mimir.model) == "table" and type(Mimir.model.dtype) == "function" then
-            dtype_fn = Mimir.model.dtype
-        elseif type(Mimir.Model) == "table" and type(Mimir.Model.dtype) == "function" then
-            dtype_fn = Mimir.Model.dtype
-        end
-    end
-    if dtype_fn == nil then
-        -- Runtime ancienne: ignorer silencieusement.
-        return true
-    end
-
-    local ok, dt_or_err = dtype_fn(dtype)
-    if ok == false then
-        return false, dt_or_err
-    end
-    return true
+    if cfg.dtype == nil then return true end
+    return Mimir.Model.dtype(cfg.dtype)
 end
 
--- ============================================================================
 -- Pipeline de base
--- ============================================================================
 
 function Pipeline:new(name, config)
     local self = setmetatable({}, Pipeline)
@@ -231,12 +91,11 @@ end
 -- Charge la config par défaut depuis le registre pour une architecture.
 -- Peut appliquer un patch (overrides) en une seule étape.
 function Pipeline:loadDefaultConfig(arch, patch)
-    ensure_mimir()
     arch = arch or self.arch
     if type(arch) ~= "string" or arch == "" then
         return false, "architecture requise"
     end
-    local base = try_arch_default_config(arch)
+    local base = Mimir.Architectures.default_config(arch)
     if type(base) ~= "table" then
         return false, "default_config indisponible pour: " .. tostring(arch)
     end
@@ -276,6 +135,27 @@ function Pipeline:getBaseConfig()
     return deep_copy(self.base_config or {})
 end
 
+-- Lua pipelines share the single native current model.
+-- ONNX carries inference graphs; native checkpoints also support training resume.
+function Pipeline:save(path, format, options)
+    if not self.model then return false, "Modèle non construit" end
+    return Mimir.Serialization.save(path, format or save_format(path), options)
+end
+
+function Pipeline:load(path, format, options)
+    if not self.model then
+        local ok, err = Mimir.Model.create_empty(self.name, self.config)
+        if not ok then return false, err end
+    end
+    local ok, err = Mimir.Serialization.load(path, format or "auto", options)
+    if not ok then return false, err end
+    self.model = true
+    if not options or options.apply_model_config ~= false then
+        self.config = Mimir.Model.get_config()
+    end
+    return true
+end
+
 -- Pipeline générique basé sur le registre d'architectures.
 -- Permet d'utiliser une nouvelle architecture sans changer ce module.
 function Pipeline.FromRegistry(model_type, config, options)
@@ -293,7 +173,7 @@ function Pipeline.FromRegistry(model_type, config, options)
     if type(allowed) == "table" then
         cfg = build_config(arch, config, allowed, fallback, options.legacy_mapper)
     else
-        cfg = try_arch_default_config(arch) or {}
+        cfg = Mimir.Architectures.default_config(arch) or {}
         for k, v in pairs(fallback) do
             if cfg[k] == nil then cfg[k] = v end
         end
@@ -302,32 +182,28 @@ function Pipeline.FromRegistry(model_type, config, options)
 
     local pipe = Pipeline:new((options.name or (arch .. "_pipeline")), cfg)
     pipe.arch = arch
-    pipe.base_config = deep_copy(try_arch_default_config(arch) or cfg)
+    pipe.base_config = deep_copy(Mimir.Architectures.default_config(arch) or cfg)
 
     pipe.build = function(self)
-        ensure_mimir()
-        log("🏗️  Construction du pipeline (registry): " .. tostring(self.arch))
-
         if options.create_tokenizer == true then
             local vocab = self.config.vocab_size or self.config.max_vocab
             if type(vocab) == "number" and vocab > 0 then
-                local ok_tok, err_tok = tokenizer_create(vocab)
+                local ok_tok, err_tok = Mimir.Tokenizer.create(vocab)
                 if not ok_tok then return false, err_tok end
                 self.tokenizer = true
             end
         end
 
-        local ok_create, err_create = create_model_from_registry(self.arch, self.config)
+        local ok_create, err_create = Mimir.Model.create(self.arch, self.config)
         if not ok_create then return false, err_create end
 
         local ok_dt, err_dt = apply_model_dtype(self.config)
         if ok_dt == false then return false, err_dt end
 
-        local ok_build, params_or_err = build_allocate_init(self.config.init, self.config.seed)
+        local ok_build, params_or_err = allocate_init(self.config.init, self.config.seed)
         if not ok_build then return false, params_or_err end
 
         self.model = true
-        log("✓ Modèle construit via registre: " .. tostring(params_or_err) .. " paramètres")
         return true, params_or_err
     end
 
@@ -336,10 +212,10 @@ function Pipeline.FromRegistry(model_type, config, options)
             return false, "Modèle non construit"
         end
         if dataset_path ~= nil and dataset_path ~= "" then
-            local ok_ds, err_ds = dataset_load(dataset_path)
+            local ok_ds, err_ds = Mimir.Dataset.load(dataset_path)
             if not ok_ds then return false, err_ds end
         end
-        local ok_train, err_train = model_train(epochs or 10, lr or 0.0003)
+        local ok_train, err_train = Mimir.Model.train(epochs or 10, lr or 0.0003)
         if not ok_train then return false, err_train end
         self.trained = true
         return true
@@ -349,17 +225,10 @@ function Pipeline.FromRegistry(model_type, config, options)
         return Mimir.Model.infer(input)
     end
 
-    pipe.save = function(self, path)
-        local fmt = infer_save_format(path)
-        return serialization_save(path, fmt, { include_git_info = true, include_checksums = true })
-    end
-
     return pipe
 end
 
--- ============================================================================
 -- Constructeurs de pipelines spécialisés
--- ============================================================================
 
 -- Pipeline Transformer (GPT, BERT, etc.)
 function Pipeline.Transformer(config)
@@ -394,21 +263,18 @@ function Pipeline.Transformer(config)
     local cfg = build_config("transformer", config, allowed, fallback, legacy_map)
     local pipe = Pipeline:new("transformer_pipeline", cfg)
     pipe.arch = "transformer"
-    pipe.base_config = deep_copy(try_arch_default_config("transformer") or cfg)
-    
+    pipe.base_config = deep_copy(Mimir.Architectures.default_config("transformer") or cfg)
+
     pipe.build = function(self)
-        ensure_mimir()
-        log("🏗️  Construction du pipeline Transformer...")
-        
         -- Créer tokenizer
-        local ok_tok, err_tok = tokenizer_create(self.config.vocab_size)
+        local ok_tok, err_tok = Mimir.Tokenizer.create(self.config.vocab_size)
         if not ok_tok then
             return false, err_tok
         end
         self.tokenizer = true
-        
+
         -- Créer modèle
-        local ok_create, err_create = create_model_from_registry("transformer", self.config)
+        local ok_create, err_create = Mimir.Model.create("transformer", self.config)
         if not ok_create then
             return false, err_create
         end
@@ -417,66 +283,42 @@ function Pipeline.Transformer(config)
             return false, err_dt
         end
 
-        local ok_build, params_or_err = build_allocate_init(self.config.init, self.config.seed)
+        local ok_build, params_or_err = allocate_init(self.config.init, self.config.seed)
         if not ok_build then
             return false, params_or_err
         end
 
         self.model = true
-        log("✓ Modèle construit: " .. tostring(params_or_err) .. " paramètres")
         return true, params_or_err
     end
-    
+
     pipe.train = function(self, dataset_path, epochs, lr)
         if not self.model then
-            log("❌ Modèle non construit. Appelez build() d'abord.")
             return false
         end
-        
-        log("🎓 Entraînement du modèle...")
-        
+
         -- Charger dataset
-        local ok_ds, err_ds = dataset_load(dataset_path)
+        local ok_ds, err_ds = Mimir.Dataset.load(dataset_path)
         if not ok_ds then
             return false, err_ds
         end
-        if type(Mimir.Dataset) == "table" and type(Mimir.Dataset.prepare_sequences) == "function" then
-            Mimir.Dataset.prepare_sequences(self.config.seq_len)
-        end
-        
+        local ok_sequences, err_sequences = Mimir.Dataset.prepare_sequences(self.config.seq_len)
+        if not ok_sequences then return false, err_sequences end
+
         -- Entraîner
-        local ok_train, err_train = model_train(epochs or 10, lr or 0.0003)
+        local ok_train, err_train = Mimir.Model.train(epochs or 10, lr or 0.0003)
         if not ok_train then
             return false, err_train
         end
-        
+
         self.trained = true
-        log("✓ Entraînement terminé")
         return true
     end
-    
+
     pipe.generate = function(self, prompt, max_length)
-        if not self.trained and not self.model then
-            log("⚠️  Modèle non entraîné, génération peut être aléatoire")
-        end
-        
         return Mimir.Model.infer(prompt)
     end
-    
-    pipe.save = function(self, path)
-        if not self.model then
-            return false, "Modèle non construit"
-        end
 
-        local fmt = infer_save_format(path)
-        local ok_save, err_save = serialization_save(path, fmt, { include_git_info = true, include_checksums = true })
-        if not ok_save then
-            return false, err_save
-        end
-        log("✓ Pipeline sauvegardé: " .. tostring(path))
-        return true
-    end
-    
     return pipe
 end
 
@@ -502,13 +344,10 @@ function Pipeline.UNet(config)
     local cfg = build_config("unet", config, allowed, fallback, legacy_map)
     local pipe = Pipeline:new("unet_pipeline", cfg)
     pipe.arch = "unet"
-    pipe.base_config = deep_copy(try_arch_default_config("unet") or cfg)
-    
+    pipe.base_config = deep_copy(Mimir.Architectures.default_config("unet") or cfg)
+
     pipe.build = function(self)
-        ensure_mimir()
-        log("🏗️  Construction du pipeline UNet...")
-        
-        local ok_create, err_create = create_model_from_registry("unet", self.config)
+        local ok_create, err_create = Mimir.Model.create("unet", self.config)
         if not ok_create then
             return false, err_create
         end
@@ -517,54 +356,42 @@ function Pipeline.UNet(config)
             return false, err_dt
         end
 
-        local ok_build, params_or_err = build_allocate_init(self.config.init, self.config.seed)
+        local ok_build, params_or_err = allocate_init(self.config.init, self.config.seed)
         if not ok_build then
             return false, params_or_err
         end
 
         self.model = true
-        log("✓ UNet construit: " .. tostring(params_or_err) .. " paramètres")
         return true, params_or_err
     end
-    
+
     pipe.train = function(self, dataset_path, epochs, lr)
         if not self.model then
-            log("❌ Modèle non construit")
             return false
         end
-        
-        log("🎓 Entraînement UNet...")
-        local ok_ds, err_ds = dataset_load(dataset_path)
+
+        local ok_ds, err_ds = Mimir.Dataset.load(dataset_path)
         if not ok_ds then
             return false, err_ds
         end
-        local ok_train, err_train = model_train(epochs or 50, lr or 0.001)
+        local ok_train, err_train = Mimir.Model.train(epochs or 50, lr or 0.001)
         if not ok_train then
             return false, err_train
         end
-        
+
         self.trained = true
         return true
     end
-    
+
     pipe.segment = function(self, image_path)
         if not self.model then
             return nil, "Modèle non construit"
         end
-        
+
         -- Inférence pour segmentation
         return Mimir.Model.infer(image_path)
     end
-    
-    pipe.save = function(self, path)
-        local fmt = infer_save_format(path)
-        local ok_save, err_save = serialization_save(path, fmt, { include_git_info = true, include_checksums = true })
-        if not ok_save then
-            return false, err_save
-        end
-        return true
-    end
-    
+
     return pipe
 end
 
@@ -596,13 +423,10 @@ function Pipeline.VAE(config)
     local cfg = build_config("vae", config, allowed, fallback, legacy_map)
     local pipe = Pipeline:new("vae_pipeline", cfg)
     pipe.arch = "vae"
-    pipe.base_config = deep_copy(try_arch_default_config("vae") or cfg)
-    
+    pipe.base_config = deep_copy(Mimir.Architectures.default_config("vae") or cfg)
+
     pipe.build = function(self)
-        ensure_mimir()
-        log("🏗️  Construction du pipeline VAE...")
-        
-        local ok_create, err_create = create_model_from_registry("vae", self.config)
+        local ok_create, err_create = Mimir.Model.create("vae", self.config)
         if not ok_create then
             return false, err_create
         end
@@ -611,51 +435,48 @@ function Pipeline.VAE(config)
             return false, err_dt
         end
 
-        local ok_build, params_or_err = build_allocate_init(self.config.init, self.config.seed)
+        local ok_build, params_or_err = allocate_init(self.config.init, self.config.seed)
         if not ok_build then
             return false, params_or_err
         end
 
         self.model = true
-        log("✓ VAE construit: " .. tostring(params_or_err) .. " paramètres")
         return true, params_or_err
     end
-    
+
     pipe.train = function(self, dataset_path, epochs, lr)
-        log("🎓 Entraînement VAE...")
-        local ok_ds, err_ds = dataset_load(dataset_path)
+        local ok_ds, err_ds = Mimir.Dataset.load(dataset_path)
         if not ok_ds then
             return false, err_ds
         end
-        local ok_train, err_train = model_train(epochs or 100, lr or 0.001)
+        local ok_train, err_train = Mimir.Model.train(epochs or 100, lr or 0.001)
         if not ok_train then
             return false, err_train
         end
-        
+
         self.trained = true
         return true
     end
-    
+
     pipe.encode = function(self, input)
         -- Encoder vers espace latent
         return Mimir.Model.forward(input)
     end
-    
+
     pipe.decode = function(self, latent)
         -- Décoder depuis espace latent
         return Mimir.Model.infer(latent)
     end
-    
+
     pipe.generate = function(self, num_samples)
         -- Générer depuis bruit aléatoire
-        log("🎨 Génération de " .. num_samples .. " échantillons...")
         local samples = {}
         for i = 1, num_samples do
             table.insert(samples, Mimir.Model.infer(""))
         end
         return samples
     end
-    
+
     return pipe
 end
 
@@ -688,13 +509,10 @@ function Pipeline.ViT(config)
     local cfg = build_config("vit", config, allowed, fallback, legacy_map)
     local pipe = Pipeline:new("vit_pipeline", cfg)
     pipe.arch = "vit"
-    pipe.base_config = deep_copy(try_arch_default_config("vit") or cfg)
-    
+    pipe.base_config = deep_copy(Mimir.Architectures.default_config("vit") or cfg)
+
     pipe.build = function(self)
-        ensure_mimir()
-        log("🏗️  Construction du pipeline ViT...")
-        
-        local ok_create, err_create = create_model_from_registry("vit", self.config)
+        local ok_create, err_create = Mimir.Model.create("vit", self.config)
         if not ok_create then
             return false, err_create
         end
@@ -703,77 +521,48 @@ function Pipeline.ViT(config)
             return false, err_dt
         end
 
-        local ok_build, params_or_err = build_allocate_init(self.config.init, self.config.seed)
+        local ok_build, params_or_err = allocate_init(self.config.init, self.config.seed)
         if not ok_build then
             return false, params_or_err
         end
 
         self.model = true
-        log("✓ ViT construit: " .. tostring(params_or_err) .. " paramètres")
         return true, params_or_err
     end
-    
+
     pipe.train = function(self, dataset_path, epochs, lr)
-        log("🎓 Entraînement ViT...")
-        local ok_ds, err_ds = dataset_load(dataset_path)
+        local ok_ds, err_ds = Mimir.Dataset.load(dataset_path)
         if not ok_ds then
             return false, err_ds
         end
-        local ok_train, err_train = model_train(epochs or 300, lr or 0.001)
+        local ok_train, err_train = Mimir.Model.train(epochs or 300, lr or 0.001)
         if not ok_train then
             return false, err_train
         end
-        
+
         self.trained = true
         return true
     end
-    
+
     pipe.classify = function(self, image_path)
         return Mimir.Model.infer(image_path)
     end
-    
+
     return pipe
 end
 
 -- Pipeline GAN (Generative Adversarial Network)
 function Pipeline.GAN(config)
-    config = config or {}
-
-    -- Le framework expose un seul "modèle courant" côté Lua (Mimir.Model.*).
-    -- Un pipeline GAN nécessite au minimum 2 modèles simultanés (G + D) et
-    -- n'est donc pas supporté proprement par l'API publique actuelle.
-    local pipe = Pipeline:new("gan_pipeline", {})
-    
+    local pipe = Pipeline:new("gan_pipeline", config)
     pipe.build = function(self)
-        ensure_mimir()
-        log("⚠️  Pipeline GAN non supporté par l'API Lua actuelle")
         return false, "GAN: nécessite 2 modèles simultanés (non supporté)"
     end
-    
     pipe.train = function(self, dataset_path, epochs, lr)
-        log("🎓 Entraînement GAN (adversarial)...")
-        Mimir.Dataset.load(dataset_path)
-        
-        -- Entraînement adversarial
-        for epoch = 1, epochs do
-            -- Train discriminator
-            -- Train generator
-            log("  Epoch " .. epoch .. "/" .. epochs)
-        end
-        
-        self.trained = true
-        return true
+        return false, "GAN: nécessite 2 modèles simultanés (non supporté)"
     end
-    
     pipe.generate = function(self, num_samples)
-        log("🎨 Génération de " .. num_samples .. " images...")
-        local images = {}
-        for i = 1, num_samples do
-            table.insert(images, Mimir.Model.infer(""))
-        end
-        return images
+        return nil, "GAN: nécessite 2 modèles simultanés (non supporté)"
     end
-    
     return pipe
 end
 
@@ -800,13 +589,10 @@ function Pipeline.Diffusion(config)
     local cfg = build_config("diffusion", config, allowed, fallback, legacy_map)
     local pipe = Pipeline:new("diffusion_pipeline", cfg)
     pipe.arch = "diffusion"
-    pipe.base_config = deep_copy(try_arch_default_config("diffusion") or cfg)
-    
+    pipe.base_config = deep_copy(Mimir.Architectures.default_config("diffusion") or cfg)
+
     pipe.build = function(self)
-        ensure_mimir()
-        log("🏗️  Construction du pipeline Diffusion...")
-        
-        local ok_create, err_create = create_model_from_registry("diffusion", self.config)
+        local ok_create, err_create = Mimir.Model.create("diffusion", self.config)
         if not ok_create then
             return false, err_create
         end
@@ -815,39 +601,34 @@ function Pipeline.Diffusion(config)
             return false, err_dt
         end
 
-        local ok_build, params_or_err = build_allocate_init(self.config.init, self.config.seed)
+        local ok_build, params_or_err = allocate_init(self.config.init, self.config.seed)
         if not ok_build then
             return false, params_or_err
         end
 
         self.model = true
-        log("✓ Diffusion construit: " .. tostring(params_or_err) .. " paramètres")
         return true, params_or_err
     end
-    
+
     pipe.train = function(self, dataset_path, epochs, lr)
-        log("🎓 Entraînement Diffusion...")
-        local ok_ds, err_ds = dataset_load(dataset_path)
+        local ok_ds, err_ds = Mimir.Dataset.load(dataset_path)
         if not ok_ds then
             return false, err_ds
         end
-        local ok_train, err_train = model_train(epochs or 1000, lr or 0.0001)
+        local ok_train, err_train = Mimir.Model.train(epochs or 1000, lr or 0.0001)
         if not ok_train then
             return false, err_train
         end
-        
+
         self.trained = true
         return true
     end
-    
+
     pipe.generate = function(self, prompt, num_steps)
-        log("🎨 Génération via diffusion...")
-        log("  Prompt: " .. (prompt or "none"))
-        log("  Steps: " .. (num_steps or self.config.timesteps))
-        
+
         return Mimir.Model.infer(prompt)
     end
-    
+
     return pipe
 end
 
@@ -878,13 +659,10 @@ function Pipeline.ResNet(config)
     local cfg = build_config("resnet", config, allowed, fallback, legacy_map)
     local pipe = Pipeline:new("resnet_pipeline", cfg)
     pipe.arch = "resnet"
-    pipe.base_config = deep_copy(try_arch_default_config("resnet") or cfg)
-    
+    pipe.base_config = deep_copy(Mimir.Architectures.default_config("resnet") or cfg)
+
     pipe.build = function(self)
-        ensure_mimir()
-        log("🏗️  Construction du pipeline ResNet...")
-        
-        local ok_create, err_create = create_model_from_registry("resnet", self.config)
+        local ok_create, err_create = Mimir.Model.create("resnet", self.config)
         if not ok_create then
             return false, err_create
         end
@@ -893,35 +671,33 @@ function Pipeline.ResNet(config)
             return false, err_dt
         end
 
-        local ok_build, params_or_err = build_allocate_init(self.config.init, self.config.seed)
+        local ok_build, params_or_err = allocate_init(self.config.init, self.config.seed)
         if not ok_build then
             return false, params_or_err
         end
 
         self.model = true
-        log("✓ ResNet construit: " .. tostring(params_or_err) .. " paramètres")
         return true, params_or_err
     end
-    
+
     pipe.train = function(self, dataset_path, epochs, lr)
-        log("🎓 Entraînement ResNet...")
-        local ok_ds, err_ds = dataset_load(dataset_path)
+        local ok_ds, err_ds = Mimir.Dataset.load(dataset_path)
         if not ok_ds then
             return false, err_ds
         end
-        local ok_train, err_train = model_train(epochs or 90, lr or 0.1)
+        local ok_train, err_train = Mimir.Model.train(epochs or 90, lr or 0.1)
         if not ok_train then
             return false, err_train
         end
-        
+
         self.trained = true
         return true
     end
-    
+
     pipe.classify = function(self, image_path)
         return Mimir.Model.infer(image_path)
     end
-    
+
     return pipe
 end
 
@@ -946,13 +722,10 @@ function Pipeline.MobileNet(config)
     local cfg = build_config("mobilenet", config, allowed, fallback, legacy_map)
     local pipe = Pipeline:new("mobilenet_pipeline", cfg)
     pipe.arch = "mobilenet"
-    pipe.base_config = deep_copy(try_arch_default_config("mobilenet") or cfg)
-    
+    pipe.base_config = deep_copy(Mimir.Architectures.default_config("mobilenet") or cfg)
+
     pipe.build = function(self)
-        ensure_mimir()
-        log("🏗️  Construction du pipeline MobileNet...")
-        
-        local ok_create, err_create = create_model_from_registry("mobilenet", self.config)
+        local ok_create, err_create = Mimir.Model.create("mobilenet", self.config)
         if not ok_create then
             return false, err_create
         end
@@ -961,42 +734,37 @@ function Pipeline.MobileNet(config)
             return false, err_dt
         end
 
-        local ok_build, params_or_err = build_allocate_init(self.config.init, self.config.seed)
+        local ok_build, params_or_err = allocate_init(self.config.init, self.config.seed)
         if not ok_build then
             return false, params_or_err
         end
 
         self.model = true
-        log("✓ MobileNet construit: " .. tostring(params_or_err) .. " paramètres")
-        log("  Optimisé pour CPU/Edge devices")
         return true, params_or_err
     end
-    
+
     pipe.train = function(self, dataset_path, epochs, lr)
-        log("🎓 Entraînement MobileNet...")
-        local ok_ds, err_ds = dataset_load(dataset_path)
+        local ok_ds, err_ds = Mimir.Dataset.load(dataset_path)
         if not ok_ds then
             return false, err_ds
         end
-        local ok_train, err_train = model_train(epochs or 150, lr or 0.045)
+        local ok_train, err_train = Mimir.Model.train(epochs or 150, lr or 0.045)
         if not ok_train then
             return false, err_train
         end
-        
+
         self.trained = true
         return true
     end
-    
+
     pipe.classify = function(self, image_path)
         return Mimir.Model.infer(image_path)
     end
-    
+
     return pipe
 end
 
--- ============================================================================
 -- Pipeline Manager - Gestion de plusieurs pipelines
--- ============================================================================
 
 ---@class PipelineManagerAPI
 local PipelineManager = {}
@@ -1010,7 +778,6 @@ end
 
 function PipelineManager:add(name, pipeline)
     self.pipelines[name] = pipeline
-    log("✓ Pipeline ajouté: " .. name)
 end
 
 function PipelineManager:get(name)
@@ -1018,34 +785,29 @@ function PipelineManager:get(name)
 end
 
 function PipelineManager:list()
-    log("\n📋 Pipelines disponibles:")
     for name, pipe in pairs(self.pipelines) do
-        local status = pipe.model and "✓" or "○"
-        local trained = pipe.trained and " (trained)" or ""
-        log("  " .. status .. " " .. name .. trained)
+        print(name, pipe.model and "built" or "unbuilt", pipe.trained and "trained" or "")
     end
 end
 
 function PipelineManager:save_all(base_path)
-    log("\n💾 Sauvegarde de tous les pipelines...")
     for name, pipe in pairs(self.pipelines) do
         if pipe.model and pipe.save then
             local path = base_path .. "/" .. name
-            pipe:save(path)
+            local ok, err = pipe:save(path)
+            if not ok then return false, err end
         end
     end
-    log("✓ Tous les pipelines sauvegardés")
+    return true
 end
 
--- ============================================================================
 -- Exports
--- ============================================================================
 
 return {
     Pipeline = Pipeline,
     PipelineManager = PipelineManager,
     FromRegistry = Pipeline.FromRegistry,
-    
+
     -- Constructeurs directs
     Transformer = Pipeline.Transformer,
     UNet = Pipeline.UNet,

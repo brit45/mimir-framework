@@ -2,7 +2,7 @@
 #include "Planning/ExecutionCalibration.hpp"
 #include "Layers.hpp"
 #include "MemoryGuard.hpp"
-#include "runtimes/FiniteCheck.hpp"
+#include "runtimes/cpu/FiniteCheckDispatch.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -20,7 +20,7 @@ thread_local std::unordered_map<size_t,Entry> cache;
 thread_local std::unordered_map<const Layer*,Decision> forward_profiles,backward_profiles;
 void mix(size_t& h,size_t value){h^=value+0x9e3779b97f4a7c15ULL+(h<<6)+(h>>2);}
 bool finite(const Buffers& outputs) {
-    for(const auto& value:outputs)if(!RuntimeChecks::allFinite(value.data(),value.size()))return false;
+    for(const auto& value:outputs)if(!RuntimeChecks::allFiniteDispatched(value.data(),value.size()))return false;
     return true;
 }
 bool exact(const Buffers& a,const Buffers& b) {
@@ -86,7 +86,7 @@ bool prepareKey(const Request& request,const std::vector<Candidate>& candidates,
 }
 bool cachedDecision(const Request& request,size_t key,Decision& result) {
     auto found=cache.find(key);
-    if(found==cache.end() || found->second.uses>=ExecutionPolicy::Limits::calibration_refresh)return false;
+    if(found==cache.end() || (found->second.uses>=ExecutionPolicy::Limits::calibration_refresh && Calibration::measurementAvailable()))return false;
     ++found->second.uses;
     result=found->second.decision;result.cache_hit=true;
     auto& published=(request.backward?backward_profiles:forward_profiles)[request.layers.front()];
@@ -122,6 +122,9 @@ Decision select(const Request& request,const std::vector<Candidate>& candidates)
     auto& guard=MemoryGuard::instance();const auto limit=guard.getLimit(),used=guard.getCurrentBytes();
     if(guard.isBlocked() || guard.isFrozen() || (limit && (used>=limit || bytes>limit-used))) {
         result.reason="calibration memory guard";return publish();
+    }
+    if (!Calibration::consumeMeasurement()) {
+        result.reason="calibration deferred by training pass budget";return publish();
     }
     Buffers reference;
     auto probe=[&](const Candidate& candidate,double& seconds,bool compare) {

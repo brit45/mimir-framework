@@ -206,7 +206,7 @@ inline bool resize(const std::vector<float>& source, std::vector<float>& output,
 
 // Arbitrary axis: outer x axis_size x inner, including non-contiguous reductions.
 __global__ void causal_mask(float* scores,int rows,int columns){
-    const int i=blockIdx.x*blockDim.x+threadIdx.x;if(i<rows*columns && i%columns>i/columns)scores[i]=-1e9f;
+    const int i=blockIdx.x*blockDim.x+threadIdx.x;if(i<rows*columns && i%columns>i/columns)scores[i]=-INFINITY;
 }
 __global__ void softmax_kernel(const float* x, const float* dy, float* y, int axis_size,
                                int inner, bool logarithmic) {
@@ -228,10 +228,8 @@ __global__ void softmax_kernel(const float* x, const float* dy, float* y, int ax
     for (int a = threadIdx.x; a < axis_size; a += threads) {
         const int i = base+a*inner;
         const float probability = expf(x[i]-maximum)/sum;
-        // Preserve the existing CPU LogSoftmax backward contract, which uses
-        // the log output rather than its exponential in the reduction term.
-        const float log_probability = x[i]-maximum-logf(sum);
-        y[i] = dy ? (logarithmic ? dy[i]-log_probability*reduction : probability*(dy[i]-reduction))
+        // d log_softmax(x) = dy - softmax(x) * sum(dy).
+        y[i] = dy ? (logarithmic ? dy[i]-probability*reduction : probability*(dy[i]-reduction))
                   : (logarithmic ? x[i]-maximum-logf(sum) : probability);
     }
 }
@@ -320,12 +318,15 @@ __global__ void row_norm_grad(const float* dy,const float* xhat,float* dw,float*
 }
 inline bool row_norm(const std::vector<float>& x,const Layer& l,std::vector<float>& y,const std::vector<float>* dy=nullptr,std::vector<float>* dw=nullptr,std::vector<float>* db=nullptr) {
     const int width=l.in_features>0?l.in_features:x.size();const int rows=x.size()/width;
-    const float* w=l.affine?l.getWeights():nullptr;const bool bias=w && l.use_bias && l.getWeightsSize()>=2ULL*width;
+    const float* w=l.affine?l.getWeights():nullptr;
+    // RMSNorm is scale-only: a trailing legacy beta block is unused in both
+    // forward and backward, so it must not receive a fictitious derivative.
+    const bool bias=l.type_enum!=LayerType::RMSNorm && w && l.use_bias && l.getWeightsSize()>=2ULL*width;
     Buffer bx,bw,bg,by,bh,bdw,bdb;
     if(!bx.alloc(x.size()) || !bx.upload(x.data(),x.size()) || !by.alloc(x.size()))return false;
     if(w && (!bw.alloc(l.getWeightsSize()) || !bw.upload(w,l.getWeightsSize())))return false;
     if(dy && (!bg.alloc(x.size()) || !bg.upload(dy->data(),x.size()) || !bh.alloc(x.size())))return false;
-    row_norm_kernel<<<rows,threads>>>(bx.ptr,bw.ptr,bg.ptr,by.ptr,bh.ptr,width,l.eps>0?l.eps:1e-5f,l.type_enum==LayerType::RMSNorm,bias && (dy || l.type_enum!=LayerType::RMSNorm));
+    row_norm_kernel<<<rows,threads>>>(bx.ptr,bw.ptr,bg.ptr,by.ptr,bh.ptr,width,l.eps>0?l.eps:1e-5f,l.type_enum==LayerType::RMSNorm,bias);
     if(dy && w){
         if(!bdw.alloc(width) || (bias && !bdb.alloc(width)))return false;
         row_norm_grad<<<(width+threads-1)/threads,threads>>>(bg.ptr,bh.ptr,bdw.ptr,bdb.ptr,rows,width);
@@ -380,7 +381,11 @@ inline bool projection(const std::vector<const std::vector<float>*>& in,std::vec
 __global__ void geglu_kernel(const float* x,const float* dy,float* y,int width,int count){
     const int o=blockIdx.x*blockDim.x+threadIdx.x;if(o>=count)return;const int a=(o/width)*2*width+o%width,b=a+width;
     const float z=x[b],th=tanhf(.7978845608028654f*(z+.044715f*z*z*z)),gelu=z*.5f*(1+th);
-    if(!dy)y[o]=x[a]*gelu;else{y[a]=dy[o]*gelu;y[b]=dy[o]*x[a]*(.5f*(1+th)+.5f*z*(1-th*th)*.7978845608028654f*(1+3*.044715f*z*z));}
+    if(!dy)y[o]=x[a]*gelu;else{
+        const float derivative=th==1.f?1.f:th==-1.f?0.f:
+            .5f*(1+th)+.5f*z*(1-th*th)*.7978845608028654f*(1+3*.044715f*z*z);
+        y[a]=dy[o]*gelu;y[b]=dy[o]*x[a]*derivative;
+    }
 }
 inline bool geglu(const std::vector<float>& x,std::vector<float>& y,int width,const std::vector<float>* dy=nullptr){
     Buffer bx,bg,by;const int count=x.size()/2;y.resize(dy?x.size():count);

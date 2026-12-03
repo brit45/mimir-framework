@@ -7,10 +7,11 @@ compilation et matériel.
 
 ## Règle de définition des architectures
 
-Un graphe DL est écrit en C/C++ dans une classe dérivée de `Model`. Lua et JSON
-sélectionnent, configurent et exécutent cette architecture ; ils ne définissent
-pas sa topologie. MPK est l’autre voie de description, encore expérimentale et
-pas entièrement exploitable en production. Le
+Les architectures du registre sont écrites en C/C++ dans une classe dérivée
+de `Model`. JavaScript permet aussi de composer un prototype avec `nn.Module`
+ou `nn.Sequential`, puis de construire son graphe natif. Lua et JSON
+sélectionnent, configurent et exécutent les modèles. MPK transporte
+l’architecture sans les poids ; sa prise en charge des graphes reste partielle. Le
 [contrat des architectures](../07-Devs/08-Architecture-Contract.md) s’applique à
 tous les parcours.
 
@@ -39,6 +40,15 @@ critères de passage et des exercices.
 
 Vous avez terminé lorsque vous distinguez architecture C++, configuration,
 script de run et poids sauvegardés.
+
+### Prototyper directement en JavaScript
+
+Le [tutoriel 18 — Architecture JavaScript](18-Tuto-Architecture-JavaScript.md)
+montre comment composer des couches dans un script, écrire un `forward`,
+calculer les gradients natifs et exporter un MPK source ou binaire. Les poids
+sont sauvegardés séparément, puis rechargés avec l’architecture.
+La [référence JS](../03-API-Reference/21-JavaScript-API.md) décrit les couches,
+les formes fixes et les limites de cette API FLOAT32.
 
 ### Niveau 2 — Un apprentissage observable
 
@@ -91,8 +101,8 @@ environnement.
 | Installation, CLI, configuration JSON et `env` | [10 — Installation](10-Tuto-Installation-Configuration.md) | [CLI](../01-Getting-Started/03-CLI.md) |
 | Modèle, registre et cycle de vie | [08 — Registre au checkpoint](08-Tuto-Registre-Pipeline-Checkpoint.md) | [02 — Classe native](02-Tuto-Ajouter-Modele.md) |
 | Lua, arguments et scripts | [03 — Script Lua](03-Tuto-Coder-Script.md) | [17 — Automatisation](17-Tuto-Scripting-Exports-Tests-Contribution.md) |
+| Composition objet JS, gradients et export MPK | [18 — Architecture JavaScript](18-Tuto-Architecture-JavaScript.md) | [API JavaScript](../03-API-Reference/21-JavaScript-API.md) |
 | Texte, images, audio, vidéo, annotations | [11 — Données](11-Tuto-Donnees-Tokenizer.md) | [Données et formats](../02-User-Guide/03-Data.md) |
-| Espèce, locomotion et anatomie visibles | [19 — Personnage](19-Tuto-Annotation-Personnage.md) | [Guide Annotor](../../annotator/README.md) |
 | BPE, vocabulaire et contexte | [11 — Tokenizer](11-Tuto-Donnees-Tokenizer.md) | [Tokenizer et encodeur](../02-User-Guide/07-Tokenizer-Encoder.md) |
 | Loss, gradients, optimiseur et validation | [12 — Apprentissage](12-Tuto-Entrainement-Validation-Reprise-Inference.md) | [Autograd](../04-Architecture-Internals/13-Autograd-Gradients.md) |
 | Reprise, checkpoints et inférence | [12 — Apprentissage](12-Tuto-Entrainement-Validation-Reprise-Inference.md) | [Checkpoints](../02-User-Guide/08-Checkpoints.md) |

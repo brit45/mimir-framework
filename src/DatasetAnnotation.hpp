@@ -64,7 +64,8 @@ inline std::string datasetAnnotationCaption(const nlohmann::json& a,
     require(a.contains("captions") && a["captions"].is_object() &&
             a["captions"].contains("primary") && a["captions"]["primary"].is_string(), "captions.primary must be a string");
     const std::string primary = a["captions"]["primary"].get<std::string>();
-    require(primary.find_first_not_of(" \t\r\n") != std::string::npos, "captions.primary is empty");
+    // Annotor allows a caption to be empty: structured entities, skeletons and
+    // relations remain available independently of this optional description.
     if (a["captions"].contains("alternatives")) {
         require(a["captions"]["alternatives"].is_array(), "captions.alternatives must be an array");
         for (const auto& v : a["captions"]["alternatives"]) require(v.is_string(), "alternative must be a string");

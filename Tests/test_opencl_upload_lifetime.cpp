@@ -69,6 +69,19 @@ int main() {
             reset(); require(device->run(memory,arguments)); check();
             require(writes == 2 && nonblocking == 2 && drains == 0);
         }
-        std::cout << "OPENCL_ASYNC_UPLOAD_LIFETIME_OK failures=4 recovery=4\n";
+        // Grouped submissions finish on their final blocking read. Preserve
+        // error-path drains without imposing an extra queue-wide finish on
+        // successful batches.
+        reset();require(device->runBatch(memory,{arguments},{{size_t(1+count),count}}));check();
+        require(writes==2 && nonblocking==2 && drains==0);
+        for(auto fault:{Failure::FirstUpload,Failure::SecondUpload,Failure::Argument,Failure::Read}) {
+            reset();failure=fault;
+            require(!device->runBatch(memory,{arguments},{{size_t(1+count),count}}));
+            require(drains==1);
+            std::fill(memory.begin(),memory.end(),42.f);failure=Failure::None;
+            reset();require(device->runBatch(memory,{arguments},{{size_t(1+count),count}}));check();
+            require(drains==0);
+        }
+        std::cout << "OPENCL_ASYNC_UPLOAD_LIFETIME_OK failures=8 recovery=8 successful_batch_drains=0\n";
     } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

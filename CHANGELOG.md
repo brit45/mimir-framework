@@ -7,6 +7,55 @@ et ce projet adhère au [Semantic Versioning](https://semver.org/lang/fr/).
 
 ## [Non publié]
 
+### Géométrie des poids actifs dans la Viz 3D
+
+- Rendu des synapses par coefficient vérifié, positions distinctes pour les
+  coefficients parallèles et provenance des coordonnées dans les noyaux.
+- Tips multidimensionnels avec composition 3D calibrée sur la sortie réelle,
+  proportions conservées et volumes séparés pour le quatrième axe des Conv4D.
+- Les positions de la vue « Poids actifs (DL) » suivent les profils signés,
+  amplitudes RMS et variations réellement capturées, avec profondeur du graphe
+  conservée et rapprochement borné des seules liaisons pondérées vérifiées.
+- Interpolation par identité stable, pause et export des coordonnées affichées ;
+  les ancrages topologiques et les paramètres du modèle restent intacts.
+- Export JSON/HTML des mesures et de leur portée, avec relecture interpolée
+  des captures compatibles, sans mouvement autonome sur une capture fixe.
+
+### Parcours VAEText, reprise et inférence
+
+- Nouvelle architecture VAEText v3 : tokens latents structurés, requêtes
+  normalisées et décodeur par attention sur le latent, sans bypass encodeur.
+  Initialisation correcte des normalisations, matrices d'attention et biais.
+- Préapprentissage sans bruit puis montée progressive du bruit et du masquage ;
+  validation de plusieurs fenêtres espacées par fichier avec offsets visibles.
+  Les reprises v1/v2 conservent leur topologie et leurs anciens réglages.
+- Contrôle d'apprentissage natif avec le tokenizer BPE de 31 005 tokens :
+  reconstruction exacte de 30 phrases d'entraînement et de six combinaisons
+  de validation après 6 200 mises à jour en mode VAE complet ; vérification
+  après rechargement. Ce petit corpus ne mesure pas un raisonnement général.
+- Sélection de la reconstruction `ce` dans Viz, htop et la configuration live,
+  avec alias communs et conservation du choix lors des réglages LR/KL.
+  Routage CE multiclasse explicite, validation des IDs et dimensions, et refus
+  des pertes pixel incompatibles avec les logits VAEText avant entraînement.
+- Correction de la recherche de mots entiers dans les vocabulaires BPE,
+  qui produisait des entrées dominées par `<UNK>` : encodage BPE cohérent entre
+  entraînement, cache, validation, prompts et encodeur VAEText importé par Lumen.
+  Mode sauvegardé et taux d'inconnus sur les entrées propres ; anciens runs
+  préservés, nouveau run requis pour changer d'encodage.
+- Parcours de toutes les fenêtres des fichiers texte pour les nouveaux runs,
+  avec cache natif de tokens sur disque, lecture progressive, contrôles SHA-256
+  et réutilisation des blocs déjà préparés.
+- Budget de mises à jour par époque, curseur de reprise au milieu d'un shard,
+  checkpoints en pas et tirages latents/masquage déterminés par l'étape.
+  Les anciens checkpoints conservent le parcours historique `sample`.
+- Prompts naturels vers logits, cache borné des IDs de prompts et export top-k
+  natif facultatif ; reconstruction décodée depuis les IDs argmax.
+- Calibration runtime amortie entre passages d'entraînement, avec cache des
+  décisions, contrôles numériques et mode exhaustif conservé pour les benchmarks.
+- Guides [VAEText](docs/02-User-Guide/11-VAEText.md) et
+  [performances](docs/05-Advanced/01-Performance.md) actualisés ; mesures CPU sur
+  cas contrôlés, sans extrapolation à l'entraînement complet du grand corpus.
+
 ### Routage des tests natifs CUDA
 
 - Préparation commune des tests de parité CUDA/Vulkan/OpenCL, avec calibration

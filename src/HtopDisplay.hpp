@@ -1,6 +1,8 @@
 #pragma once
+#include "FrameworkLog.hpp"
 #include "SkipConnectionControl.hpp"
 #include "LiveModelConfig.hpp"
+#include "viz/ReconstructionLossSelection.hpp"
 #include "viz/TerminalModelGraph.hpp"
 #include "DebugJsonExportDialog.hpp"
 
@@ -36,9 +38,6 @@ struct winsize {
 #include <sys/ioctl.h>
 #include <unistd.h>
 #endif
-
-void framework_log_write(const char* data, size_t size);
-void framework_log_write_file_only(const char* data, size_t size);
 
 // Petit streambuf qui écrit directement dans un file descriptor (ex: /dev/tty).
 // Objectif: permettre à l'UI d'écrire sur le terminal même si stdout/stderr sont redirigés.
@@ -461,7 +460,7 @@ public:
     bool debugJsonVisible() const { return debug_json_dialog_.visible; }
     void debugJsonKey(char key) {
         auto& form = debug_json_dialog_;
-        if (!form.visible) { form.open(); return; }
+        if (!form.visible) { form.open(std::atomic_load(&runtime_config_)->debugJsonDirectory()); return; }
         if (key == '\033') form.visible = false;
         else if (key == '\t') form.move();
         else if (key == '\r' || key == '\n') form.submit(*std::atomic_load(&runtime_config_));
@@ -923,9 +922,8 @@ public:
             const int selected = std::clamp(
                 live_selected_parameter_.load(std::memory_order_relaxed), 0, 6);
             const char* labels[] = {"LR", "LR-WU", "KL-BETA", "KL-WU", "RECON", "MU x", "LOGVAR x"};
-            const char* recon_losses[] = {"mse", "mae", "huber", "charbonnier", "gaussian_nll", "bce"};
-            const int recon_index = std::clamp(
-                live_recon_loss_index_.load(std::memory_order_relaxed), 0, 5);
+            const char* recon_loss = mimir::viz::reconstructionLossName(
+                live_recon_loss_index_.load(std::memory_order_relaxed));
             std::string selected_label = labels[selected];
             if (selected >= 5) {
                 const char* key = selected == 5 ? "kl_mu_weight" : "kl_logvar_weight";
@@ -949,7 +947,7 @@ public:
                      << live_kl_beta_.load(std::memory_order_relaxed)
                      << (live_kl_enabled_.load(std::memory_order_relaxed) ? "" : "(off)")
                      << " kl-wu=" << live_kl_warmup_steps_.load(std::memory_order_relaxed)
-                     << " recon=" << recon_losses[recon_index];
+                     << " recon=" << recon_loss;
             out() << clipToWidth(controls.str(), std::max(0, width - 3));
         }
 

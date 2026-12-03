@@ -24,6 +24,7 @@ inline bool referenceInputsFit(size_t weights,
 }
 
 inline bool referenceDispatchFits(size_t elements, const std::vector<int>& args) {
+    if (args.size()>=1 && args[0]>=60 && args[0]<=84)return false; // Hybrid: specialized parallel kernels only.
     if (elements > referenceMaxElements || args.size() < 3 ||
         args[1] <= 0 || args[2] <= 0) return false;
     const uint64_t grid = uint64_t(args[1]) * uint64_t(args[2]);
@@ -77,7 +78,7 @@ inline size_t parallelInvocationCount(const std::vector<int>& a) {
     }
     if(id==40)return a.size()>7 && a[6]>0 && a[7]>0?size_t(a[6])*size_t(a[7]):0;
     switch(id){case 0:case 1:case 2:case 7:case 10:case 15:case 21:case 24:case 27:return size_t(a[2])*256;default:break;}
-    if(id>=0 && id<=59 && id!=31 && id!=32)return size_t(a[1])*size_t(a[2]);
+    if(id>=0 && id<=84 && id!=31 && id!=32)return size_t(a[1])*size_t(a[2]);
     return 0;
 }
 inline bool parallelDispatchFits(size_t elements,const std::vector<int>& a) {
@@ -136,6 +137,33 @@ inline bool parallelDispatchFits(size_t elements,const std::vector<int>& a) {
         loops=a[11]<=1?1:a[11]<=3?2*positive(7):positive(7);
         break;
       case 59:if(a.size()!=8)return false;break;
+      // Hybrid causal mixers (IDs are appended by the portable generator).
+      // Work bounds include the serial dimension within each independent lane.
+      case 60:if(a.size()!=9)return false;loops=positive(7);break;
+      case 61:if(a.size()!=10)return false;loops=positive(8);break;
+      case 62:if(a.size()!=9)return false;loops=positive(6);break;
+      case 63:if(a.size()!=10)return false;break;
+      case 64:if(a.size()!=10)return false;loops=positive(7);break;
+      case 65:if(a.size()!=11)return false;loops=2*positive(8);break;
+      case 66:if(a.size()!=9)return false;loops=positive(6)*(positive(7)+1);break;
+      case 67:if(a.size()!=11)return false;loops=32;break;
+      case 68:if(a.size()!=8)return false;loops=32;break;
+      case 69:if(a.size()!=10)return false;loops=32;break;
+      case 70:if(a.size()!=10)return false;loops=std::min(positive(7),positive(9))+32;break;
+      case 71:if(a.size()!=7)return false;loops=32;break;
+      case 72:if(a.size()!=9)return false;loops=std::min(positive(6),positive(8));break;
+      case 73:if(a.size()!=9)return false;loops=positive(6);break;
+      case 74:if(a.size()!=10)return false;loops=positive(6)*(positive(9)+4);break;
+      case 75:if(a.size()!=10)return false;loops=positive(6);break;
+      case 76:if(a.size()!=10)return false;loops=positive(9);break;
+      case 77:if(a.size()!=9)return false;loops=2*positive(6);break;
+      case 78:if(a.size()!=10)return false;loops=positive(6);break;
+      case 79:if(a.size()!=13 || !positive(11))return false;loops=positive(9)*(positive(10)/positive(11));break;
+      case 80:if(a.size()!=17)return false;loops=positive(12)*(2*positive(15)+32);break;
+      case 81:if(a.size()!=24)return false;loops=positive(19)*(3*positive(22)+64);break;
+      case 82:if(a.size()!=12 || !positive(9))return false;loops=(positive(8)/positive(9))*positive(11);break;
+      case 83:if(a.size()!=10)return false;loops=positive(9);break;
+      case 84:if(a.size()!=10)return false;loops=positive(7)*positive(9);break;
       case 43:if(a.size()!=9)return false;loops=positive(7);break;
       case 44:if(a.size()!=9)return false;loops=positive(8);break;
       case 42:if(a.size()<9 || !positive(6) || positive(8)/positive(6)>Mimir::Planning::ExecutionPolicy::Limits::portable_serial_elements)return false;break;

@@ -9,7 +9,9 @@ Help.auto_exit_help({
   script_path = "scripts/training/train_medical_detector.lua",
   description = "Entraîne le détecteur d'anomalies médicales natif Mímir.",
   options = {
-    "--dataset-root PATH : dossier récursif d'images et sidecars JSON (requis)",
+    "--dataset-root PATH : ancien dossier récursif d’images et sidecars JSON",
+    "--dataset-index FILE|DIR : index Mímir (alternative à --dataset-root)",
+    "--dataset-profile NAME, --dataset-split train : profil et partition d’entraînement",
     "--out-dir PATH : checkpoint raw_folder (checkpoint/medical_detector)",
     "--epochs N, --lr N, --seed N : paramètres d'entraînement",
     "--image-w N, --image-h N : résolution d'entrée (256x256)",
@@ -29,6 +31,7 @@ local Args = dofile(ROOTWORK.."/scripts/modules/args.lua")
 local FS = dofile(ROOTWORK.."/scripts/modules/fs.lua")
 local Ckpt = dofile(ROOTWORK.."/scripts/modules/checkpoint_resume.lua")
 local opts = Args.parse(arg) or {}
+local TrainingDataset = dofile((ROOTWORK or ".").."/scripts/modules/training_dataset.lua")
 
 local function die(message) error("[medical_detector] "..tostring(message), 0) end
 local function check(ok, err, operation)
@@ -57,8 +60,9 @@ local DEFAULT_CLASS_NAMES = table.concat({
   "rétraction du mamelon",
 }, ",")
 
-local dataset_root = Args.get_str(opts, "dataset-root", nil)
-if not dataset_root or dataset_root == "" then die("--dataset-root est requis") end
+local dataset_selection = TrainingDataset.resolve(opts, {formats={"annotated_images_v1"},
+  config=type(CONF)=="table" and CONF.dataset or nil})
+local dataset_root = dataset_selection.source
 local out_dir = Args.get_str(opts, "out-dir", "checkpoint/medical_detector")
 local epochs = Args.get_int(opts, "epochs", 30)
 local lr = finite(Args.get_num(opts, "lr", 1e-4), "--lr")
@@ -153,8 +157,8 @@ if Args.get_bool(opts, "viz", false) then
   check(ok_viz, viz_err, "Htop.create")
 end
 
-local ok_dataset, dataset_count = Mimir.Dataset.load(
-  dataset_root, cfg.image_w, cfg.image_h, 1, false, "", math.floor(mem_gb * 1024), true)
+local ok_dataset, dataset_count = TrainingDataset.load(
+  dataset_selection, cfg.image_w, cfg.image_h, 1, false, "", math.floor(mem_gb * 1024), true)
 check(ok_dataset, dataset_count, "Dataset.load")
 if (tonumber(dataset_count) or 0) == 0 then die("dataset vide: "..dataset_root) end
 

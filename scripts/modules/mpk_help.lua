@@ -12,7 +12,7 @@ local specs = {
       "--viz / --no-viz              Header viz_specified flag (default: false)",
       "--config-json <path>          Base config JSON source",
       "--checkpoint <path>          Export checkpoint architecture (rawfolder, safetensor, debugjson)",
-      "--format <format>            auto|rawfolder|safetensor|debugjson",
+      "--format <format>            auto|rawfolder|safetensor|debugjson (ONNX vers MPK non pris en charge)",
       "--register <architecture>    Export full registry graph (alias: --arch)",
       "--from-registry               Export full registry graph selected by --type",
       "--structure-json <path>       Model structure JSON source",
@@ -39,7 +39,7 @@ local specs = {
       "--author <string>            auteur (default: unknown)",
       "--description <text>         description",
       "--checkpoint <path>          checkpoint rawfolder, safetensor ou debugjson (architecture sans poids)",
-      "--format <format>            auto|rawfolder|safetensor|debugjson",
+      "--format <format>            auto|rawfolder|safetensor|debugjson (ONNX vers MPK non pris en charge)",
       "--arch <registry_name>       architecture du registre à instancier avant export",
       "--config-json <path>         overrides config pour --arch",
       "--from-current-model         exporter le modèle actuellement chargé (standalone ou registre)",
@@ -112,7 +112,8 @@ local specs = {
 }
 local M = {}
 function M.show(name)
-  local spec = assert(specs[name], "unknown MPK tool: "..tostring(name))
+  local spec = specs[name]
+  if not spec then error("unknown MPK tool: "..tostring(name), 2) end
   spec.script_path = "scripts/tools/"..name..".lua"
   Help.auto_exit_help(spec)
 end

@@ -13,10 +13,10 @@ Repères utiles pour naviguer vite.
 
 ## Répertoires
 
-- `src/` : runtime C++ (Model, layers, backends, sérialisation, bindings Lua).
-- `scripts/` : scripts Lua (training, demos, examples, modules partagés).
-- `docs/` : documentation active et schémas générés.
-- `docs_archive/` : snapshots de l’ancienne documentation.
+- `src/` : moteur C++ (Model, couches, backends, sérialisation et bridges).
+- `scripts/` : workflows, modules, templates et scripts Lua/JS/Rust/C# selon les exemples et bridges disponibles.
+- `docs/` : guides, références API, internals, tutoriels et Doctypes.
+- `docs/docs_archive/` : ancienne documentation conservée à titre historique.
 - `checkpoint/` / `checkpoints/` : checkpoints produits localement.
 - `build/` : build CMake (généré).
 - `shaders/` : shaders (si backends GPU/compute activés).
@@ -28,9 +28,16 @@ Repères utiles pour naviguer vite.
 - Routage et calcul des opérations : `src/runtimes/RuntimeRouter.cpp`, `src/runtimes/*`
 - Métadonnées et déclaration des layers : `src/Layers.hpp`, `src/LayerTypes.hpp`
 - Architectures natives : `src/Models/`, classes C++ dérivées de `Model`
+- Graphes scriptés validés : `src/Models/ScriptedGraphModel.cpp`
+- Composition objet JS : `src/scriptings/JavaScript/jsScripting/NNBootstrap.hpp`
 - Registre des architectures : `src/Models/Registry/ModelArchitectures.cpp`
 - Sérialisation : `src/Serialization/*`
 - CLI : `src/main.cpp`
+
+La [section Doctypes](../09-Doctypes/00-INDEX.md) explique les prototypes et
+relations entre ces classes. Le [catalogue](../09-Doctypes/catalogue/index.md)
+est généré depuis les sources du moteur, de ses tests et de son outillage ;
+les commandes de régénération sont données dans son index.
 
 ## Scripts importants
 

@@ -3,8 +3,8 @@
 namespace CudaNativeOps {
 // Compatibility reference kernels: recurrent time/order dependencies execute
 // serially on device. This is Native coverage, not an optimized recurrent engine.
-// Separate forward/backward formulas intentionally follow the existing CPU
-// contracts, including their legacy gate/state update ordering.
+// Every gate at a timestep reads the same previous hidden vector. The
+// backward reconstructs those same states before applying their adjoints.
 struct SequenceArena {
     float* data;size_t used=0,capacity;
     __device__ float* allocate(size_t n){if(n>capacity-used)return nullptr;float* p=data+used;used+=n;return p;}
@@ -120,7 +120,10 @@ __device__ bool recurrent_forward_reference(const SequenceVector& x,SequenceVect
                             if (bih) sz += bih[static_cast<size_t>(H + h)];
                             if (bhh) sz += bhh[static_cast<size_t>(H + h)];
                             z[static_cast<size_t>(h)] = sigmoid_scalar(sz);
-
+                        }
+                        // The candidate uses all reset gates, not a partially
+                        // updated vector from the current channel loop.
+                        for (int h = 0; h < H; ++h) {
                             const float* w_in = Wih + static_cast<size_t>(2 * H + h) * static_cast<size_t>(I);
                             const float* w_hn = Whh + static_cast<size_t>(2 * H + h) * static_cast<size_t>(H);
                             float sn = 0.0f;
@@ -313,8 +316,10 @@ case LayerType::LSTM: {
                         c_state[static_cast<size_t>(t) * static_cast<size_t>(H) + static_cast<size_t>(h)] = c;
                         h_state[static_cast<size_t>(t) * static_cast<size_t>(H) + static_cast<size_t>(h)] = hv;
                         c_prev[static_cast<size_t>(h)] = c;
-                        h_prev[static_cast<size_t>(h)] = hv;
                     }
+                    sequence_copy(&h_state[static_cast<size_t>(t) * static_cast<size_t>(H)],
+                                  &h_state[static_cast<size_t>(t) * static_cast<size_t>(H)] + H,
+                                  h_prev.begin());
                 }
 
                 if (layer.grad_weights.size() != layer.getWeightsSize()) {
@@ -461,21 +466,25 @@ case LayerType::GRU: {
                         if (bih) sz += bih[static_cast<size_t>(H + h)];
                         if (bhh) sz += bhh[static_cast<size_t>(H + h)];
                         const float z = sigmoid_scalar(sz);
-
+                        const size_t th = static_cast<size_t>(t) * static_cast<size_t>(H) + static_cast<size_t>(h);
+                        r_state[th] = r;
+                        z_state[th] = z;
+                    }
+                    for (int h = 0; h < H; ++h) {
+                        const size_t th = static_cast<size_t>(t) * static_cast<size_t>(H) + static_cast<size_t>(h);
+                        const float z = z_state[th];
                         const float* w_in = Wih + static_cast<size_t>(2 * H + h) * static_cast<size_t>(I);
                         const float* w_hn = Whh + static_cast<size_t>(2 * H + h) * static_cast<size_t>(H);
                         float sn = 0.0f;
                         for (int i = 0; i < I; ++i) sn += w_in[static_cast<size_t>(i)] * xt[static_cast<size_t>(i)];
-                        for (int k = 0; k < H; ++k) sn += w_hn[static_cast<size_t>(k)] * (r * h_prev[static_cast<size_t>(k)]);
+                        for (int k = 0; k < H; ++k) sn += w_hn[static_cast<size_t>(k)] *
+                            (r_state[static_cast<size_t>(t) * static_cast<size_t>(H) + static_cast<size_t>(k)] * h_prev[static_cast<size_t>(k)]);
                         if (bih) sn += bih[static_cast<size_t>(2 * H + h)];
                         if (bhh) sn += bhh[static_cast<size_t>(2 * H + h)];
                         const float n = tanhf(sn);
 
                         const float hv = (1.0f - z) * n + z * h_prev[static_cast<size_t>(h)];
 
-                        const size_t th = static_cast<size_t>(t) * static_cast<size_t>(H) + static_cast<size_t>(h);
-                        r_state[th] = r;
-                        z_state[th] = z;
                         n_state[th] = n;
                         h_state[th] = hv;
                     }

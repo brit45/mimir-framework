@@ -10,7 +10,7 @@ local function collect_layer_params(layer)
     "dilation", "groups", "eps", "num_groups", "dropout_p", "vocab_size",
     "embed_dim", "axis", "concat_axis", "split_axis", "num_splits",
     "scale_h", "scale_w", "out_h", "out_w", "num_heads", "head_dim",
-    "seq_len", "causal", "use_bias", "nms_iou_threshold",
+    "seq_len", "causal", "use_bias", "num_kv_heads", "padding_idx", "rope_theta", "affine", "nms_iou_threshold",
     "nms_score_threshold", "nms_max_detections", "nms_class_agnostic",
   }
   for _, key in ipairs(scalar_keys) do
@@ -18,6 +18,9 @@ local function collect_layer_params(layer)
     if type(value) == "number" or type(value) == "boolean" then
       p[key] = value
     end
+  end
+  if type(layer.shared_weights_from) == "string" and layer.shared_weights_from ~= "" then
+    p.shared_weights_from = layer.shared_weights_from
   end
   for _, key in ipairs({"target_shape", "permute_dims", "split_sizes"}) do
     if type(layer[key]) == "table" and #layer[key] > 0 then
@@ -101,7 +104,11 @@ function M.checkpoint(path, format)
   if format == "auto" then
     if path:lower():match("%.safetensors$") or path:lower():match("%.st$") then format = "safetensors"
     elseif path:lower():match("%.json$") then format = "debug_json"
+    elseif path:lower():match("%.onnx$") then format = "onnx"
     else format = "raw_folder" end
+  end
+  if format == "onnx" then
+    return nil, "ONNX to MPK architecture extraction is not supported; use Mimir.Serialization.load(path, \"onnx\") for native inference"
   end
   if format == "raw_folder" then
     local root = path:gsub("/+$", "")

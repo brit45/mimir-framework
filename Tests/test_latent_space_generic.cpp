@@ -125,7 +125,9 @@ void convolutionCase(int rank) {
     model.allocateParams();model.initializeWeights("xavier",91);
     std::vector<float> input(size_t(2)<<rank);
     for(size_t i=0;i<input.size();++i)input[i]=std::sin(float(i)*.31f)*.2f;
+    model.setVizTapsEnabled(true);
     model.forwardPass(input,true);
+    check(!model.consumeVizTaps().empty(),"ND convolution absent from visualizer taps");
     verify(model,rank==3?"custom_conv3d":"custom_conv4d");
     const auto raw=model.captureLatentSpaceSnapshot(1,8,4,3);
     bool real_filter=false;
@@ -185,6 +187,44 @@ void minimalModelCases() {
     const auto projected=mimir::viz::projectLatentSpace3D(raw);
     check(projected.points.size()==1,"single zero model cannot be displayed");
 }
+void tokenizerCase() {
+    Model model;Tokenizer tokenizer(128);
+    const int first=tokenizer.addToken("bonjour"),second=tokenizer.addToken("salut");
+    const int vocab=int(tokenizer.getVocabSize());model.setTokenizer(tokenizer);
+    model.modelConfig={{"type","text_fixture"},{"vocab_size",vocab},{"seq_len",2}};
+    model.push("terms","Embedding",size_t(vocab)*4);
+    auto& embedding=model.getMutableLayers().back();embedding.inputs={"text_ids"};embedding.output="embedded";
+    embedding.embed_dim=4;embedding.vocab_size=vocab;embedding.seq_len=2;
+    model.push("context","Linear",16);
+    auto& context=model.getMutableLayers().back();context.inputs={"embedded"};context.output="contextual";
+    context.in_features=context.out_features=4;context.seq_len=2;context.use_bias=false;
+    model.push("logits","Linear",size_t(vocab)*4);
+    auto& output=model.getMutableLayers().back();output.inputs={"contextual"};output.output="logits";
+    output.in_features=4;output.out_features=vocab;output.seq_len=2;output.use_bias=false;
+    model.allocateParams();
+    for(auto& layer:model.getMutableLayers())std::fill_n(layer.getWeights(),layer.getWeightsSize(),0.f);
+    auto* embedding_weights=model.getMutableLayers()[0].getWeights();
+    embedding_weights[first*4]=1.f;embedding_weights[second*4+1]=1.f;
+    (void)model.forwardPassNamedView({},{{"text_ids",{first,second}}},true);
+    const auto before=weights(model);
+    const auto raw=model.captureLatentSpaceSnapshot(3,16,32,3);
+    bool term=false,contextual=false,entropy=false;
+    for(const auto& sample:raw.vectors)if(sample.token.id==first) {
+        check(sample.token.term=="bonjour","token id decoded with wrong vocabulary");term=true;
+        if(sample.layer==1 && sample.sequence_position==0)contextual=true;
+        if(sample.token.prediction_entropy_bits>=0.f) {
+            check(std::abs(sample.token.prediction_entropy_bits-std::log2(float(vocab)))<1e-5,"predictive entropy of uniform logits");entropy=true;
+        }
+    }
+    check(term && contextual && entropy,"token, contextual vector or predictive entropy missing");
+    const auto after=weights(model);check(before.size()==after.size(),"token capture changed model");
+    for(size_t i=0;i<before.size();++i)check(same(before[i],after[i]),"term analysis mutated training state");
+    (void)model.forwardPassNamedView({{"text_ids",{float(second),float(first)}}},{},true);
+    const auto float_raw=model.captureLatentSpaceSnapshot(4,16,32,3);
+    bool float_ids=false;
+    for(const auto& sample:float_raw.vectors)if(sample.layer==1 && sample.sequence_position==0 && sample.token.id==second)float_ids=true;
+    check(float_ids,"validated float token inputs lost their term alignment");
+}
 void budgetCases() {
     for(size_t width:{size_t(4),size_t(2048),size_t(3000)}) {
         Model model;model.modelConfig["type"]="custom_budget";
@@ -207,7 +247,7 @@ void budgetCases() {
 int main() {
     try {
         Model::setFrameworkLogsSuppressed(true);
-        registryCases();convolutionCase(3);convolutionCase(4);mixedAndSharedCase();minimalModelCases();budgetCases();
+        registryCases();convolutionCase(3);convolutionCase(4);mixedAndSharedCase();minimalModelCases();budgetCases();tokenizerCase();
         std::cout<<"GENERIC_LATENT_SPACE_MODELS_OK registry, spatial, shared, nonfinite, budgets, no mutation\n";
         return 0;
     } catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}

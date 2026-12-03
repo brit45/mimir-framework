@@ -17,8 +17,9 @@
     --model NAME             Nom du modèle (auto-détection si absent)
     --algo NAME              Algorithme d'optimisation (alias de --optimizer)
     --optimizer NAME         Algorithme d'optimisation (adamw, adam, sgd, ...)
-    --recon-loss NAME        Fonction de reconstruction (mse, l1, charbonnier, ...)
+    --recon-loss NAME        Fonction de reconstruction (ce, mse, l1, charbonnier, ...)
     --checkpoint PATH        Dossier checkpoint ou fichier DEBUGJSON
+    --debug-json PATH        Snapshot JSONDEBUG à intégrer avec ses six vues 3D
     --checkpoint-dir PATH    Alias rétrocompatible de --checkpoint
     --strict-context         N'utilise pas un checkpoint global ni les préférences UI
     -n, --no-interactive     Pas de prompts stdin
@@ -41,6 +42,7 @@ local ToolHelp = dofile(ROOTWORK.."/scripts/modules/tools_help.lua")
 ToolHelp.show("show-graph")
 
 local FS = dofile(ROOTWORK.."/scripts/modules/fs.lua")
+local ReportArtifacts = dofile(ROOTWORK.."/scripts/modules/report_artifacts.lua")
 
 local function file_exists(p)
   return FS.file_exists(p)
@@ -1894,6 +1896,7 @@ local function gen_html(ctx)
     emit('})();</script>\n')
   end
 
+  emit(ReportArtifacts.html(ctx.report_debug, ctx.report_source))
   emit("</body>\n</html>\n")
 
   return table.concat(out)
@@ -2302,6 +2305,7 @@ local function parse_args()
     algo                  = nil,
     recon_loss            = nil,
     checkpoint_dir        = nil,
+    debug_json            = nil,
     strict_context        = false,
     no_interactive        = false,
     out                   = "./graph_report.html",
@@ -2320,7 +2324,8 @@ local function parse_args()
   local i = 1
   while i <= #raw do
     local a = raw[i]
-    if a == "--csv"            then opts.csv            = raw[i+1]; i = i+1
+    if a == "--" then -- launcher/script separator
+    elseif a == "--csv"            then opts.csv            = raw[i+1]; i = i+1
     elseif a:match("^--csv=")     then opts.csv            = a:sub(7)
     elseif a == "--csv-dir"        then opts.csv_dir        = raw[i+1]; i = i+1
     elseif a:match("^--csv%-dir=") then opts.csv_dir        = a:match("^--csv%-dir=(.+)")
@@ -2332,6 +2337,8 @@ local function parse_args()
     elseif a:match("^--optimizer=") then opts.algo          = a:sub(13)
     elseif a == "--recon-loss"     then opts.recon_loss     = raw[i+1]; i = i+1
     elseif a:match("^--recon%-loss=") then opts.recon_loss  = a:match("^--recon%-loss=(.+)")
+    elseif a == "--debug-json" then opts.debug_json=raw[i+1];i=i+1
+    elseif a:match("^--debug%-json=") then opts.debug_json=a:match("^--debug%-json=(.+)")
     elseif a == "--checkpoint" then opts.checkpoint_dir = raw[i+1]; i = i+1
     elseif a:match("^%-%-checkpoint=") then
       opts.checkpoint_dir = a:match("^%-%-checkpoint=(.+)")
@@ -2557,6 +2564,8 @@ end
 
 local function main()
   local opts = parse_args()
+  local report_debug, report_source
+  local artifacts_prepared=false
 
   -- ── Résolution des chemins CSV ──────────────────────────────────────────
   -- Priorité : --csv-dir > --csv > auto-détection
@@ -2626,6 +2635,7 @@ local function main()
   local model        = opts.model or meta.model
   local algo         = opts.algo  or meta.algo
   local recon_loss   = opts.recon_loss or meta.recon_loss
+  if not recon_loss and model == "causal_lm" then recon_loss = "cross_entropy" end
   local recon_loss_details = (not opts.recon_loss) and meta.recon_loss_details or nil
 
   -- ── Auto-détection des paramètres de calibration (pré-parse du 1er CSV) ────────
@@ -2862,6 +2872,12 @@ local function main()
       gaussian_nll={"gaussian_nll", "nll_gaussian", "gaussian-nll"},
       nll_gaussian={"nll_gaussian", "gaussian_nll", "gaussian-nll"},
       bce={"bce"},
+      -- AsyncMonitor's legacy `mse` column stores the selected reconstruction
+      -- metric. Interpret it as CE only when metadata/CLI explicitly says CE.
+      ce={"ce", "cross_entropy", "cross-entropy", "xent", "mse"},
+      cross_entropy={"cross_entropy", "ce", "cross-entropy", "xent", "mse"},
+      ["cross-entropy"]={"cross-entropy", "ce", "cross_entropy", "xent", "mse"},
+      xent={"xent", "ce", "cross_entropy", "cross-entropy", "mse"},
     }
     local recon_candidates = recon_aliases[recon_loss_norm] or {}
     if recon_loss_norm ~= "" then table.insert(recon_candidates, 1, recon_loss_norm) end
@@ -2924,7 +2940,13 @@ local function main()
 
     local total_bytes = 0
     for _, p in ipairs(csv_paths) do total_bytes = total_bytes + file_size(p) end
+    if not artifacts_prepared then
+      local artifact_options={out=opts.out,checkpoint_dir=ckpt_dir,debug_json=opts.debug_json}
+      report_debug,report_source=ReportArtifacts.prepare(artifact_options)
+      artifacts_prepared=true
+    end
     local report_ctx = {
+      report_debug=report_debug,report_source=report_source,
       csv_path       = #csv_paths == 1 and csv_paths[1]
                        or (csv_paths[1]:match("^(.*[/\\])") or "./") .. "["
                        .. #csv_paths .. " parts]",

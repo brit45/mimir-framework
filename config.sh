@@ -7,6 +7,8 @@ BUILD_TYPE="Release"
 VIZ_BACKEND="${MIMIR_VIZ_BACKEND:-}"
 SKIP_SYSTEM_DEPS="${SKIP_SYSTEM_DEPS:-0}"
 CMAKE_GENERATOR=""
+IDE_TARGETS="${MIMIR_IDE:-all}"
+IDE_ONLY=0
 EXTRA_CMAKE_ARGS=()
 FEATURE_OVERRIDE_KEYS=()
 FEATURE_OVERRIDE_VALUES=()
@@ -86,6 +88,9 @@ Usage: ./config.sh [options]
   --build-type TYPE      Release, Debug, RelWithDebInfo ou MinSizeRel
   --generator NAME       Générateur CMake (ex.: Ninja)
   --cmake-arg ARG        Argument CMake supplémentaire, répétable (cross compilation)
+  --ide LIST             Présélection IDE : all (défaut), none, ou vscode,jetbrains,neovim,emacs,sublime
+  --ide-only             Configurer uniquement les IDE, sans CMake ni dépendances
+  --no-ide               Présélectionner aucun IDE (sans menu : ne pas les modifier)
   --non-interactive      Utiliser les choix fournis sans ouvrir les menus
   --skip-system-deps     Ne pas installer les dépendances (elles sont déjà installées)
   -h, --help              Afficher cette aide
@@ -93,7 +98,7 @@ Usage: ./config.sh [options]
 Sans --gui: MIMIR_VIZ_BACKEND, puis cache CMake, puis SFML sous Linux ou NONE ailleurs.
 Qt/GTK/Web sont limités à Linux; SFML ou NONE sont disponibles sur les autres OS.
 Installateurs détectés: apt, dnf/yum, pacman, zypper, apk, xbps, eopkg, emerge, Homebrew, BSD pkg/pkgin et MSYS2.
-Si aucun installateur n'est reconnu, installe manuellement CMake, un compilateur C++ et Lua 5.3+, puis utilise --skip-system-deps.
+Si aucun installateur n'est reconnu, installe manuellement CMake, un compilateur C++, SQLite 3.24+ et Lua 5.3+, puis utilise --skip-system-deps.
 Exemple portable sans interface: ./config.sh --gui NONE --non-interactive --skip-system-deps
 HELP
 }
@@ -122,12 +127,46 @@ while [[ $# -gt 0 ]]; do
         --cmake-arg) EXTRA_CMAKE_ARGS+=("$2") ;;
       esac
       shift 2 ;;
+    --ide)
+      if [[ $# -lt 2 || -z "$2" || "$2" == --* ]]; then
+        echo "[error] Valeur manquante pour --ide" >&2; exit 1
+      fi
+      IDE_TARGETS="$2"; shift 2 ;;
+    --ide-only) IDE_ONLY=1; shift ;;
+    --no-ide) IDE_TARGETS=none; shift ;;
     --non-interactive) NON_INTERACTIVE=1; shift ;;
     --skip-system-deps) SKIP_SYSTEM_DEPS=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "[error] Option inconnue: $1" >&2; usage >&2; exit 1 ;;
   esac
 done
+
+# Validate editor choices before package installation or CMake configuration.
+IDE_PYTHON=""
+prepare_ide() {
+  if [[ "$IDE_TARGETS" != none ]]; then
+    local candidate
+    for candidate in python3 python; do
+      if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then
+        IDE_PYTHON="$candidate"; break
+      fi
+    done
+    if [[ -z "$IDE_PYTHON" ]]; then
+      echo "[error] Python 3.9+ requis pour les IDE ; utiliser --ide none pour désactiver." >&2; exit 1
+    fi
+    IDE_TARGETS="$("$IDE_PYTHON" "$WORKROOT/scripts/tools/configure_ide_workspace.py" --editors "$IDE_TARGETS" --print-editors)"
+  fi
+}
+prepare_ide
+configure_ide() {
+  if [[ "$IDE_TARGETS" != none ]]; then
+    "$IDE_PYTHON" "$WORKROOT/scripts/tools/configure_ide_workspace.py" --root "$WORKROOT" --build-dir "$BUILD_DIR" --editors "$IDE_TARGETS"
+  fi
+}
+if [[ "$IDE_ONLY" == 1 ]]; then
+  configure_ide
+  exit 0
+fi
 
 detect_host_os
 detect_package_manager
@@ -267,6 +306,47 @@ for i in "${!FEATURE_KEYS[@]}"; do
   FEATURE_VALUES[$i]="$(get_feature "${FEATURE_KEYS[$i]}")"
 done
 
+# IDE entries share the checklist but are never passed to CMake as features.
+IDE_KEYS=(IDE_VSCODE IDE_JETBRAINS IDE_NEOVIM IDE_EMACS IDE_SUBLIME)
+IDE_IDS=(vscode jetbrains neovim emacs sublime)
+IDE_LABELS=(
+  "IDE : VS Code / VSCodium"
+  "IDE : JetBrains (CLion / IDEA / WebStorm)"
+  "IDE : Neovim"
+  "IDE : Emacs"
+  "IDE : Sublime Text"
+)
+IDE_VALUES=()
+for i in "${!IDE_KEYS[@]}"; do
+  IDE_VALUES[$i]=0
+  case ",$IDE_TARGETS," in
+    *",${IDE_IDS[$i]},"*) IDE_VALUES[$i]=1 ;;
+  esac
+done
+
+ide_index() {
+  local key="$1" i
+  for i in "${!IDE_KEYS[@]}"; do
+    if [[ "${IDE_KEYS[$i]}" == "$key" ]]; then
+      printf '%s' "$i"
+      return 0
+    fi
+  done
+  return 1
+}
+
+apply_ide_selection() {
+  local i selected=()
+  for i in "${!IDE_KEYS[@]}"; do
+    if [[ "${IDE_VALUES[$i]}" == 1 ]]; then selected+=("${IDE_IDS[$i]}"); fi
+  done
+  IDE_TARGETS=none
+  if [[ ${#selected[@]} -gt 0 ]]; then
+    local IFS=,
+    IDE_TARGETS="${selected[*]}"
+  fi
+}
+
 cmake_bool() {
   if [[ "$1" == "1" ]]; then
     echo ON
@@ -286,7 +366,7 @@ print_header() {
   echo
   echo "╭──────────────────────────────────────────────────────────────╮"
   echo "│ Mímir Configure                                              │"
-  echo "│ Sélectionne les features à compiler (style utilitaire)      │"
+  echo "│ Sélectionne les options de compilation et les IDE           │"
   echo "╰──────────────────────────────────────────────────────────────╯"
   echo
 }
@@ -308,11 +388,16 @@ interactive_configure_whiptail() {
     fi
     checklist_args+=("$key" "${FEATURE_LABELS[$i]}" "$state")
   done
+  for i in "${!IDE_KEYS[@]}"; do
+    local state="OFF"
+    if [[ "${IDE_VALUES[$i]}" == 1 ]]; then state="ON"; fi
+    checklist_args+=("${IDE_KEYS[$i]}" "${IDE_LABELS[$i]}" "$state")
+  done
 
   local selected
-  if ! selected="$($whiptail_bin \
+  if ! selected="$("$whiptail_bin" \
       --title "Mímir Configure" \
-      --checklist "Flèches: naviguer | Espace: (dé)sélectionner | Tab: OK" \
+      --checklist "Compilation et IDE | Flèches: naviguer | Espace: (dé)sélectionner | Tab: OK" \
       26 110 16 \
       "${checklist_args[@]}" \
       3>&1 1>&2 2>&3)"; then
@@ -323,16 +408,21 @@ interactive_configure_whiptail() {
   for i in "${!FEATURE_KEYS[@]}"; do
     FEATURE_VALUES[$i]=0
   done
+  for i in "${!IDE_KEYS[@]}"; do IDE_VALUES[$i]=0; done
 
+  local index
   for key in $selected; do
     key="${key//\"/}"
     if feature_index "$key" >/dev/null; then
       set_feature_value "$key" 1
+    elif index="$(ide_index "$key")"; then
+      IDE_VALUES[$index]=1
     fi
   done
+  apply_ide_selection
 
   local bt
-  if ! bt="$($whiptail_bin \
+  if ! bt="$("$whiptail_bin" \
       --title "Mímir Configure" \
       --menu "Choisis le Build type" \
       18 80 8 \
@@ -367,8 +457,17 @@ interactive_configure() {
     printf " %2d) %s %-36s (%s)\n" "$i" "$mark" "${FEATURE_LABELS[$index]}" "$key"
     i=$((i + 1))
   done
+  for index in "${!IDE_KEYS[@]}"; do
+    local mark="[ ]"
+    if [[ "${IDE_VALUES[$index]}" == 1 ]]; then mark="[x]"; fi
+    printf " %2d) %s %-36s (%s)\n" "$i" "$mark" "${IDE_LABELS[$index]}" "${IDE_KEYS[$index]}"
+    i=$((i + 1))
+  done
   echo
-  echo "Aucune modification interactive effectuée (fallback)."
+  echo "Options de compilation conservées (sélection graphique indisponible)."
+  local selected_ide
+  read -r -p "IDE à configurer : all / none / vscode,jetbrains,neovim,emacs,sublime [$IDE_TARGETS]: " selected_ide
+  IDE_TARGETS="${selected_ide:-$IDE_TARGETS}"
 }
 
 if [[ "$is_interactive" == "1" ]]; then
@@ -390,6 +489,7 @@ if [[ "$is_interactive" == "1" ]]; then
     VIZ_BACKEND="${selected_viz:-$VIZ_BACKEND}"
   fi
 fi
+prepare_ide
 VIZ_BACKEND="$(to_upper "$VIZ_BACKEND")"
 case "$HOST_OS:$VIZ_BACKEND" in
   linux:SFML|linux:QT|linux:GTK|linux:WEB|linux:NONE|*:SFML|*:NONE) ;;
@@ -426,6 +526,7 @@ if [[ -n "$SFML_DETECTED_VERSION" ]]; then
   printf "  - %-24s : %s\n" "SFML_DETECTED_VERSION" "$SFML_DETECTED_VERSION"
 fi
 printf "  - %-24s : %s\n" "MIMIR_VIZ_BACKEND" "$VIZ_BACKEND"
+printf "  - %-24s : %s\n" "IDE" "$IDE_TARGETS"
 printf "  - %-24s : %s\n" "ENABLE_SFML" "$(cmake_bool "$ENABLE_SFML_VALUE")"
 printf "  - %-24s : %s\n" "SFML_MODE" "$SFML_MODE"
 printf "  - %-24s : %s\n" "CMAKE_BUILD_TYPE" "$BUILD_TYPE"
@@ -486,7 +587,7 @@ build_package_lists() {
 
   case "$PACKAGE_MANAGER" in
     apt)
-      REQUIRED_PACKAGES+=(cmake build-essential lua5.3 liblua5.3-dev pkg-config)
+      REQUIRED_PACKAGES+=(cmake build-essential lua5.3 liblua5.3-dev libsqlite3-dev pkg-config)
       if [[ "$enable_openmp" == "1" ]]; then REQUIRED_PACKAGES+=(libomp-dev); fi
       if [[ "$enable_mpi" == "1" ]]; then REQUIRED_PACKAGES+=(openmpi-bin libopenmpi-dev); fi
       case "$VIZ_BACKEND" in
@@ -510,7 +611,7 @@ build_package_lists() {
       if [[ "$enable_ffmpeg" == "1" ]]; then OPTIONAL_PACKAGES+=(ffmpeg libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev); fi
       if [[ "$enable_lz4" == "1" ]]; then OPTIONAL_PACKAGES+=(liblz4-dev); fi ;;
     dnf|yum)
-      REQUIRED_PACKAGES+=(cmake gcc-c++ make lua lua-devel pkgconf-pkg-config)
+      REQUIRED_PACKAGES+=(cmake gcc-c++ make lua lua-devel sqlite-devel pkgconf-pkg-config)
       if [[ "$enable_mpi" == "1" ]]; then REQUIRED_PACKAGES+=(openmpi openmpi-devel); fi
       case "$VIZ_BACKEND" in
         SFML) REQUIRED_PACKAGES+=(SFML-devel) ;;
@@ -523,7 +624,7 @@ build_package_lists() {
       if [[ "$enable_ffmpeg" == "1" ]]; then OPTIONAL_PACKAGES+=(ffmpeg ffmpeg-devel); fi
       if [[ "$enable_lz4" == "1" ]]; then OPTIONAL_PACKAGES+=(lz4-devel); fi ;;
     pacman)
-      REQUIRED_PACKAGES+=(cmake base-devel lua pkgconf)
+      REQUIRED_PACKAGES+=(cmake base-devel lua sqlite pkgconf)
       if [[ "$enable_mpi" == "1" ]]; then REQUIRED_PACKAGES+=(openmpi); fi
       case "$VIZ_BACKEND" in
         SFML) REQUIRED_PACKAGES+=(sfml) ;;
@@ -547,7 +648,7 @@ build_package_lists() {
           *) echo "[error] MSYS2 détecté sans environnement MinGW connu (${MSYSTEM:-inconnu})." >&2; return 1 ;;
         esac
       fi
-      REQUIRED_PACKAGES+=("$mingw_prefix-cmake" "$mingw_prefix-toolchain" "$mingw_prefix-lua53")
+      REQUIRED_PACKAGES+=("$mingw_prefix-cmake" "$mingw_prefix-toolchain" "$mingw_prefix-lua53" "$mingw_prefix-sqlite3")
       if generator_needs_ninja; then REQUIRED_PACKAGES+=("$mingw_prefix-ninja"); fi
       if [[ "$enable_mpi" == "1" ]]; then REQUIRED_PACKAGES+=("$mingw_prefix-openmpi"); fi
       case "$VIZ_BACKEND" in
@@ -561,7 +662,7 @@ build_package_lists() {
       if [[ "$enable_ffmpeg" == "1" ]]; then OPTIONAL_PACKAGES+=("$mingw_prefix-ffmpeg"); fi
       if [[ "$enable_lz4" == "1" ]]; then OPTIONAL_PACKAGES+=("$mingw_prefix-lz4"); fi ;;
     zypper)
-      REQUIRED_PACKAGES+=(cmake gcc-c++ make lua53 lua53-devel pkg-config)
+      REQUIRED_PACKAGES+=(cmake gcc-c++ make lua53 lua53-devel sqlite3-devel pkg-config)
       if [[ "$enable_mpi" == "1" ]]; then REQUIRED_PACKAGES+=(openmpi-devel); fi
       case "$VIZ_BACKEND" in
         SFML) REQUIRED_PACKAGES+=(SFML-devel) ;;
@@ -574,7 +675,7 @@ build_package_lists() {
       if [[ "$enable_ffmpeg" == "1" ]]; then OPTIONAL_PACKAGES+=(ffmpeg-4 libavformat-devel libavcodec-devel libavutil-devel libswscale-devel libswresample-devel); fi
       if [[ "$enable_lz4" == "1" ]]; then OPTIONAL_PACKAGES+=(lz4-devel); fi ;;
     apk)
-      REQUIRED_PACKAGES+=(cmake build-base lua5.3 lua5.3-dev pkgconf)
+      REQUIRED_PACKAGES+=(cmake build-base lua5.3 lua5.3-dev sqlite-dev pkgconf)
       if [[ "$enable_openmp" == "1" ]]; then REQUIRED_PACKAGES+=(libgomp); fi
       if [[ "$enable_mpi" == "1" ]]; then REQUIRED_PACKAGES+=(openmpi openmpi-dev); fi
       case "$VIZ_BACKEND" in
@@ -588,7 +689,7 @@ build_package_lists() {
       if [[ "$enable_ffmpeg" == "1" ]]; then OPTIONAL_PACKAGES+=(ffmpeg-dev); fi
       if [[ "$enable_lz4" == "1" ]]; then OPTIONAL_PACKAGES+=(lz4-dev); fi ;;
     xbps)
-      REQUIRED_PACKAGES+=(cmake gcc make lua53 lua53-devel pkg-config)
+      REQUIRED_PACKAGES+=(cmake gcc make lua53 lua53-devel sqlite-devel pkg-config)
       if [[ "$enable_mpi" == "1" ]]; then REQUIRED_PACKAGES+=(openmpi-devel); fi
       case "$VIZ_BACKEND" in
         SFML) REQUIRED_PACKAGES+=(SFML-devel) ;;
@@ -601,7 +702,7 @@ build_package_lists() {
       if [[ "$enable_ffmpeg" == "1" ]]; then OPTIONAL_PACKAGES+=(ffmpeg-devel); fi
       if [[ "$enable_lz4" == "1" ]]; then OPTIONAL_PACKAGES+=(lz4-devel); fi ;;
     eopkg)
-      REQUIRED_PACKAGES+=(cmake gcc lua-devel pkg-config)
+      REQUIRED_PACKAGES+=(cmake gcc lua-devel sqlite3-devel pkg-config)
       if [[ "$enable_mpi" == "1" ]]; then REQUIRED_PACKAGES+=(openmpi-devel); fi
       case "$VIZ_BACKEND" in
         SFML) REQUIRED_PACKAGES+=(sfml-devel) ;;
@@ -614,7 +715,7 @@ build_package_lists() {
       if [[ "$enable_ffmpeg" == "1" ]]; then OPTIONAL_PACKAGES+=(ffmpeg-devel); fi
       if [[ "$enable_lz4" == "1" ]]; then OPTIONAL_PACKAGES+=(lz4-devel); fi ;;
     brew)
-      REQUIRED_PACKAGES+=(cmake lua pkg-config)
+      REQUIRED_PACKAGES+=(cmake lua sqlite pkg-config)
       if generator_needs_ninja; then REQUIRED_PACKAGES+=(ninja); fi
       if [[ "$enable_openmp" == "1" ]]; then REQUIRED_PACKAGES+=(libomp); fi
       if [[ "$enable_mpi" == "1" ]]; then REQUIRED_PACKAGES+=(open-mpi); fi
@@ -629,7 +730,7 @@ build_package_lists() {
       if [[ "$enable_ffmpeg" == "1" ]]; then OPTIONAL_PACKAGES+=(ffmpeg); fi
       if [[ "$enable_lz4" == "1" ]]; then OPTIONAL_PACKAGES+=(lz4); fi ;;
     pkg|pkgin|pkg_add)
-      REQUIRED_PACKAGES+=(cmake lua53 pkgconf)
+      REQUIRED_PACKAGES+=(cmake lua53 sqlite3 pkgconf)
       if [[ "$CMAKE_GENERATOR" == "Ninja" ]]; then REQUIRED_PACKAGES+=(ninja); fi
       if [[ "$enable_openmp" == "1" ]]; then REQUIRED_PACKAGES+=(libomp); fi
       if [[ "$enable_mpi" == "1" ]]; then REQUIRED_PACKAGES+=(openmpi); fi
@@ -644,7 +745,7 @@ build_package_lists() {
       if [[ "$enable_ffmpeg" == "1" ]]; then OPTIONAL_PACKAGES+=(ffmpeg); fi
       if [[ "$enable_lz4" == "1" ]]; then OPTIONAL_PACKAGES+=(lz4); fi ;;
     emerge)
-      REQUIRED_PACKAGES+=(dev-build/cmake sys-devel/gcc dev-lang/lua dev-build/pkgconf)
+      REQUIRED_PACKAGES+=(dev-build/cmake sys-devel/gcc dev-lang/lua dev-db/sqlite dev-build/pkgconf)
       if [[ "$enable_mpi" == "1" ]]; then REQUIRED_PACKAGES+=(sci-libs/openmpi); fi
       case "$VIZ_BACKEND" in
         SFML) REQUIRED_PACKAGES+=(media-libs/sfml) ;;
@@ -792,8 +893,10 @@ if [[ "$PACKAGE_MANAGER" == "brew" ]]; then
     if [[ -n "$openmp_root" ]]; then CMAKE_ARGS+=("-DOpenMP_ROOT=$openmp_root"); fi
   fi
 fi
+if [[ "$IDE_TARGETS" != none ]]; then CMAKE_ARGS+=(-DCMAKE_EXPORT_COMPILE_COMMANDS=ON); fi
 CMAKE_ARGS+=("${EXTRA_CMAKE_ARGS[@]}")
 cmake "${CMAKE_ARGS[@]}"
+configure_ide
 
 echo "[4/4] Préparation terminée."
 echo "Build prêt dans: $BUILD_DIR"

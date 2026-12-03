@@ -5,9 +5,9 @@ Il s'adresse aux débutants, puis propose des exercices intermédiaires et avanc
 Le résultat est un petit modèle du registre exécuté sur CPU, sans dataset.
 
 L'architecture de ce modèle est définie dans une classe C++ héritant de `Model`.
-Lua et JSON sélectionnent ses paramètres et pilotent son exécution. MPK est
-l'autre voie de description d'architecture, expérimentale et encore incomplète
-pour la production ; ce tutoriel ne l'utilise pas.
+Lua et JSON sélectionnent ses paramètres et pilotent son exécution.
+Le [prototypage JavaScript](18-Tuto-Architecture-JavaScript.md) et l’export MPK
+sont présentés dans un atelier distinct.
 Le [contrat d'architecture](../07-Devs/08-Architecture-Contract.md) précise
 la séparation entre topologie C++ et orchestration du run.
 

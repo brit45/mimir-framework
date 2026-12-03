@@ -11,12 +11,12 @@ Trouver rapidement le contrat API réel et les paramètres utilisables.
 ## Sur cette page
 
 - [Diagrammes d'explication](#diagrammes-dexplication)
-- [available() -> table<string> | (nil, err)](#available---tablestring-nil-err)
-- [defaultconfig(name: string) -> table | (nil, err)](#defaultconfigname-string---table-nil-err)
+- [available() -> table<string> | (nil, err)](#available---tablestring--nil-err)
+- [default_config(name: string) -> table | (nil, err)](#default_configname-string---table--nil-err)
 - [info(name?: string) -> ArchitectureInfo[] | ArchitectureInfo | (nil, err)](#infoname-string---architectureinfo-architectureinfo-nil-err)
 - [dtypes() -> DTypeInfo[]](#dtypes---dtypeinfo)
 - [Création de modèles](#création-de-modèles)
-- [Alias / rétrocompat](#alias-rétrocompat)
+- [Alias / rétrocompat](#alias--rétrocompat)
 - [Architectures disponibles](#architectures-disponibles)
 - [Étapes suivantes](#étapes-suivantes)
 

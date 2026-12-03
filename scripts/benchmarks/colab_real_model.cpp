@@ -19,8 +19,6 @@ static double rss_mib(){
     return 0.;
 }
 static double seconds(Clock::time_point t){return std::chrono::duration<double>(Clock::now()-t).count();}
-void framework_log_write_file_only(const char*,size_t){}
-void framework_log_write(const char*,size_t){}
 template<class T>static std::vector<T> read(const std::string& path){
     std::ifstream f(path,std::ios::binary|std::ios::ate);if(!f)throw std::runtime_error("Missing file: "+path);
     const auto size=f.tellg();if(size<0 || size%sizeof(T))throw std::runtime_error("Invalid file: "+path);

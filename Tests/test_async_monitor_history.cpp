@@ -71,8 +71,14 @@ struct AsyncMonitorPreviewTestAccess {
         monitor.setDatasetSample(std::vector<uint8_t>(96,80),8,4,3,"annotated","caption","","","",true,DatasetBBoxOverlay::fromAnnotation(&annotation),&annotation,&config);
         annotation["entities"][0]["id"]="changed after staging";
         monitor.setLayerBlockImages({features,diff});
-        TASSERT_TRUE(monitor.pending_layer_blocks_->size()==4);
-        const auto& blocks=*monitor.pending_layer_blocks_;
+        // Producer keeps untouched tensors; decoration happens only on consumption.
+        TASSERT_TRUE(monitor.pending_layer_blocks_->size()==2);
+        TASSERT_TRUE(monitor.pending_layer_blocks_->front().pixels==features.pixels);
+        const auto decorated=monitor.takeVizUpdate();
+        TASSERT_TRUE(decorated.pending_layer_blocks_->size()==4);
+        TASSERT_TRUE(decorated.pending_dataset_sample_->frame.channels==3);
+        TASSERT_TRUE(decorated.pending_dataset_sample_->frame.pixels!=std::vector<uint8_t>(96,80));
+        const auto& blocks=*decorated.pending_layer_blocks_;
         TASSERT_TRUE(blocks[0].tensor_values==raw && blocks[0].channels==3);
         TASSERT_TRUE(blocks[0].pixels!=features.pixels);
         TASSERT_TRUE(blocks[1].label.find("resdiff_abs")!=std::string::npos);
@@ -88,8 +94,19 @@ struct AsyncMonitorPreviewTestAccess {
         annotation["entities"][0]["id"]="left";
         monitor.setDatasetSample(std::vector<uint8_t>(96,80),8,4,3,"annotated","caption","","","",true,DatasetBBoxOverlay::fromAnnotation(&annotation),&annotation,&config);
         monitor.setLayerBlockImages({diff});
-        TASSERT_TRUE(monitor.pending_layer_blocks_->size()==3);
-        TASSERT_TRUE((*monitor.pending_layer_blocks_)[1].tensor_info.find("No aligned raw spatial features")!=std::string::npos);
+        TASSERT_TRUE(monitor.pending_layer_blocks_->size()==1);
+        const auto geometry_only=monitor.takeVizUpdate();
+        TASSERT_TRUE(geometry_only.pending_layer_blocks_->size()==3);
+        TASSERT_TRUE((*geometry_only.pending_layer_blocks_)[1].tensor_info.find("No aligned raw spatial features")!=std::string::npos);
+        // A newer input must never recolor the completed previous capture.
+        monitor.setDatasetSample(std::vector<uint8_t>(96,80),8,4,3,"previous","caption","","","",true,{},&annotation,&config);
+        monitor.setLayerBlockImages({features,diff});
+        auto changed=annotation;changed["entities"][0]["id"]="future";
+        monitor.setDatasetSample(std::vector<uint8_t>(96,90),8,4,3,"future","caption","","","",true,{},&changed,&config);
+        const auto previous=monitor.takeVizUpdate();
+        TASSERT_TRUE(previous.pending_dataset_sample_->frame.label=="previous");
+        TASSERT_TRUE((*previous.pending_layer_blocks_)[2].tensor_info.find("future")==std::string::npos);
+        TASSERT_TRUE(monitor.pending_layer_blocks_->size()==2);
         // Continue the existing mailbox test with its original unannotated input.
         monitor.setDatasetSample({66},1,1,1,"next image","","","","");
         frame.pixels={69};monitor.setLayerBlockImages({frame});
@@ -122,6 +139,31 @@ struct AsyncMonitorPreviewTestAccess {
         TASSERT_TRUE(newest.pending_dataset_sample_->frame.pixels.front()==31);
         TASSERT_TRUE(newest.pending_layer_blocks_->front().pixels.front()==31);
         TASSERT_TRUE(!monitor.takeVizUpdate().layer_blocks_dirty_);
+        // Realistic dense traced mask: publication must not run rasterization,
+        // and intermediate packets must be replaced even with no UI consumer.
+        json polygon=json::array();
+        for(int i=0;i<96;++i){const double a=i*6.283185307179586/96;polygon.push_back({.5+.4*std::cos(a),.5+.4*std::sin(a)});}
+        json dense={{"entities",json::array({{{"id","person"},{"phrase","person"},{"role","primary_subject"},
+            {"bbox",{.1,.1,.9,.9}},{"mask",{{"type","polygon"},{"points",polygon}}}}})}};
+        Visualizer::BlockFrame large;large.w=large.h=256;large.channels=3;
+        large.pixels.assign(256*256*3,80);large.pixels_real=large.pixels;large.label="vae_conv/dec/recon";
+        const auto publish_ms=[&](const json* a){
+            const auto begin=std::chrono::steady_clock::now();
+            for(int i=0;i<12;++i){
+                monitor.setDatasetSample(large.pixels,256,256,3,std::to_string(i),"","","","",a!=nullptr,{},a,&config);
+                auto frames=std::vector<Visualizer::BlockFrame>(6,large);auto diff=large;diff.label="vae_conv/err/resdiff_abs";frames.push_back(std::move(diff));
+                monitor.setLayerBlockImages(std::move(frames));
+            }
+            return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count()/12;
+        };
+        publish_ms(nullptr);publish_ms(&dense); // Warm allocation caches.
+        const double plain_ms=publish_ms(nullptr),annotated_ms=publish_ms(&dense);
+        TASSERT_TRUE(monitor.pending_layer_blocks_->size()==7);
+        TASSERT_TRUE(monitor.pending_layer_blocks_->front().pixels==large.pixels);
+        const auto ready=monitor.takeVizUpdate();
+        TASSERT_TRUE(ready.pending_layer_blocks_->size()==9);
+        TASSERT_TRUE(ready.pending_dataset_sample_->frame.label=="11");
+        std::cout<<"ANNOTATION_PUBLICATION_MS plain="<<plain_ms<<" annotated="<<annotated_ms<<"\n";
         return 0;
     }
 };

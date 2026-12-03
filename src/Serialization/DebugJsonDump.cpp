@@ -1,5 +1,6 @@
 #include "DebugJsonDump.hpp"
 #include "LayerMetadata.hpp"
+#include "../viz/LatentSpaceExport.hpp"
 #include "runtimes/ConvolutionND.hpp"
 #include "../Model.hpp"
 #include "CheckpointState.hpp"
@@ -1286,6 +1287,57 @@ json DebugJsonDump::build_json_enhanced(const Model& model, const DebugJsonOptio
     // Full framework snapshot at dump time.
     root["framework_state"] = build_framework_state_snapshot(model);
     
+    if(options.include_visualizations) {
+        using namespace mimir::viz;
+        const auto* optimizer=model.getSerializedOptimizer();
+        const auto state=model.modelConfig.value("training_state",json::object());
+        const size_t step=state.is_object()?state.value("global_step",optimizer?optimizer->step:size_t{0}):(optimizer?optimizer->step:size_t{0});
+        auto raw=model.captureLatentSpaceSnapshot(step,48,64,3);
+        auto structural=projectLatentSpace3D(raw);
+        auto neuron_raw=raw;neuron_raw.vectors.clear();neuron_raw.neuron_mode=true;
+        neuron_raw.neuron_network=model.captureNeuronNetworkSnapshot();
+        auto neurons=projectNeuronLayout3D(neuron_raw,neuron_raw.neuron_network,512,1024);
+        auto weight_raw=raw;weight_raw.vectors.clear();weight_raw.live_weight_mode=true;
+        weight_raw.live_weights=model.captureLiveWeightNetworkSnapshot();
+        auto weights=projectLiveWeightNetwork3D(weight_raw);
+        LatentSpaceProjection correlations;
+        correlations.model_name=raw.model_name;correlations.architecture=raw.architecture;
+        correlations.optimizer_step=step;correlations.correlation_mode=true;
+        correlations.correlation_status="Aucune observation de corrélation collectée pour ce modèle";
+        for(const auto& previous:model.reportProjectionSnapshots()) {
+            if(previous->correlation_mode)correlations=*previous;
+            if(!previous->live_weight_mode || previous->optimizer_step>step)continue;
+            if(previous->optimizer_step==step) {weights=*previous;continue;}
+            std::map<std::string,const LiveWeightCoefficient*> coefficients;
+            for(const auto& coefficient:previous->live_weight_coefficients)coefficients[coefficient.key]=&coefficient;
+            size_t matched=0;
+            for(auto& coefficient:weights.live_weight_coefficients) {
+                const auto found=coefficients.find(coefficient.key);
+                if(found==coefficients.end() || found->second->parameter_index!=coefficient.parameter_index ||
+                    !std::isfinite(coefficient.value) || !std::isfinite(found->second->value))continue;
+                coefficient.delta=double(coefficient.value)-found->second->value;
+                coefficient.has_delta=true;++matched;
+            }
+            weights.live_weight_baseline_available=matched>0;
+            weights.live_weight_previous_step=previous->optimizer_step;
+        }
+        // All six views share one offline renderer. Keep their data once rather
+        // than repeating every point in both a JSON document and an HTML page.
+        root["visualization_html_template"]=latentSpaceExportHtml(json::object());
+        root["visualizations_3d"]=json::array();
+        auto add_view=[&](const char* key,const char* title,const LatentSpaceProjection& projection,bool organic=false,bool heatspots=false) {
+            LatentSpaceExportView view;view.organic=organic;view.heatspots=heatspots;
+            const auto document=latentSpaceExportDocument(projection,view);
+            root["visualizations_3d"].push_back({{"key",key},{"title",title},
+                {"document",document}});
+        };
+        add_view("structural","Vecteurs, termes et activations",structural);
+        add_view("correlations","Corrélations observées",correlations);
+        add_view("neurons","Répartition des neurones",neurons);
+        add_view("live_weights","Poids actifs et variations",weights);
+        add_view("organic","Réseau organique",weights,true,false);
+        add_view("heatspots","Heatspots des variations de poids",weights,true,true);
+    }
     return root;
 }
 

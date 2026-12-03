@@ -1,34 +1,31 @@
 #include "Tokenizer.hpp"
+#include "BPEParallelExecutor.hpp"
+#include "TokenizerScanProgress.hpp"
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <map>
 #include <set>
 #include <sstream>
 #include <iostream>
+#include <limits>
+#include <stdexcept>
 
 namespace {
+uint64_t nextTokenizerRevision() { static std::atomic<uint64_t> counter{0}; return ++counter; }
 const std::string kBpeWordStart = "▁";
 const std::string kBpeContinuation = "##";
 
-std::vector<std::string> splitUtf8Codepoints(const std::string& text) {
-    std::vector<std::string> out;
-    for (size_t offset = 0; offset < text.size();) {
-        const unsigned char lead = static_cast<unsigned char>(text[offset]);
-        size_t length = lead < 0x80 ? 1 :
-            ((lead & 0xe0) == 0xc0 ? 2 :
-             ((lead & 0xf0) == 0xe0 ? 3 :
-              ((lead & 0xf8) == 0xf0 ? 4 : 1)));
-        if (offset + length > text.size()) length = 1;
-        for (size_t i = 1; i < length; ++i) {
-            if ((static_cast<unsigned char>(text[offset + i]) & 0xc0) != 0x80) {
-                length = 1;
-                break;
-            }
-        }
-        out.push_back(text.substr(offset, length));
-        offset += length;
+template<class Visit>
+void forEachInitialBpeSymbol(const std::string& text,Visit visit) {
+    for(size_t offset=0;offset<text.size();) {
+        const unsigned char lead=static_cast<unsigned char>(text[offset]);
+        size_t length=lead<0x80?1:((lead&0xe0)==0xc0?2:((lead&0xf0)==0xe0?3:((lead&0xf8)==0xf0?4:1)));
+        if(offset+length>text.size())length=1;
+        for(size_t i=1;i<length;++i)if((static_cast<unsigned char>(text[offset+i])&0xc0)!=0x80){length=1;break;}
+        visit((offset==0?kBpeWordStart:kBpeContinuation)+text.substr(offset,length));
+        offset+=length;
     }
-    return out;
 }
 
 std::string bpeSymbolContent(const std::string& symbol) {
@@ -51,12 +48,9 @@ bool isBpeWord(const std::string& token) {
 }
 
 std::vector<std::string> initialBpeSymbols(const std::string& word) {
-    auto codepoints = splitUtf8Codepoints(word);
     std::vector<std::string> symbols;
-    symbols.reserve(codepoints.size());
-    for (size_t i = 0; i < codepoints.size(); ++i) {
-        symbols.push_back((i == 0 ? kBpeWordStart : kBpeContinuation) + codepoints[i]);
-    }
+    symbols.reserve(word.size());
+    forEachInitialBpeSymbol(word,[&](std::string symbol){symbols.push_back(std::move(symbol));});
     return symbols;
 }
 
@@ -79,9 +73,70 @@ void applyBpeMerge(std::vector<std::string>& symbols,
 }
 } // namespace
 
+// Shared by whole-text and incremental BPE, so framing/chunk boundaries cannot
+// silently select different subword IDs. Rules are derived once per stream.
+struct Tokenizer::BPEEncodingState {
+    using Pair = std::pair<std::string, std::string>;
+    using Rules = std::unordered_map<Pair, std::pair<int, std::string>, PairHash>;
+    uint64_t revision = 0;
+    Rules rules;
+    std::unordered_map<std::string, std::vector<int>> encoded_words;
+    size_t cached_bytes = 0;
+    std::vector<int> scratch;
+    explicit BPEEncodingState(const Tokenizer& tokenizer) : revision(tokenizer.revision_) {
+        rules.reserve(tokenizer.bpeMerges.size());
+        for (const auto& merge : tokenizer.bpeMerges) {
+            auto output = mergeBpeSymbols(merge.first.first, merge.first.second);
+            if (tokenizer.vocab.find(output) != tokenizer.vocab.end())
+                rules.emplace(merge.first, std::make_pair(merge.second, std::move(output)));
+        }
+    }
+    const std::vector<int>& encode(const Tokenizer& tokenizer, const std::string& word) {
+        const auto exact = tokenizer.vocab.find(word);
+        if (exact != tokenizer.vocab.end()) { scratch.assign(1, exact->second); return scratch; }
+        const int unk = std::max(0, tokenizer.getUnkId());
+        if (!tokenizer.bpeReady || !isBpeWord(word)) { scratch.assign(1, unk); return scratch; }
+        const auto cached = encoded_words.find(word);
+        if (cached != encoded_words.end()) return cached->second;
+        auto pieces = initialBpeSymbols(word);
+        auto previous = rules.end();
+        while (pieces.size() > 1) {
+            auto best = rules.end();
+            auto earlier = [](const auto& left, const auto& right) {
+                return left.second.first != right.second.first
+                    ? left.second.first < right.second.first : left.first < right.first;
+            };
+            for (size_t i = 0; i + 1 < pieces.size(); ++i) {
+                auto rule = rules.find({pieces[i], pieces[i + 1]});
+                if (rule == rules.end() ||
+                    (previous != rules.end() && !earlier(*previous, *rule))) continue;
+                if (best == rules.end() || earlier(*rule, *best)) best = rule;
+            }
+            if (best == rules.end()) break;
+            applyBpeMerge(pieces, best->first, best->second.second);
+            previous = best;
+        }
+        scratch.clear();
+        scratch.reserve(pieces.size());
+        for (const auto& piece : pieces) {
+            const auto found = tokenizer.vocab.find(piece);
+            scratch.push_back(found == tokenizer.vocab.end() ? unk : found->second);
+        }
+        // The count limit matches the historical batch encoder. A byte limit
+        // also bounds pathological corpora containing very large unique words.
+        constexpr size_t max_cached_words = 65536, max_cached_bytes = 8 * 1024 * 1024;
+        const size_t bytes = word.size() + scratch.size() * sizeof(int);
+        if (encoded_words.size() < max_cached_words && bytes <= max_cached_bytes - cached_bytes) {
+            encoded_words.emplace(word, scratch); cached_bytes += bytes;
+        }
+        return scratch;
+    }
+};
+
 Tokenizer::Tokenizer(size_t max_vocab_)
     : maxVocab(max_vocab_)
 {
+    revision_ = nextTokenizerRevision();
     vocab.reserve(std::min<size_t>(maxVocab, 4096));
     reverse_vocab.reserve(std::min<size_t>(maxVocab, 4096));
     ensureSpecialTokens();
@@ -118,7 +173,40 @@ int Tokenizer::addToken(const std::string &tok)
     vocab.emplace(tok, id);
     reverse_vocab.emplace(id, tok);
     vocabSize = vocab.size();
+    revision_ = nextTokenizerRevision();
     return id;
+}
+
+std::vector<std::string> Tokenizer::normalizeTextTokens(const std::string& text) const {
+    auto words=splitTokens(text);
+    for(auto& word:words)word=normalizeToken(std::move(word));
+    return words;
+}
+
+size_t Tokenizer::appendMissingTokens(const std::string &text) {
+    return appendNormalizedTokens(normalizeTextTokens(text));
+}
+
+size_t Tokenizer::appendNormalizedTokens(const std::vector<std::string>& words)
+{
+    const size_t before = vocab.size();
+    auto append = [&](const std::string& token) {
+        if (hasToken(token)) return;
+        if (vocab.size() >= static_cast<size_t>(std::numeric_limits<int>::max()))
+            throw std::length_error("Tokenizer: appended vocabulary exceeds token ID range");
+        if (vocab.size() >= maxVocab)
+            setMaxVocab(std::min(static_cast<size_t>(std::numeric_limits<int>::max()),
+                                std::max(vocab.size() + 1, maxVocab * 2)));
+        addToken(token);
+    };
+    for (const auto& word : words) {
+        if (word.empty() || hasToken(word)) continue;
+        if (bpeReady && isBpeWord(word)) {
+            // Existing merges remain untouched. Fill only missing base symbols.
+            for (const auto& symbol : initialBpeSymbols(word)) append(symbol);
+        } else append(word);
+    }
+    return vocab.size() - before;
 }
 
 int Tokenizer::addSpecialToken(const std::string &tok)
@@ -132,6 +220,7 @@ int Tokenizer::addSpecialToken(const std::string &tok)
     if (std::find(specialTokens_.begin(), specialTokens_.end(), tok) == specialTokens_.end())
     {
         specialTokens_.push_back(tok);
+        revision_ = nextTokenizerRevision();
         std::stable_sort(specialTokens_.begin(), specialTokens_.end(),
                          [](const std::string &left, const std::string &right)
                          {
@@ -436,6 +525,98 @@ std::vector<int> Tokenizer::tokenize(const std::string &text) const
     return out;
 }
 
+bool Tokenizer::tokenizeChunk(std::string_view raw, bool final, StreamState& state,
+                              const std::function<bool(int)>& emit, bool sanitize, bool use_bpe) const {
+    constexpr size_t max_word_bytes = 16*1024*1024;
+    std::string input;
+    if (sanitize) {
+        std::string bytes = std::move(state.utf8_pending);
+        state.utf8_pending.clear();
+        bytes.append(raw.data(), raw.size());
+        size_t i=0;
+        while (i<bytes.size()) {
+            const auto c=static_cast<unsigned char>(bytes[i]);
+            if(c<128) { input.push_back(bytes[i++]); continue; }
+            const size_t length=(c&0xe0)==0xc0?2:(c&0xf0)==0xe0?3:(c&0xf8)==0xf0?4:0;
+            if(length && i+length>bytes.size() && !final) {state.utf8_pending=bytes.substr(i);break;}
+            bool valid=length && i+length<=bytes.size();
+            for(size_t k=1;valid && k<length;++k) valid=(static_cast<unsigned char>(bytes[i+k])&0xc0)==0x80;
+            if(valid) {input.append(bytes,i,length);i+=length;}
+            else {input.append("\xef\xbf\xbd");++i;}
+        }
+    } else input.assign(raw.data(),raw.size());
+    std::string text=std::move(state.pending);text+=input;
+    size_t lookahead=5;
+    for(const auto& special:specialTokens_) lookahead=std::max(lookahead,special.size()+1);
+    const int unknown=std::max(0,getUnkId());
+    if (use_bpe && (!state.bpe || state.bpe->revision != revision_))
+        state.bpe = std::make_shared<BPEEncodingState>(*this);
+    auto token=[&](std::string value) {
+        value=normalizeToken(std::move(value));
+        if(value.empty())return true;
+        if (use_bpe) {
+            for (int id : state.bpe->encode(*this, value)) if (!emit(id)) return false;
+            return true;
+        }
+        const auto found=vocab.find(value);
+        return emit(found==vocab.end()?unknown:found->second);
+    };
+    auto flush=[&]() {if(state.word.empty())return true;auto word=std::move(state.word);state.word.clear();return token(std::move(word));};
+    size_t i=0;
+    while(i<text.size()) {
+        if(!final && text.size()-i<lookahead)break;
+        bool special_found=false;
+        for(const auto& special:specialTokens_) {
+            if(special.empty() || text.compare(i,special.size(),special)!=0)continue;
+            if(!flush() || !token(special)) return false;
+            i+=special.size();special_found=true;break;
+        }
+        if(special_found)continue;
+        const auto c=static_cast<unsigned char>(text[i]);
+        if(c>=128) {
+            state.word.push_back(text[i++]);
+            while(i<text.size() && (static_cast<unsigned char>(text[i])&0xc0)==0x80)state.word.push_back(text[i++]);
+        } else if(std::isalnum(c)) state.word.push_back(text[i++]);
+        else if(c=='\'' && !state.word.empty() && i+1<text.size() && std::isalpha(static_cast<unsigned char>(text[i+1]))) {
+            std::string lower=state.word;
+            std::transform(lower.begin(),lower.end(),lower.begin(),[](unsigned char v){return std::tolower(v);});
+            if(lower=="l" || lower=="d" || lower=="qu" || lower=="c" || lower=="j" || lower=="m" || lower=="t" || lower=="s" || lower=="n") {
+                state.word.push_back('\'');if(!flush())return false;
+            } else state.word.push_back('\'');
+            ++i;
+        } else if(c=='-' && !state.word.empty() && i+1<text.size() && std::isalpha(static_cast<unsigned char>(text[i+1]))) state.word.push_back(text[i++]);
+        else {
+            if(!flush())return false;
+            if(!std::isspace(c) && !token(std::string(1,text[i])))return false;
+            ++i;
+        }
+        if(state.word.size()>max_word_bytes)throw std::length_error("Tokenizer: lexical token exceeds 16 MiB streaming limit");
+    }
+    state.pending=text.substr(i);
+    if(final && !flush())return false;
+    return true;
+}
+
+std::vector<int> Tokenizer::tokenizeLimited(const std::string& text,size_t limit,bool use_bpe) const {
+    std::vector<int> result;
+    result.reserve(std::min(limit,size_t(256)));
+    if(!limit)return result;
+    const int bos=getBosId(),eos=getEosId();
+    const bool framed=bos>=0 && eos>=0;
+    if(framed) {result.push_back(bos);if(result.size()==limit)return result;}
+    StreamState state;
+    const auto emit=[&](int id){result.push_back(id);return result.size()<limit;};
+    constexpr size_t chunk=4096;
+    for(size_t offset=0;offset<text.size();) {
+        const size_t count=std::min(chunk,text.size()-offset);
+        const bool final=offset+count==text.size();
+        if(!tokenizeChunk(std::string_view(text).substr(offset,count),final,state,emit,false,use_bpe))return result;
+        offset+=count;
+    }
+    if(framed && result.size()<limit)result.push_back(eos);
+    return result;
+}
+
 std::vector<int> Tokenizer::tokenizeEnsure(const std::string &text)
 {
     std::vector<int> out;
@@ -556,6 +737,7 @@ json Tokenizer::to_json() const
 
 void Tokenizer::from_json(const json &j)
 {
+    revision_ = nextTokenizerRevision();
     bpeMerges.clear();
     bpeReady = false;
     specialTokens_.clear();
@@ -758,38 +940,51 @@ std::unordered_map<std::string, int> Tokenizer::getTokenFrequencies(
 
 void Tokenizer::learnBPEFromCorpus(
     const std::vector<std::string>& corpus, 
-    int num_merges
+    int num_merges, int threads
 ) {
-    std::cerr << "[BPE] Étude démarrée: " << corpus.size()
-              << " texte(s), jusqu'à " << std::max(0, num_merges) << " merges." << std::endl;
+    BPECounts counts;
+    for(const auto& text:corpus)countBPEText(text,counts);
+    learnBPEFromCounts(counts,num_merges,false,threads);
+}
 
-    struct WordEntry {
-        std::vector<std::string> pieces;
-        size_t frequency = 0;
-    };
-
-    std::vector<WordEntry> words;
-    std::unordered_map<std::string, size_t> word_indices;
-    std::set<std::string> base_symbols;
-    for (const auto& text : corpus) {
-        for (const auto& raw : splitTokens(text)) {
-            if (isSpecialToken(raw)) continue;
-            const std::string word = normalizeToken(raw);
-            if (word.empty() || !isBpeWord(word)) continue;
-            auto found = word_indices.find(word);
-            if (found == word_indices.end()) {
-                WordEntry entry;
-                entry.pieces = initialBpeSymbols(word);
-                entry.frequency = 1;
-                const size_t index = words.size();
-                words.push_back(std::move(entry));
-                word_indices.emplace(word, index);
-                for (const auto& piece : words.back().pieces) base_symbols.insert(piece);
-            } else {
-                ++words[found->second].frequency;
-            }
-        }
+void Tokenizer::countBPEText(const std::string& text,BPECounts& counts) const {
+    for(const auto& raw:splitTokens(text)) {
+        if(isSpecialToken(raw))continue;
+        const auto word=normalizeToken(raw);
+        if(!word.empty())++counts[word];
     }
+}
+
+void Tokenizer::learnBPEFromCounts(const BPECounts& counts,int num_merges,bool ensure_coverage,int threads,
+                                 const BPEProgress& checkpoint) {
+    if(threads<0 || threads>64)throw std::invalid_argument("BPE threads must be 0 (auto) or 1..64");
+    const size_t thread_count=threads ? static_cast<size_t>(threads) :
+        std::max<size_t>(1,std::min<size_t>(8,std::thread::hardware_concurrency()));
+    BPEParallelExecutor executor(thread_count);
+    std::cerr<<"[BPE] workers="<<thread_count<<" ; réductions déterministes"<<std::endl;
+    std::cerr<<"[BPE] Étude démarrée après découverte: "<<counts.size()
+             <<" tokens distincts, jusqu'à "<<std::max(0,num_merges)<<" merges."<<std::endl;
+    struct WordEntry {std::vector<std::string> pieces;size_t frequency=0;};
+    std::vector<WordEntry> words;
+    std::set<std::string> base_symbols,punctuation;
+    TokenizerScanProgress discovery(counts.size(),1,"BPE découverte symboles","tokens","réduction");
+    size_t discovered=0;
+    for(const auto& entry:counts) {
+        discovery.update(++discovered,1);
+        if(!entry.second)continue;
+        if(!isBpeWord(entry.first)) {if(ensure_coverage)punctuation.insert(entry.first);continue;}
+        WordEntry word{initialBpeSymbols(entry.first),entry.second};
+        for(const auto& piece:word.pieces)base_symbols.insert(piece);
+        words.push_back(std::move(word));
+    }
+    discovery.finish();
+    // All source counts have now been consumed. The owner may spill/release
+    // that dictionary before allocating the considerably larger pair index.
+    if(checkpoint)checkpoint(0,false);
+    auto ensure_capacity=[&] {
+        if(ensure_coverage && vocab.size()>=maxVocab)setMaxVocab(vocab.size()+1);
+    };
+    for(const auto& token:punctuation){ensure_capacity();addToken(token);}
     std::cerr << "[BPE] " << words.size() << " mots distincts préparés; "
               << base_symbols.size() << " symboles de base." << std::endl;
 
@@ -797,10 +992,14 @@ void Tokenizer::learnBPEFromCorpus(
     for (const auto& symbol : base_symbols) {
         if (vocab.find(symbol) != vocab.end()) continue;
         const size_t before = vocab.size();
+        ensure_capacity();
         addToken(symbol);
         if (vocab.find(symbol) != vocab.end() && vocab.size() > before)
             ++base_symbols_added;
     }
+
+    if(ensure_coverage && num_merges>0)
+        setMaxVocab(std::max(maxVocab,vocab.size()+static_cast<size_t>(num_merges)));
 
     // Re-apply previously saved merges so a later corpus can extend, rather
     // than forget, the tokenizer's learned subword inventory.
@@ -812,33 +1011,59 @@ void Tokenizer::learnBPEFromCorpus(
         return a.first < b.first;
     });
 
-    for (auto& word : words) {
+    TokenizerScanProgress preparation(words.size(),thread_count,"BPE préparation","mots","threads");
+    executor.forEach(words.size(),[&](size_t index) {
+        auto& word=words[index];
         const bool has_all_base_symbols = std::all_of(
             word.pieces.begin(), word.pieces.end(),
             [&](const std::string& piece) { return vocab.find(piece) != vocab.end(); });
         if (!has_all_base_symbols) {
             word.pieces.clear();
-            continue;
+            return;
         }
         for (const auto& merge : ordered_merges) {
             const std::string merged = mergeBpeSymbols(merge.first.first, merge.first.second);
             if (vocab.find(merged) != vocab.end())
                 applyBpeMerge(word.pieces, merge.first, merged);
         }
-    }
+    },[&](size_t done){preparation.update(done,thread_count);});
+    preparation.finish();
 
     int next_rank = 0;
     for (const auto& merge : bpeMerges) next_rank = std::max(next_rank, merge.second + 1);
     size_t learned_merges = 0;
     const int merge_limit = std::max(0, num_merges);
-    for (int merge_index = 0; merge_index < merge_limit; ++merge_index) {
-        std::map<std::pair<std::string, std::string>, size_t> pair_counts;
-        for (const auto& word : words) {
-            if (word.pieces.empty()) continue;
-            for (size_t i = 0; i + 1 < word.pieces.size(); ++i)
-                pair_counts[{word.pieces[i], word.pieces[i + 1]}] += word.frequency;
+    using Pair = std::pair<std::string, std::string>;
+    std::map<Pair, size_t> pair_counts;
+    std::map<Pair, std::set<size_t>> pair_words;
+    auto update_word = [&](size_t index, bool add) {
+        const auto& word = words[index];
+        for (size_t i = 0; i + 1 < word.pieces.size(); ++i) {
+            const Pair pair{word.pieces[i], word.pieces[i + 1]};
+            if (add) {
+                pair_counts[pair] += word.frequency;
+                pair_words[pair].insert(index);
+            } else {
+                auto count = pair_counts.find(pair);
+                count->second -= word.frequency;
+                if (count->second == 0) pair_counts.erase(count);
+                auto affected = pair_words.find(pair);
+                if (affected != pair_words.end()) {
+                    affected->second.erase(index);
+                    if (affected->second.empty()) pair_words.erase(affected);
+                }
+            }
         }
-
+    };
+    {
+        TokenizerScanProgress indexing(words.size(),1,"BPE indexation","mots","réduction");
+        for(size_t index=0;index<words.size();++index) {
+            update_word(index,true);indexing.update(index+1,1);
+        }
+        indexing.finish();
+    }
+    TokenizerScanProgress merging(static_cast<size_t>(merge_limit),thread_count,"BPE étude","fusions","threads");
+    for (int merge_index = 0; merge_index < merge_limit; ++merge_index) {
         auto best = pair_counts.end();
         for (auto it = pair_counts.begin(); it != pair_counts.end(); ++it) {
             if (bpeMerges.find(it->first) != bpeMerges.end()) continue;
@@ -861,16 +1086,52 @@ void Tokenizer::learnBPEFromCorpus(
 
         bpeMerges[pair] = next_rank++;
         ++learned_merges;
-        for (auto& word : words) {
-            if (!word.pieces.empty()) applyBpeMerge(word.pieces, pair, merged);
+        // Only words containing this pair can change. Keep weighted counts
+        // incremental instead of rescanning the full dictionary for every merge.
+        const auto& affected = pair_words.at(pair);
+        const std::vector<size_t> affected_words(affected.begin(), affected.end());
+        struct Delta {Pair pair;size_t before,after;};
+        std::vector<std::vector<Delta>> changes(affected_words.size());
+        executor.forEach(affected_words.size(),[&](size_t position) {
+            auto& word=words[affected_words[position]];
+            std::map<Pair,std::pair<size_t,size_t>> occurrences;
+            for(size_t i=0;i+1<word.pieces.size();++i)
+                ++occurrences[{word.pieces[i],word.pieces[i+1]}].first;
+            applyBpeMerge(word.pieces,pair,merged);
+            for(size_t i=0;i+1<word.pieces.size();++i)
+                ++occurrences[{word.pieces[i],word.pieces[i+1]}].second;
+            for(const auto& entry:occurrences)
+                if(entry.second.first!=entry.second.second)
+                    changes[position].push_back({entry.first,entry.second.first,entry.second.second});
+        });
+        // Update only changed pairs. Workers never mutate shared counts or sets.
+        for(size_t position=0;position<affected_words.size();++position) {
+            const size_t index=affected_words[position],frequency=words[index].frequency;
+            for(const auto& change:changes[position]) {
+                if(change.before>change.after) {
+                    auto count=pair_counts.find(change.pair);
+                    count->second-=(change.before-change.after)*frequency;
+                    if(!count->second)pair_counts.erase(count);
+                } else pair_counts[change.pair]+=(change.after-change.before)*frequency;
+                if(change.before && !change.after) {
+                    auto entry=pair_words.find(change.pair);
+                    entry->second.erase(index);
+                    if(entry->second.empty())pair_words.erase(entry);
+                } else if(!change.before && change.after)pair_words[change.pair].insert(index);
+            }
         }
+        merging.update(learned_merges,thread_count);
+        if(checkpoint)checkpoint(learned_merges,false);
         if (learned_merges % 100 == 0 || learned_merges == static_cast<size_t>(merge_limit)) {
             std::cerr << "[BPE] progression " << learned_merges << "/" << merge_limit
                       << " merges; vocab=" << vocab.size() << "/" << maxVocab << std::endl;
         }
     }
 
+    merging.finish(false);
     bpeReady = true;
+    revision_ = nextTokenizerRevision();
+    if(checkpoint)checkpoint(learned_merges,true);
     std::cerr << "🔤 BPE corpus étudié : " << words.size() << " mots distincts, "
               << base_symbols_added << " symboles de base ajoutés, "
               << learned_merges << " merges appris (" << bpeMerges.size()
@@ -879,48 +1140,19 @@ void Tokenizer::learnBPEFromCorpus(
 
 std::vector<int> Tokenizer::tokenizeBPE(const std::string& text) const {
     std::vector<int> ids;
-    const int bos = getBosId();
-    const int eos = getEosId();
-    const int unk = getUnkId() >= 0 ? getUnkId() : 0;
-    const bool use_bos_eos = bos >= 0 && eos >= 0;
-    auto tokens = splitTokens(text);
-    ids.reserve(tokens.size() + (use_bos_eos ? 2 : 0));
-    if (use_bos_eos) ids.push_back(bos);
-
-    std::vector<std::pair<std::pair<std::string, std::string>, int>> ordered_merges;
-    ordered_merges.reserve(bpeMerges.size());
-    for (const auto& merge : bpeMerges) ordered_merges.push_back(merge);
-    std::sort(ordered_merges.begin(), ordered_merges.end(), [](const auto& a, const auto& b) {
-        if (a.second != b.second) return a.second < b.second;
-        return a.first < b.first;
-    });
-
+    const int bos = getBosId(), eos = getEosId();
+    const bool framed = bos >= 0 && eos >= 0;
+    const auto tokens = splitTokens(text);
+    ids.reserve(tokens.size() + (framed ? 2 : 0));
+    if (framed) ids.push_back(bos);
+    BPEEncodingState encoding(*this);
     for (const auto& raw : tokens) {
-        const std::string word = normalizeToken(raw);
+        const auto word = normalizeToken(raw);
         if (word.empty()) continue;
-        const auto exact = vocab.find(word);
-        if (exact != vocab.end()) {
-            ids.push_back(exact->second);
-            continue;
-        }
-        if (!bpeReady || !isBpeWord(word)) {
-            ids.push_back(unk);
-            continue;
-        }
-
-        auto pieces = initialBpeSymbols(word);
-        for (const auto& merge : ordered_merges) {
-            const std::string merged = mergeBpeSymbols(merge.first.first, merge.first.second);
-            if (vocab.find(merged) != vocab.end())
-                applyBpeMerge(pieces, merge.first, merged);
-        }
-        for (const auto& piece : pieces) {
-            const auto found = vocab.find(piece);
-            ids.push_back(found == vocab.end() ? unk : found->second);
-        }
+        const auto& encoded = encoding.encode(*this, word);
+        ids.insert(ids.end(), encoded.begin(), encoded.end());
     }
-
-    if (use_bos_eos) ids.push_back(eos);
+    if (framed) ids.push_back(eos);
     return ids;
 }
 
@@ -1147,3 +1379,5 @@ std::unordered_map<std::string, float> Tokenizer::analyzeSentiment(const std::st
     return sentiment;
 }
 
+
+#include "TokenizerDiskBPE.hpp"

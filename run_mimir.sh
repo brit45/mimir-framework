@@ -22,6 +22,11 @@ Example:
 
 The training script must also enable DDP (for example, with --ddp or
 training.ddp=true in its configuration).
+
+CPU placement uses the allowed cpuset and places physical cores before SMT
+siblings. OMP_PROC_BIND, OMP_PLACES and GOMP_CPU_AFFINITY overrides are preserved.
+MIMIR_CPU_AFFINITY=none leaves placement to OpenMP/the OS instead of setting it.
+OMP_WAIT_POLICY defaults to passive; CPU-only benchmarks may request active.
 EOF
 }
 
@@ -123,12 +128,12 @@ export MIMIR_PLANNER_BUFFER_REUSE="${MIMIR_PLANNER_BUFFER_REUSE:-1}"
 export MIMIR_PLANNER_FUSION="${MIMIR_PLANNER_FUSION:-1}"
 export MIMIR_ENABLE_FUSION_TRAIN="${MIMIR_ENABLE_FUSION_TRAIN:-1}"
 export MIMIR_RUNTIME_AUTOTUNE="${MIMIR_RUNTIME_AUTOTUNE:-1}"
-export MIMIR_PLANNER_COST_MODEL="${MIMIR_PLANNER_COST_MODEL:-0}"
+export MIMIR_PLANNER_COST_MODEL="${MIMIR_PLANNER_COST_MODEL:-1}"
 export MIMIR_PLANNER_DUMP="${MIMIR_PLANNER_DUMP:-0}"
 export MIMIR_PLANNER_JSON="${MIMIR_PLANNER_JSON:-.mimir-spill/execution-plan.json}"
-export MIMIR_PLANNER_DEVICE_RESIDENCY="${MIMIR_PLANNER_DEVICE_RESIDENCY:-0}"
+export MIMIR_PLANNER_DEVICE_RESIDENCY="${MIMIR_PLANNER_DEVICE_RESIDENCY:-1}"
 
-export MIMIR_DATASET_PREFETCH=${MIMIR_DATASET_PREFETCH:-10}
+export MIMIR_DATASET_PREFETCH=10
 
 # OpenCL Rusticl (AMD/Mesa): activer automatiquement sur iGPU AMD.
 # Override possible: RUSTICL_ENABLE=... ./run_mimir.sh
@@ -136,59 +141,57 @@ if [ -z "${RUSTICL_ENABLE:-}" ]; then
 	export RUSTICL_ENABLE=radeonsi
 fi
 
-# Configuration OpenMP (override possible via env)
-NPROC=$(nproc 2>/dev/null || echo 4)
+# Discover the process cpuset before OpenMP binds the initial thread. Python is
+# optional: environments without it retain a portable nproc/OpenMP fallback.
+MIMIR_SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+NPROC=$(env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc 2>/dev/null || echo 1)
+MIMIR_CPU_PHYSICAL=0
+MIMIR_CPU_PLACES=""
+if command -v python3 >/dev/null 2>&1 && [ -r "$MIMIR_SCRIPT_DIR/scripts/modules/cpu_topology.py" ]; then
+    IFS=$'\t' read -r topology_logical topology_physical topology_places < <(
+        python3 "$MIMIR_SCRIPT_DIR/scripts/modules/cpu_topology.py" --shell 2>/dev/null)
+    if [[ "$topology_logical" =~ ^[1-9][0-9]*$ ]] && [[ "$topology_physical" =~ ^[1-9][0-9]*$ ]]; then
+        NPROC="$topology_logical"
+        MIMIR_CPU_PHYSICAL="$topology_physical"
+        MIMIR_CPU_PLACES="$topology_places"
+    fi
+fi
 if [ "$MPI_RANKS_SET" -eq 1 ]; then
-	MPI_WORLD_SIZE="$MPI_REQUESTED_RANKS"
+    MPI_WORLD_SIZE="$MPI_REQUESTED_RANKS"
 else
-	MPI_WORLD_SIZE="${OMPI_COMM_WORLD_SIZE:-${PMI_SIZE:-${PMIX_SIZE:-${MV2_COMM_WORLD_SIZE:-${SLURM_NTASKS:-1}}}}}"
+    MPI_WORLD_SIZE="${OMPI_COMM_WORLD_SIZE:-${PMI_SIZE:-${PMIX_SIZE:-${MV2_COMM_WORLD_SIZE:-${SLURM_NTASKS:-1}}}}}"
 fi
 case "$MPI_WORLD_SIZE" in
     ''|*[!0-9]*|0) MPI_WORLD_SIZE=1 ;;
 esac
 MPI_WORLD_SIZE=$((10#$MPI_WORLD_SIZE))
 if [ -z "${OMP_NUM_THREADS:-}" ]; then
-    if [ "$MPI_WORLD_SIZE" -gt 1 ] 2>/dev/null; then
-        OMP_NUM_THREADS=$((NPROC / MPI_WORLD_SIZE))
-        if [ "$OMP_NUM_THREADS" -lt 1 ]; then OMP_NUM_THREADS=1; fi
-    else
-        OMP_NUM_THREADS=$NPROC
-    fi
+    OMP_NUM_THREADS=$((NPROC / MPI_WORLD_SIZE))
+    if [ "$OMP_NUM_THREADS" -lt 1 ]; then OMP_NUM_THREADS=1; fi
 fi
 export OMP_NUM_THREADS
-export OMP_PROC_BIND=false
-export OMP_PLACES=cores
-export OMP_SCHEDULE="static"
-
-# Limiter la rétention des gros buffers temporaires dans une arène glibc par worker.
+# Explicit user placement is authoritative. Do not set OMP_PLACES alongside a
+# GOMP_CPU_AFFINITY override, or force false over the user's OMP_PROC_BIND.
+case "${MIMIR_CPU_AFFINITY:-auto}" in
+    auto)
+        if [ "$MPI_WORLD_SIZE" -eq 1 ] && [ -z "${OMP_PROC_BIND+x}${OMP_PLACES+x}${GOMP_CPU_AFFINITY+x}" ]; then
+            export OMP_PROC_BIND=close
+            export OMP_PLACES="${MIMIR_CPU_PLACES:-cores}"
+        fi
+        ;;
+    none) ;;
+    *) echo "MIMIR_CPU_AFFINITY must be auto or none" >&2; exit 2 ;;
+esac
+export OMP_SCHEDULE="${OMP_SCHEDULE:-static}"
 export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
-
-# Désactiver nested parallelism
 export OMP_NESTED=false
 export OMP_MAX_ACTIVE_LEVELS=1
-
-# CRITIQUE : Garder les threads en vie entre les régions parallèles
-if [ -z "${OMP_WAIT_POLICY:-}" ]; then
-	if [ "$MPI_WORLD_SIZE" -gt 1 ] 2>/dev/null; then
-		export OMP_WAIT_POLICY=passive
-	else
-		export OMP_WAIT_POLICY=active
-	fi
-else
-	export OMP_WAIT_POLICY
-fi
-export OMP_DYNAMIC=false           # Nombre de threads fixe
-# Pinning: ne pas brider par défaut. Si l'utilisateur n'a rien défini,
-# épingler sur les OMP_NUM_THREADS premiers CPU logiques hors MPI multi-rank.
-if [ -z "${GOMP_CPU_AFFINITY:-}" ]; then
-	if [ "$MPI_WORLD_SIZE" -le 1 ] 2>/dev/null; then
-		if [ "$OMP_NUM_THREADS" -gt 1 ] 2>/dev/null; then
-			export GOMP_CPU_AFFINITY="0-$((OMP_NUM_THREADS-1))"
-		else
-			export GOMP_CPU_AFFINITY="0"
-		fi
-	fi
-fi
+# Passive waiting avoids burning CPU/APU power while GPU or producer work runs.
+# CPU-only workloads can explicitly select active; this is not a speed claim.
+export OMP_WAIT_POLICY="${OMP_WAIT_POLICY:-passive}"
+export OMP_DYNAMIC=false
+export MIMIR_CPU_LOGICAL_THREADS="$NPROC"
+export MIMIR_CPU_PHYSICAL_CORES="$MIMIR_CPU_PHYSICAL"
 
 # ROCm guard: sur certaines stacks AMD (ex: gfx90c + rocBLAS incomplet),
 # l'initialisation peut terminer en IOT/core dump. Par défaut on garde
@@ -207,24 +210,24 @@ fi
 if [ "${MIMIR_LAUNCH_VERBOSE:-0}" = "1" ]; then
 	echo "Configuration OpenMP:"
 	echo "  OMP_NUM_THREADS=$OMP_NUM_THREADS/$NPROC"
-	echo "  OMP_PROC_BIND=$OMP_PROC_BIND"
-	echo "  OMP_PLACES=$OMP_PLACES"
+	echo "  OMP_PROC_BIND=${OMP_PROC_BIND:-runtime}"
+	echo "  OMP_PLACES=${OMP_PLACES:-runtime}"
 	echo "  OMP_SCHEDULE=$OMP_SCHEDULE"
 	echo "  OMP_NESTED=$OMP_NESTED"
 	echo "  OMP_MAX_ACTIVE_LEVELS=$OMP_MAX_ACTIVE_LEVELS"
 	echo "  OMP_WAIT_POLICY=$OMP_WAIT_POLICY"
 	echo "  OMP_DYNAMIC=$OMP_DYNAMIC"
-	echo "  GOMP_CPU_AFFINITY=$GOMP_CPU_AFFINITY"
+	echo "  GOMP_CPU_AFFINITY=${GOMP_CPU_AFFINITY:-runtime}"
+	echo "  CPU physical cores=$MIMIR_CPU_PHYSICAL logical threads=$NPROC"
 	echo "  MIMIR_DISABLE_ROCM=$MIMIR_DISABLE_ROCM"
 	echo "  RUSTICL_ENABLE=$RUSTICL_ENABLE"
 else
-	echo "\n\n\t→\tMímir: threads=$OMP_NUM_THREADS/$NPROC mpi_ranks=$MPI_WORLD_SIZE rocm_disabled=$MIMIR_DISABLE_ROCM rusticl=$RUSTICL_ENABLE"
+	echo  "Mímir: threads=$OMP_NUM_THREADS/$NPROC mpi_ranks=$MPI_WORLD_SIZE rocm_disabled=$MIMIR_DISABLE_ROCM rusticl=$RUSTICL_ENABLE"
 fi
 
 # Lancer mimir, éventuellement sous MPI.
 # Benchmarks may select another native Mímir entry point while retaining this
 # exact runtime setup. Normal invocations keep the production executable.
-MIMIR_SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 MIMIR_COMMAND="${MIMIR_EXECUTABLE:-$MIMIR_SCRIPT_DIR/bin/mimir}"
 if [ "$MPI_RANKS_SET" -eq 1 ]; then
 	exec "$MPI_LAUNCHER" -n "$MPI_REQUESTED_RANKS" "$MIMIR_COMMAND" "${MIMIR_ARGS[@]}"

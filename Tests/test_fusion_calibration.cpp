@@ -1,4 +1,5 @@
 #include "Planning/FusionCalibration.hpp"
+#include "Planning/ExecutionCalibration.hpp"
 #include "runtimes/RuntimeRouter.hpp"
 #include "Layers.hpp"
 #include <chrono>
@@ -126,7 +127,21 @@ int main(){try{
     auto evaluate=[&](Buffers& values){++evaluations;values.assign(chain.size(),x);return true;};
     std::vector<Fusion::Candidate> executable{{nullptr,evaluate,1},{&device,evaluate,1}};
     std::vector<Fusion::Candidate> metadata{{nullptr,{},1},{&device,{},1}};
+    env("MIMIR_RUNTIME_AUTOTUNE_PER_PASS","1");
+    {
+        Mimir::Planning::Calibration::PassBudgetScope first_pass(true);
+        const auto deferred=Fusion::select(request,executable);
+        check(!deferred.measured && !deferred.fused && evaluations==0,
+              "cold fusion pass replayed/promoted an unmeasured candidate");
+    }
     const auto measured=Fusion::select(request,executable);
+    {
+        Mimir::Planning::Calibration::PassBudgetScope first_pass(true);
+        Fusion::Decision cached_under_zero;
+        const int prior=evaluations;
+        check(Fusion::lookup(request,metadata,cached_under_zero) && evaluations==prior,
+              "zero budget discarded an already measured fusion route");
+    }
     check(measured.measured && measured.exact,"lookup reference calibration failed");
     Fusion::Decision cached;const int before_lookup=evaluations;
     check(Fusion::lookup(request,metadata,cached) && cached.cache_hit && cached.key==measured.key,

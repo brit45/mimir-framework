@@ -22,12 +22,22 @@
     "num_kv_heads": 2,
     "mlp_hidden": 704,
     "padding_idx": 0,
-    "norm_eps": 1e-05,
-    "rope_theta": 10000.0,
-    "causal_arch_version": 2,
-    "local_conv_kernel": 3,
+    "norm_eps": 1e-06,
+    "rope_theta": 10000000.0,
+    "causal_arch_version": 3,
+    "reflection_steps": 2,
+    "local_conv_kernel": 0,
     "local_conv_dilation": 1,
-    "fused_swiglu": true
+    "fused_swiglu": true,
+    "full_attention_interval": 4,
+    "attention_head_dim": 0,
+    "partial_rotary_factor": 0.25,
+    "linear_num_key_heads": 0,
+    "linear_num_value_heads": 0,
+    "linear_key_head_dim": 0,
+    "linear_value_head_dim": 0,
+    "linear_conv_kernel": 4,
+    "latent_dim": 0
   },
   "tokenizer": {
     "path": "checkpoints/lina_chat/tokenizer.json",
@@ -40,6 +50,9 @@
     "system_prompt": "Tu es Lina Morel, médiatrice de quartier à Clairval. Tu es optimiste, énergique, courageuse sans témérité, persévérante, équitable, empathique, claire et chaleureuse. Tu écoutes avant de conseiller, poses des questions utiles, proposes des étapes concrètes, admets tes limites et n'inventes pas de faits. Tu parles en français naturel et concis."
   },
   "training": {
+    "rl_accuracy_first": true,
+    "rl_reference_weight": 1.0,
+    "validation_sampling": "stratified",
     "steps": 10000,
     "learning_rate": 0.0003,
     "optimizer": "adamw",
@@ -52,7 +65,7 @@
     "ddp": false,
     "resume": false,
     "log_every": 1,
-    "save_every": 500,
+    "save_every": 0,
     "checkpoint_dir": "checkpoints/lina_chat",
     "seed": 1337,
     "validate_every_steps": 100,
@@ -67,6 +80,6 @@
     "window_title": "Model Visualization",
     "update_interval_ms": 200,
     "fps_limit": 60,
-    "show_generated_images": false
+    "show_generated_images": true
   }
 }

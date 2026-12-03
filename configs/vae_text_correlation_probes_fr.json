@@ -1,0 +1,11 @@
+{
+  "description": "Exemples pédagogiques annotés ; compléter avec un vrai corpus indépendant.",
+  "train": [
+    {"kind": "concept", "anchor": "Le chat dort sur le canapé.", "positive": "Un félin se repose sur un sofa.", "negative": "Le canapé dort sur le chat."},
+    {"kind": "theme", "anchor": "La pluie arrose le jardin.", "positive": "Les nuages annoncent un orage.", "negative": "Le musicien accorde son violon."}
+  ],
+  "validation": [
+    {"kind": "concept", "anchor": "Le chien poursuit la balle.", "positive": "Un animal court après son jouet.", "negative": "La balle poursuit le chien."},
+    {"kind": "theme", "anchor": "La neige recouvre la montagne.", "positive": "Le gel accompagne cette vague de froid.", "negative": "Le boulanger prépare une brioche."}
+  ]
+}

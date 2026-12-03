@@ -4,6 +4,11 @@ import json
 import math
 from pathlib import Path
 
+_GPU_POLICY_FILE = Path(__file__).with_name('colab_gpu_policy.py')
+_gpu_policy_spec = importlib.util.spec_from_file_location('mimir_native_gpu_policy', _GPU_POLICY_FILE)
+_GPU_POLICY = importlib.util.module_from_spec(_gpu_policy_spec)
+_gpu_policy_spec.loader.exec_module(_GPU_POLICY)
+
 
 def cases(profile):
     if profile not in {'quick', 'standard'}:
@@ -59,14 +64,19 @@ def run_suite(repo, build, directory, configurations, environment, affinity,
             stem = f'{config["case"]}.{trial}'
             log = directory / (stem + '.log')
             env = dict(environment, MIMIR_EXECUTABLE=str((build / 'Tests' / config['target']).resolve()),
-                       MIMIR_PLANNER_MODE='cost', MIMIR_PLANNER_AUTOTUNE='1',
+                       MIMIR_PLANNER_MODE='cost', MIMIR_RUNTIME_AUTOTUNE='1',
                        MIMIR_RUNTIME_TRACE='0', MIMIR_ACCEL_VERBOSE='1',
                        MIMIR_PLANNER_DUMP='0', MIMIR_PLANNER_STDOUT='0',
                        GOMP_CPU_AFFINITY=' '.join(map(str, affinity)))
+            env.pop('MIMIR_PLANNER_AUTOTUNE', None)
+            env = _GPU_POLICY.environment(env)
             command = ['taskset', '-c', ','.join(map(str, affinity)), 'bash',
                        str(repo / 'run_mimir.sh'), *config['arguments']]
             row = dict(case=config['case'], trial=trial, kind='mimir_native_diagnostic',
-                       participates_in_comparative_score=False, log=str(log))
+                       participates_in_comparative_score=False, log=str(log),
+                       gpu_environment={key: env[key] for key in
+                           ('MIMIR_GPU_CUDA', 'MIMIR_DISABLE_CUDA',
+                            'MIMIR_GPU_VULKAN', 'MIMIR_DISABLE_VULKAN') if key in env})
             print('Diagnostic natif:', stem, flush=True)
             try:
                 budget = runner(command, env, log, timeout_s, memory_mib, cwd=directory)

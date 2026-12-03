@@ -34,6 +34,7 @@ class EnvironmentDetection(unittest.TestCase):
                 self.assertEqual(runtime,original)
 
     def check_notebook(self,name):
+        benchmark_notebook=name=='Colab-bench-multi-framework.ipynb'
         notebook=json.loads((ROOT/name).read_text())
         for cell in notebook['cells']:
             if cell['cell_type']=='code':ast.parse(''.join(cell['source']))
@@ -89,6 +90,8 @@ class EnvironmentDetection(unittest.TestCase):
                     continue
                 exec(config,env)
                 expected=[name for name,enabled in zip(('cuda','vulkan','opencl'),flags) if enabled] if backend=='cuda' else []
+                if benchmark_notebook and 'cuda' in expected:
+                    expected=[runtime for runtime in expected if runtime!='vulkan']
                 self.assertEqual(env['MIMIR_GPU_RUNTIMES'],expected)
                 for name in ('cuda','vulkan','opencl'):
                     self.assertEqual(env['RUNTIME_ENV']['MIMIR_DISABLE_'+name.upper()],'0' if name in expected else '1')

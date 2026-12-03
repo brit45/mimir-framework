@@ -7,10 +7,11 @@ pour les exercices de base de cette page.
 
 ## Contrat à retenir
 
-Une architecture DL s'écrit en C/C++ **dans une classe héritant de `Model`**.
-Les scripts Lua et les fichiers JSON configurent et pilotent ces architectures.
-L'autre voie de description est MPK, encore expérimental et pas encore
-entièrement exploitable en production. Le
+Une architecture du registre s’écrit en C/C++ dans une classe dérivée de `Model`.
+Les scripts et JSON la configurent et la pilotent. JavaScript permet aussi de
+[composer une architecture objet](18-Tuto-Architecture-JavaScript.md), dont le
+graphe est validé puis exécuté dans le moteur natif. MPK conserve la description
+de l’architecture sans ses poids. Le
 [contrat des architectures](../07-Devs/08-Architecture-Contract.md) précise cette
 séparation et le rôle des API internes.
 
@@ -50,7 +51,7 @@ partielles ou expérimentales : l'inventaire n'est pas une garantie de maturité
   --override input_dim=4 --override hidden_dim=8 --override output_dim=2
 ```
 
-Attendez le message `build() OK`. Avec ces overrides et les deux couches
+La sortie native confirme la création et l’allocation. Avec ces overrides et les deux couches
 cachées par défaut de `basic_mlp`, le modèle compte six couches et
 130 paramètres. Le template a sélectionné une architecture native, appliqué
 une configuration, alloué et initialisé les poids. Avec `--no-train`, cette commande ne prouve ni un

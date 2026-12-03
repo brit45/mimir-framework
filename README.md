@@ -14,17 +14,20 @@
 | `develop` | [![unit-tests develop](https://github.com/brit45/mimir-framework/actions/workflows/unit-tests.yml/badge.svg?branch=develop)](https://github.com/brit45/mimir-framework/actions/workflows/unit-tests.yml) | [![publish-wiki develop](https://github.com/brit45/mimir-framework/actions/workflows/wiki.yml/badge.svg?branch=develop)](https://github.com/brit45/mimir-framework/actions/workflows/wiki.yml) |
 
 Version engine : **3.6.0**
-Révision documentation : **2026-11-08**
+Révision documentation : **2026-11-30**
 
 Consultez d'abord l'[état réel du projet](./docs/00-PROJECT-STATUS.md) : cette
 page distingue les chemins stables, partiels, expérimentaux, placeholders et
 matériels testés dans le checkout courant.
 
-**Mímir est un AI Engine C++ de conception, d'entraînement et d'analyse de systèmes IA, pilotable par Lua ou JSON, avec runtime, mémoire, dataset, visualisation et sérialisation intégrés, dans une approche CPU-first orientée recherche et expérimentation.**
+**Mímir est un AI Engine C++ de conception, d'entraînement et d'analyse de systèmes IA, pilotable par Lua, JavaScript ou JSON, avec runtime, mémoire, dataset, visualisation et sérialisation intégrés, dans une approche CPU-first orientée recherche et expérimentation.**
 
 Les architectures DL sont définies en C/C++ dans une classe dérivée de `Model`.
-Lua et JSON servent à les configurer et à les exécuter. MPK est l’autre voie de
-description, encore expérimentale et pas entièrement exploitable en production.
+Pour prototyper directement dans un script, JavaScript propose aussi
+`nn.Module`, `nn.Sequential` et des couches composables, converties en graphe
+natif Mímir. Lua et JSON configurent et exécutent les modèles du registre.
+MPK transporte une description d’architecture sans les poids ; sa prise en
+charge des graphes reste partielle.
 Consultez le [contrat des architectures](./docs/07-Devs/08-Architecture-Contract.md)
 et les [tutoriels du niveau débutant à l’expertise moteur](./docs/08-Tuto/00-INDEX.md).
 
@@ -32,7 +35,7 @@ et les [tutoriels du niveau débutant à l’expertise moteur](./docs/08-Tuto/00
 
 ## Vitrine (FR)
 
-Mímir est un **AI Engine de recherche IA CPU-first** où tu conçois les architectures en **C++**, puis tu pilotes entraînement/inférence via **Lua** ou **JSON (`--conf`)**.
+Mímir est un **AI Engine de recherche IA CPU-first** où tu conçois les architectures en **C++** ou les prototypes avec **`Mimir.nn` en JavaScript**, puis tu pilotes entraînement et inférence depuis les scripts ou **JSON (`--conf`)**. Les calculs et gradients restent natifs.
 
 Points clés:
 
@@ -49,11 +52,12 @@ Points clés:
 ## Showcase (EN)
 
 Mímir is a **CPU-first C++ AI Engine**.
-You define model architectures in C++, then orchestrate training/inference with Lua scripts or JSON-driven runs.
+You define registered model architectures in C++ or compose prototypes in JavaScript with `Mimir.nn`, then orchestrate training/inference through scripts or JSON-driven runs.
 
-Native DL architectures must inherit from `Model`. The alternative MPK format
-is experimental and not yet fully usable in production. Scripts configure and
-run architectures; they do not define the DL graph.
+Native DL architectures inherit from `Model`. JavaScript `nn.Module` and
+`nn.Sequential` describe a graph validated and executed by native Mímir.
+MPK exports the architecture separately from weight checkpoints; graph support
+remains partial.
 
 Core strengths:
 
@@ -74,8 +78,8 @@ Mímir n'est pas un clone de PyTorch ou TensorFlow.
 
 Le projet est pensé comme un **AI Engine autonome** :
 
-- architecture des modèles en **C++**,
-- orchestration en **Lua**,
+- architectures du registre en **C++** et prototypage objet en **JavaScript**,
+- orchestration en **Lua** ou via les bridges natifs,
 - exécution reproductible via **JSON**,
 - runtime et outillage intégrés dans un seul engine.
 
@@ -84,13 +88,13 @@ Philosophie:
 ```text
 Architecture
   ↓
-C++
+C++ / JavaScript nn
   ↓
-Registry
+Registry / Graphe natif
   ↓
 Runtime
   ↓
-Lua / JSON
+Lua / JavaScript / JSON
   ↓
 Entraînement / Inférence / Analyse
 ```
@@ -100,13 +104,13 @@ Entraînement / Inférence / Analyse
 ### Architecture générale
 
 ```text
-            Lua / JSON / CLI
+        Lua / JavaScript / JSON / CLI
                     │
                     ▼
             API Engine Mímir
                     │
                     ▼
-        Registry d'architectures
+        Registry / Graphe natif
                     │
                     ▼
                Runtime IA
@@ -184,6 +188,36 @@ Notes scripts Lua (cross-plateforme):
 - Les scripts doivent utiliser `scripts/modules/fs.lua` pour les opérations fichiers/répertoires (`mkdir_p`, `join`, `dirname`, `list_dir`, `file_exists`).
 - Éviter `os.execute("mkdir ...")`, `io.popen("ls ...")`, `test -d`, etc. dans les scripts métier.
 - Les appels shell restent réservés aux besoins process externes (ex: ouvrir navigateur, lancer un outil), pas au filesystem applicatif.
+
+#### Composer une architecture en JavaScript
+
+Le bridge JS expose des modules appelables et un `forward` personnalisable :
+
+```js
+const net = new nn.Sequential(
+  new nn.Linear(3, 8),
+  new nn.ReLU(),
+  new nn.Linear(8, 2)
+).build({ input_shape: [3], seed: 42 });
+
+console.log(net([1, 2, 3]));
+net.exportMPK('/tmp/prototype.mpk', { compile: true });
+net.save('/tmp/prototype.safetensors');
+```
+
+`build()` construit, alloue et initialise le modèle natif. L’export crée
+`prototype.mpk` et `prototype.mpk.bin` ; les poids sont sauvegardés séparément.
+La composition `nn` utilise FLOAT32, des formes fixes et un modèle actif par
+contexte. Le [tutoriel JavaScript](./docs/08-Tuto/18-Tuto-Architecture-JavaScript.md)
+couvre les sous-classes, les gradients, l’export et le rechargement ; la
+[référence JS](./docs/03-API-Reference/21-JavaScript-API.md) détaille les contrats.
+
+L’exemple complet nécessite Node.js et un binaire compilé avec
+`ENABLE_SCRIPTING_JS=ON` sur une plateforme POSIX :
+
+```bash
+./run_mimir.sh --js scripts/examples/js_architecture.js -- /tmp/prototype.mpk
+```
 
 #### Modules Lua réutilisables
 
@@ -337,7 +371,7 @@ Si la tâche est introuvable, mimir liste les tâches disponibles avec leur desc
       "description": "Génération d'images",
       "lua": {
         "scripts": [{
-          "script": "scripts/inferences/infer_vae_conv.lua",
+          "script": "scripts/inferences/infer_vae_conv_generate.lua",
           "args": ["--num-samples", "16"]
         }]
       }
@@ -577,6 +611,13 @@ Exemple avec options:
 Installation détaillée (Linux/macOS/Windows, options CMake, troubleshooting):
 **[docs/01-Getting-Started/02-Installation.md](./docs/01-Getting-Started/02-Installation.md)**
 
+Mímir peut aussi être compilé comme bibliothèque C++ sans les exécutables CLI :
+`MIMIR_BUILD_CLI=OFF` conserve la cible `mimir_core`, statique par défaut ou
+partagée avec `BUILD_SHARED_LIBS=ON`. Après installation, un autre projet CMake
+utilise `find_package(Mimir CONFIG REQUIRED)` et lie `Mimir::Core`. Le
+[guide bibliothèque](./docs/01-Getting-Started/07-Library.md) décrit le build,
+l'installation et un programme consommateur natif.
+
 ---
 
 ### Documentation
@@ -585,10 +626,13 @@ Installation détaillée (Linux/macOS/Windows, options CMake, troubleshooting):
 
 - **[GET STARTED](./docs/01-Getting-Started/00-GET-STARTED.md)**
 - **[CLI](./docs/01-Getting-Started/03-CLI.md)**
+- **[Bibliothèque C++ et intégration CMake](./docs/01-Getting-Started/07-Library.md)**
 - **[Config-driven scripting (`--conf`)](./docs/02-User-Guide/08-Config-Driven-Scripting.md)**
 - **[Cycle de vie modèle](./docs/02-User-Guide/02-Model-Lifecycle.md)**
+- **[Prototyper une architecture en JavaScript](./docs/08-Tuto/18-Tuto-Architecture-JavaScript.md)**
 - **[Packages d’architecture MPK](./docs/02-User-Guide/15-MPK.md)**
 - **[API Reference](./docs/03-API-Reference/00-API-Overview.md)**
+- **[Doctypes C/C++ : prototypes et contrats du moteur](./docs/09-Doctypes/00-INDEX.md)**
 - **[Index complet](./docs/00-INDEX.md)**
 
 ---
@@ -634,6 +678,7 @@ Primary docs entry points:
 - [GET STARTED](./docs/01-Getting-Started/00-GET-STARTED.md)
 - [CLI](./docs/01-Getting-Started/03-CLI.md)
 - [Config-driven scripting (`--conf`)](./docs/02-User-Guide/08-Config-Driven-Scripting.md)
+- [JavaScript architecture composition and MPK export](./docs/08-Tuto/18-Tuto-Architecture-JavaScript.md)
 - [API Overview](./docs/03-API-Reference/00-API-Overview.md)
 
 ---
@@ -643,4 +688,7 @@ Primary docs entry points:
 Voir [LICENSE](./LICENSE).
 
 Les helpers Lua, JavaScript et Rust sont centralisés dans [`ide/`](./ide/README.md).
-Le [bridge Rust](./docs/03-API-Reference/23-Rust-API.md) utilise les callbacks natifs synchrones, comme le [bridge JavaScript](./docs/03-API-Reference/21-JavaScript-API.md).
+Les bridges [JavaScript](./docs/03-API-Reference/21-JavaScript-API.md),
+[Rust](./docs/03-API-Reference/23-Rust-API.md) et
+[C#](./docs/03-API-Reference/24-CSharp-API.md) utilisent les callbacks natifs
+synchrones, dont la sérialisation ONNX pour les graphes pris en charge.

@@ -49,7 +49,14 @@ int LuaScripting::lua_tokenize(lua_State* L) {
     }
     
     const char* text = luaL_checkstring(L, 1);
-    auto tokens = ctx.currentTokenizer->tokenizeBPE(text);
+    const std::string mode = luaL_optstring(L, 2, "bpe");
+    if (mode != "bpe" && mode != "words") {
+        lua_pushnil(L);
+        lua_pushstring(L, "Tokenizer.tokenize mode must be bpe or words");
+        return 2;
+    }
+    auto tokens = mode == "words" ? ctx.currentTokenizer->tokenize(text)
+                                   : ctx.currentTokenizer->tokenizeBPE(text);
     
     // Retourner une table Lua avec les tokens
     lua_newtable(L);
@@ -311,6 +318,9 @@ int LuaScripting::lua_loadDataset(lua_State* L) {
     int max_ram_mb = (top >= 7 && lua_isinteger(L, 7)) ? (int)lua_tointeger(L, 7) : 10240;
     bool lazy_loading = (top >= 8 && lua_isboolean(L, 8)) ? (bool)lua_toboolean(L, 8) : true;
 
+    const std::string index_profile = (top >= 9 && lua_isstring(L, 9)) ? lua_tostring(L, 9) : "";
+    const std::string index_split = (top >= 10 && lua_isstring(L, 10)) ? lua_tostring(L, 10) : "train";
+
     ctx.addLog(std::string("Chargement dataset") + (use_cache ? " (cached): " : ": ") + std::string(dataset_dir));
     
     try {
@@ -325,7 +335,15 @@ int LuaScripting::lua_loadDataset(lua_State* L) {
         ctx.datasetPrefetcher.reset();
         // Charger les items du dataset
         std::vector<DatasetItem> items;
-        if (use_cache) {
+        if (fs::is_regular_file(dataset_path) &&
+            !Mimir::DatasetIndex::load(dataset_path,index_profile)) {
+            if (!index_profile.empty() || index_split != "train")
+                throw std::runtime_error("Dataset profile/split selection requires a dataset index");
+            DatasetItem item;
+            item.name=dataset_path.filename().string();
+            item.text_file=fs::absolute(dataset_path).lexically_normal().string();
+            items.push_back(std::move(item));
+        } else if (use_cache) {
             items = loadDatasetCached(
                 dataset_dir,
                 target_w,
@@ -333,10 +351,10 @@ int LuaScripting::lua_loadDataset(lua_State* L) {
                 min_modalities,
                 cache_path,
                 (size_t)std::max(0, max_ram_mb),
-                lazy_loading
+                lazy_loading, index_profile, index_split
             );
         } else {
-            items = loadDataset(dataset_dir, target_w, target_h, min_modalities);
+            items = loadDataset(dataset_dir, target_w, target_h, min_modalities, "", index_profile, index_split);
         }
         
         if (items.empty()) {
@@ -352,6 +370,8 @@ int LuaScripting::lua_loadDataset(lua_State* L) {
             ctx.currentConfig["dataset"] = json::object();
         }
         ctx.currentConfig["dataset"]["dir"] = dataset_dir;
+        ctx.currentConfig["dataset"]["profile"] = index_profile;
+        ctx.currentConfig["dataset"]["split"] = index_split;
         ctx.currentConfig["dataset"]["target_w"] = target_w;
         ctx.currentConfig["dataset"]["target_h"] = target_h;
         ctx.currentConfig["dataset"]["min_modalities"] = min_modalities;
@@ -443,9 +463,13 @@ int LuaScripting::lua_getDataset(lua_State* L) {
         
         // Charger et ajouter le contenu texte si présent
         if ((!item.text_file.empty() || !item.text_inline.empty()) && !item.text.has_value()) {
-            if ((prepared || !item.loadText()) && !item.annotation_file.empty()) {
-                throw std::runtime_error(item.annotation_error.empty() ? "Cannot load dataset annotation (RAM limit?)" : item.annotation_error);
+            if ((prepared || !item.loadText()) && (!item.annotation_file.empty() || item.dataset_metadata.has_value())) {
+                throw std::runtime_error(item.annotation_error.empty() ? "Cannot load indexed dataset text/annotation (RAM limit?)" : item.annotation_error);
             }
+        }
+        if (item.dataset_metadata) {
+            jsonToLuaTable(L, *item.dataset_metadata);
+            lua_setfield(L, -2, "dataset_metadata");
         }
         if (item.text.has_value()) {
             lua_pushstring(L, item.text.value().c_str());
@@ -473,6 +497,8 @@ int LuaScripting::lua_getDataset(lua_State* L) {
         // Charger et retourner l'image en bytes RGB u8 (utile pour diffusion).
         if (!item.image_file.empty()) {
             if (load_image && !prepared) item.loadImageRGB(target_w, target_h);
+            if (load_image && item.dataset_metadata && !item.img_loaded)
+                throw std::runtime_error(item.annotation_error.empty() ? "Cannot load indexed image" : item.annotation_error);
             if (load_image && item.img_loaded) {
                 lua_newtable(L);
                 for (size_t i = 0; i < item.img.size(); ++i) {
@@ -772,6 +798,8 @@ json LuaScripting::luaTableToJson(lua_State* L, int index) {
     // dès qu'on push/pop sur la stack. On le convertit donc en index absolu.
     index = lua_absindex(L, index);
 
+    // lua_isnumber also accepts numeric strings (e.g. " 7."). JSON must
+    // preserve their Lua string type, including numeric-looking object keys.
     json result;
     
     // Vérifier si c'est un array ou un objet
@@ -780,7 +808,7 @@ json LuaScripting::luaTableToJson(lua_State* L, int index) {
     
     lua_pushnil(L);
     while (lua_next(L, index) != 0) {
-        if (!lua_isnumber(L, -2)) {
+        if (lua_type(L, -2) != LUA_TNUMBER) {
             is_array = false;
         } else {
             int idx = lua_tointeger(L, -2);
@@ -798,9 +826,9 @@ json LuaScripting::luaTableToJson(lua_State* L, int index) {
                 result.push_back(nullptr);
             } else if (lua_isboolean(L, -1)) {
                 result.push_back(lua_toboolean(L, -1) != 0);
-            } else if (lua_isnumber(L, -1)) {
+            } else if (lua_type(L, -1) == LUA_TNUMBER) {
                 result.push_back(lua_tonumber(L, -1));
-            } else if (lua_isstring(L, -1)) {
+            } else if (lua_type(L, -1) == LUA_TSTRING) {
                 result.push_back(lua_tostring(L, -1));
             } else if (lua_istable(L, -1)) {
                 result.push_back(luaTableToJson(L, lua_gettop(L)));
@@ -813,9 +841,9 @@ json LuaScripting::luaTableToJson(lua_State* L, int index) {
         lua_pushnil(L);
         while (lua_next(L, index) != 0) {
             std::string key;
-            if (lua_isstring(L, -2)) {
+            if (lua_type(L, -2) == LUA_TSTRING) {
                 key = lua_tostring(L, -2);
-            } else if (lua_isnumber(L, -2)) {
+            } else if (lua_type(L, -2) == LUA_TNUMBER) {
                 key = std::to_string(lua_tointeger(L, -2));
             }
             
@@ -823,9 +851,9 @@ json LuaScripting::luaTableToJson(lua_State* L, int index) {
                 result[key] = nullptr;
             } else if (lua_isboolean(L, -1)) {
                 result[key] = (lua_toboolean(L, -1) != 0);
-            } else if (lua_isnumber(L, -1)) {
+            } else if (lua_type(L, -1) == LUA_TNUMBER) {
                 result[key] = lua_tonumber(L, -1);
-            } else if (lua_isstring(L, -1)) {
+            } else if (lua_type(L, -1) == LUA_TSTRING) {
                 result[key] = lua_tostring(L, -1);
             } else if (lua_istable(L, -1)) {
                 result[key] = luaTableToJson(L, lua_gettop(L));
@@ -844,7 +872,7 @@ void LuaScripting::jsonToLuaTable(lua_State* L, const json& j) {
     } else if (j.is_boolean()) {
         lua_pushboolean(L, j.get<bool>());
     } else if (j.is_number_integer()) {
-        lua_pushinteger(L, j.get<int>());
+        lua_pushinteger(L, j.get<lua_Integer>());
     } else if (j.is_number_float()) {
         lua_pushnumber(L, j.get<double>());
     } else if (j.is_string()) {

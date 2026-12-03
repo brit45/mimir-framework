@@ -239,6 +239,12 @@
     "GRU": {
       "native_function": true
     },
+    "GatedDeltaNet": {
+      "native_function": true
+    },
+    "GatedQueryAttention": {
+      "native_function": true
+    },
     "GlobalAvgPool2d": {
       "native_function": true
     },
@@ -528,6 +534,12 @@
       "native_function": true
     },
     "flatten": {
+      "native_function": true
+    },
+    "gateddeltanet": {
+      "native_function": true
+    },
+    "gatedqueryattention": {
       "native_function": true
     },
     "geglu": {
@@ -827,6 +839,9 @@
     "create_from_config": {
       "native_function": true
     },
+    "create_from_graph": {
+      "native_function": true
+    },
     "dtype": {
       "native_function": true
     },
@@ -849,6 +864,9 @@
       "native_function": true
     },
     "init_weights": {
+      "native_function": true
+    },
+    "instance_id": {
       "native_function": true
     },
     "load": {
@@ -908,6 +926,9 @@
   },
   "Serialization": {
     "detect_format": {
+      "native_function": true
+    },
+    "export_mpk": {
       "native_function": true
     },
     "load": {
@@ -1105,6 +1126,9 @@
     "create_from_config": {
       "native_function": true
     },
+    "create_from_graph": {
+      "native_function": true
+    },
     "dtype": {
       "native_function": true
     },
@@ -1127,6 +1151,9 @@
       "native_function": true
     },
     "init_weights": {
+      "native_function": true
+    },
+    "instance_id": {
       "native_function": true
     },
     "load": {

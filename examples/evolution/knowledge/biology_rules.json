@@ -1,0 +1,4377 @@
+{
+  "schema_version": 1,
+  "catalog_version": "2026.11.26.2",
+  "language": "fr",
+  "scope": "Premier corpus curaté de mécanismes et observations ; couverture partielle, non clinique.",
+  "limitations": [
+    "Ne reconstruit pas un organisme à partir d’une séquence réelle.",
+    "Les lipides, protéines, hormones et vitamines ne font pas de mitose.",
+    "Aucun paramètre absent n’est inventé ; valeurs manquantes distinctes de zéro.",
+    "Aucune règle de référence n’est activée automatiquement dans le moteur.",
+    "Les propositions IA doivent rester dans un corpus séparé marqué hypothèse ; elles ne constituent pas une preuve."
+  ],
+  "sources": [
+    {
+      "id": "cell_cycle",
+      "title": "Components of the Cell-Cycle Control System",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK26824/",
+      "kind": "reference_chapter",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {
+        "ncbi_bookshelf": "NBK26824"
+      }
+    },
+    {
+      "id": "checkpoints",
+      "title": "Intracellular Control of Cell-Cycle Events",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK26856/",
+      "kind": "reference_chapter",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {
+        "ncbi_bookshelf": "NBK26856"
+      }
+    },
+    {
+      "id": "cytokinesis",
+      "title": "Cytokinesis",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK26831/",
+      "kind": "reference_chapter",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {
+        "ncbi_bookshelf": "NBK26831"
+      }
+    },
+    {
+      "id": "bilayer",
+      "title": "The Lipid Bilayer",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK26871/",
+      "kind": "reference_chapter",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {
+        "ncbi_bookshelf": "NBK26871"
+      }
+    },
+    {
+      "id": "integrins",
+      "title": "Integrins",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK26867/",
+      "kind": "reference_chapter",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {
+        "ncbi_bookshelf": "NBK26867"
+      }
+    },
+    {
+      "id": "adhesion",
+      "title": "Cell-Cell Adhesion",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK26937/",
+      "kind": "reference_chapter",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {
+        "ncbi_bookshelf": "NBK26937"
+      }
+    },
+    {
+      "id": "muscle",
+      "title": "Actin, Myosin, and Cell Movement",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK9961/",
+      "kind": "reference_chapter",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {
+        "ncbi_bookshelf": "NBK9961"
+      }
+    },
+    {
+      "id": "motors",
+      "title": "Molecular Motors",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK26888/",
+      "kind": "reference_chapter",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {
+        "ncbi_bookshelf": "NBK26888"
+      }
+    },
+    {
+      "id": "splicing",
+      "title": "From DNA to RNA",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK26887/",
+      "kind": "reference_chapter",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {
+        "ncbi_bookshelf": "NBK26887"
+      }
+    },
+    {
+      "id": "fertilization",
+      "title": "Fertilization",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK26843/",
+      "kind": "reference_chapter",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {
+        "ncbi_bookshelf": "NBK26843"
+      }
+    },
+    {
+      "id": "skin",
+      "title": "Epidermis and Its Renewal by Stem Cells",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK26865/",
+      "kind": "reference_chapter",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {
+        "ncbi_bookshelf": "NBK26865"
+      }
+    },
+    {
+      "id": "respiration",
+      "title": "The Mechanism of Oxidative Phosphorylation",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK9885/",
+      "kind": "reference_chapter",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {
+        "ncbi_bookshelf": "NBK9885"
+      }
+    },
+    {
+      "id": "insulin",
+      "title": "The Insulin Receptor and Its Signal Transduction Network",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK378978/",
+      "kind": "reference_chapter",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {
+        "ncbi_bookshelf": "NBK378978"
+      }
+    },
+    {
+      "id": "neurons",
+      "title": "The Ionic Basis of Action Potentials",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK10897/",
+      "kind": "reference_chapter",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {
+        "ncbi_bookshelf": "NBK10897"
+      }
+    },
+    {
+      "id": "synapse",
+      "title": "Neuroanatomy, Neuron Action Potential",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK546639/",
+      "kind": "reference_chapter",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {
+        "ncbi_bookshelf": "NBK546639"
+      }
+    },
+    {
+      "id": "morphogenesis",
+      "title": "Morphogenesis",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK53153/",
+      "kind": "reference_chapter",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {
+        "ncbi_bookshelf": "NBK53153"
+      }
+    },
+    {
+      "id": "folate",
+      "title": "NIH ODS — Folate",
+      "url": "https://ods.od.nih.gov/factsheets/Folate-HealthProfessional/",
+      "kind": "agency_factsheet",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {}
+    },
+    {
+      "id": "vitamin_c",
+      "title": "NIH ODS — Vitamin C",
+      "url": "https://ods.od.nih.gov/factsheets/VitaminC-HealthProfessional/",
+      "kind": "agency_factsheet",
+      "checked_on": "2026-11-26",
+      "verification": "search_index_and_page",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {}
+    },
+    {
+      "id": "vitamin_d",
+      "title": "Overview of Vitamin D",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK56061/",
+      "kind": "reference_chapter",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {
+        "ncbi_bookshelf": "NBK56061"
+      }
+    },
+    {
+      "id": "vitamin_k",
+      "title": "NIH ODS — Vitamin K",
+      "url": "https://ods.od.nih.gov/factsheets/VitaminK-HealthProfessional/",
+      "kind": "agency_factsheet",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {}
+    },
+    {
+      "id": "clot",
+      "title": "NHLBI — How Does Blood Clot?",
+      "url": "https://www.nhlbi.nih.gov/health/clotting-disorders/how-blood-clots",
+      "kind": "agency_factsheet",
+      "checked_on": "2026-11-26",
+      "verification": "search_index_and_page",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {}
+    },
+    {
+      "id": "lungs",
+      "title": "NHLBI — How the Lungs Work",
+      "url": "https://www.nhlbi.nih.gov/health/lungs",
+      "kind": "agency_factsheet",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {}
+    },
+    {
+      "id": "kidneys",
+      "title": "NIDDK — Your Kidneys & How They Work",
+      "url": "https://www.niddk.nih.gov/health-information/kidney-disease/kidneys-how-they-work",
+      "kind": "agency_factsheet",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {}
+    },
+    {
+      "id": "adipocytes",
+      "title": "Spalding et al. 2008 — Dynamics of fat cell turnover in humans",
+      "url": "https://pubmed.ncbi.nlm.nih.gov/18454136/",
+      "kind": "primary_study",
+      "checked_on": "2026-11-26",
+      "verification": "search_index_and_page",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {
+        "pmid": "18454136",
+        "doi": "10.1038/nature06902"
+      }
+    },
+    {
+      "id": "villi",
+      "title": "Shyer et al. 2013 — Villification: How the Gut Gets Its Villi",
+      "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC4045245/",
+      "kind": "primary_study",
+      "checked_on": "2026-11-26",
+      "verification": "search_index_and_page",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {
+        "pmcid": "PMC4045245",
+        "doi": "10.1126/science.1238842"
+      }
+    },
+    {
+      "id": "epithelium_mechanics",
+      "title": "Farhadifar et al. 2007 — The influence of cell mechanics, cell-cell interactions, and proliferation on epithelial packing",
+      "url": "https://pubmed.ncbi.nlm.nih.gov/18082406/",
+      "kind": "primary_study",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {
+        "pmid": "18082406"
+      }
+    },
+    {
+      "id": "mucin",
+      "title": "Ridley et al. 2014 — Assembly of the Respiratory Mucin MUC5B",
+      "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC4047408/",
+      "kind": "primary_study",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {
+        "pmcid": "PMC4047408",
+        "doi": "10.1074/jbc.M114.566679",
+        "pmid": "24778189"
+      }
+    },
+    {
+      "id": "albumin",
+      "title": "Physiology, Albumin",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK459198/",
+      "kind": "reference_chapter",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {
+        "ncbi_bookshelf": "NBK459198"
+      }
+    },
+    {
+      "id": "vasopressin",
+      "title": "The Neurohypophysis: Endocrinology of Vasopressin and Oxytocin",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK279157/",
+      "kind": "reference_chapter",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {
+        "ncbi_bookshelf": "NBK279157"
+      }
+    },
+    {
+      "id": "bone",
+      "title": "Information about the Musculoskeletal and Skin Systems",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK20361/",
+      "kind": "reference_chapter",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {
+        "ncbi_bookshelf": "NBK20361"
+      }
+    },
+    {
+      "id": "eggs",
+      "title": "Eggs",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK26842/",
+      "kind": "reference_chapter",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {}
+    },
+    {
+      "id": "meiosis",
+      "title": "Meiosis",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK26840/",
+      "kind": "reference_chapter",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {}
+    },
+    {
+      "id": "week1",
+      "title": "Embryology, Week 1",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK554562/",
+      "kind": "reference_chapter",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {}
+    },
+    {
+      "id": "placenta",
+      "title": "Embryology, Placenta",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK551634/",
+      "kind": "reference_chapter",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {}
+    },
+    {
+      "id": "organogenesis",
+      "title": "Embryology, Weeks 6–8",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK563181/",
+      "kind": "reference_chapter",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {}
+    },
+    {
+      "id": "labor",
+      "title": "NIH — Labor and Delivery",
+      "url": "https://health.nih.gov/health-topics-a-z/labor-and-delivery",
+      "kind": "agency_factsheet",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {}
+    },
+    {
+      "id": "neonatal",
+      "title": "Physiology, Neonatal",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK539840/",
+      "kind": "reference_chapter",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {}
+    },
+    {
+      "id": "growth",
+      "title": "Growth and Growth Disorders",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK279142/",
+      "kind": "reference_chapter",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {}
+    },
+    {
+      "id": "puberty",
+      "title": "Pubertal development and regulation",
+      "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC5192018/",
+      "kind": "review_article",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {}
+    },
+    {
+      "id": "aging",
+      "title": "Hallmarks of aging: An expanding universe",
+      "url": "https://doi.org/10.1016/j.cell.2022.11.001",
+      "kind": "review_article",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {}
+    },
+    {
+      "id": "apoptosis",
+      "title": "Programmed Cell Death (Apoptosis)",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK26873/",
+      "kind": "reference_chapter",
+      "checked_on": "2026-11-26",
+      "verification": "search_index",
+      "content_policy": "Résumé original ; aucun texte intégral redistribué.",
+      "external_ids": {}
+    }
+  ],
+  "entities": [
+    {
+      "id": "animal_cell",
+      "label": "Cellule animale proliférante",
+      "kind": "cell"
+    },
+    {
+      "id": "adipocyte",
+      "label": "Adipocyte",
+      "kind": "cell"
+    },
+    {
+      "id": "adipose_progenitor",
+      "label": "Progéniteur adipocytaire",
+      "kind": "cell"
+    },
+    {
+      "id": "keratinocyte",
+      "label": "Kératinocyte",
+      "kind": "cell"
+    },
+    {
+      "id": "stem_cell",
+      "label": "Cellule souche épidermique",
+      "kind": "cell"
+    },
+    {
+      "id": "neuron",
+      "label": "Neurone",
+      "kind": "cell"
+    },
+    {
+      "id": "platelet",
+      "label": "Plaquette",
+      "kind": "cell_fragment"
+    },
+    {
+      "id": "oocyte",
+      "label": "Ovocyte",
+      "kind": "cell"
+    },
+    {
+      "id": "sperm",
+      "label": "Spermatozoïde",
+      "kind": "cell"
+    },
+    {
+      "id": "zygote",
+      "label": "Zygote",
+      "kind": "cell"
+    },
+    {
+      "id": "dna",
+      "label": "ADN",
+      "kind": "nucleic_acid"
+    },
+    {
+      "id": "pre_mrna",
+      "label": "Pré-ARNm",
+      "kind": "nucleic_acid"
+    },
+    {
+      "id": "mrna",
+      "label": "ARNm",
+      "kind": "nucleic_acid"
+    },
+    {
+      "id": "cdk",
+      "label": "Kinases dépendantes des cyclines",
+      "kind": "protein"
+    },
+    {
+      "id": "cyclin",
+      "label": "Cyclines",
+      "kind": "protein"
+    },
+    {
+      "id": "actin",
+      "label": "Actine",
+      "kind": "protein"
+    },
+    {
+      "id": "myosin",
+      "label": "Myosine",
+      "kind": "protein"
+    },
+    {
+      "id": "integrin",
+      "label": "Intégrines",
+      "kind": "protein"
+    },
+    {
+      "id": "cadherin",
+      "label": "Cadhérines",
+      "kind": "protein"
+    },
+    {
+      "id": "collagen",
+      "label": "Collagène",
+      "kind": "protein"
+    },
+    {
+      "id": "laminin",
+      "label": "Laminine",
+      "kind": "protein"
+    },
+    {
+      "id": "fibronectin",
+      "label": "Fibronectine",
+      "kind": "protein"
+    },
+    {
+      "id": "keratin",
+      "label": "Kératine",
+      "kind": "protein"
+    },
+    {
+      "id": "fibrinogen",
+      "label": "Fibrinogène",
+      "kind": "protein"
+    },
+    {
+      "id": "fibrin",
+      "label": "Fibrine",
+      "kind": "protein"
+    },
+    {
+      "id": "insulin_receptor",
+      "label": "Récepteur de l’insuline",
+      "kind": "protein"
+    },
+    {
+      "id": "glut4",
+      "label": "GLUT4",
+      "kind": "protein"
+    },
+    {
+      "id": "atp_synthase",
+      "label": "ATP synthase",
+      "kind": "protein"
+    },
+    {
+      "id": "ion_channel",
+      "label": "Canal ionique",
+      "kind": "protein"
+    },
+    {
+      "id": "neurotransmitter",
+      "label": "Neurotransmetteur",
+      "kind": "molecule_class"
+    },
+    {
+      "id": "wnt",
+      "label": "Wnt",
+      "kind": "protein"
+    },
+    {
+      "id": "fgf",
+      "label": "FGF",
+      "kind": "protein"
+    },
+    {
+      "id": "phospholipid",
+      "label": "Phospholipides",
+      "kind": "lipid"
+    },
+    {
+      "id": "cholesterol",
+      "label": "Cholestérol",
+      "kind": "lipid"
+    },
+    {
+      "id": "triglyceride",
+      "label": "Triglycérides",
+      "kind": "lipid"
+    },
+    {
+      "id": "barrier_lipid",
+      "label": "Lipides de la barrière épidermique",
+      "kind": "lipid"
+    },
+    {
+      "id": "insulin",
+      "label": "Insuline",
+      "kind": "hormone"
+    },
+    {
+      "id": "calcitriol",
+      "label": "Calcitriol",
+      "kind": "hormone"
+    },
+    {
+      "id": "folate",
+      "label": "Folates B9",
+      "kind": "vitamin"
+    },
+    {
+      "id": "ascorbate",
+      "label": "Vitamine C",
+      "kind": "vitamin"
+    },
+    {
+      "id": "vitamin_d",
+      "label": "Vitamine D",
+      "kind": "vitamin"
+    },
+    {
+      "id": "vitamin_k",
+      "label": "Vitamine K",
+      "kind": "vitamin"
+    },
+    {
+      "id": "atp",
+      "label": "ATP",
+      "kind": "small_molecule"
+    },
+    {
+      "id": "oxygen",
+      "label": "Dioxygène",
+      "kind": "small_molecule"
+    },
+    {
+      "id": "co2",
+      "label": "Dioxyde de carbone",
+      "kind": "small_molecule"
+    },
+    {
+      "id": "glucose",
+      "label": "Glucose",
+      "kind": "small_molecule"
+    },
+    {
+      "id": "water",
+      "label": "Eau",
+      "kind": "small_molecule"
+    },
+    {
+      "id": "glycogen",
+      "label": "Glycogène",
+      "kind": "polysaccharide"
+    },
+    {
+      "id": "thymidylate",
+      "label": "Thymidylate",
+      "kind": "small_molecule"
+    },
+    {
+      "id": "calcium",
+      "label": "Ion calcium",
+      "kind": "ion"
+    },
+    {
+      "id": "sodium",
+      "label": "Ion sodium",
+      "kind": "ion"
+    },
+    {
+      "id": "potassium",
+      "label": "Ion potassium",
+      "kind": "ion"
+    },
+    {
+      "id": "proton",
+      "label": "Proton",
+      "kind": "ion"
+    },
+    {
+      "id": "phosphate",
+      "label": "Phosphate inorganique",
+      "kind": "ion"
+    },
+    {
+      "id": "membrane",
+      "label": "Membrane plasmique",
+      "kind": "structure"
+    },
+    {
+      "id": "spindle",
+      "label": "Fuseau mitotique",
+      "kind": "structure"
+    },
+    {
+      "id": "contractile_ring",
+      "label": "Anneau contractile",
+      "kind": "structure"
+    },
+    {
+      "id": "sarcomere",
+      "label": "Sarcomère",
+      "kind": "structure"
+    },
+    {
+      "id": "ecm",
+      "label": "Matrice extracellulaire",
+      "kind": "structure"
+    },
+    {
+      "id": "mitochondrion",
+      "label": "Mitochondrie",
+      "kind": "structure"
+    },
+    {
+      "id": "synapse",
+      "label": "Synapse",
+      "kind": "structure"
+    },
+    {
+      "id": "adherens",
+      "label": "Jonction adhérente",
+      "kind": "structure"
+    },
+    {
+      "id": "epidermis",
+      "label": "Épiderme",
+      "kind": "tissue"
+    },
+    {
+      "id": "dermis",
+      "label": "Derme",
+      "kind": "tissue"
+    },
+    {
+      "id": "adipose",
+      "label": "Tissu adipeux",
+      "kind": "tissue"
+    },
+    {
+      "id": "skeletal_muscle",
+      "label": "Muscle strié squelettique",
+      "kind": "tissue"
+    },
+    {
+      "id": "bone",
+      "label": "Tissu osseux",
+      "kind": "tissue"
+    },
+    {
+      "id": "intestinal_epithelium",
+      "label": "Épithélium intestinal",
+      "kind": "tissue"
+    },
+    {
+      "id": "kidney",
+      "label": "Rein",
+      "kind": "organ"
+    },
+    {
+      "id": "lung",
+      "label": "Poumon",
+      "kind": "organ"
+    },
+    {
+      "id": "intestine",
+      "label": "Intestin",
+      "kind": "organ"
+    },
+    {
+      "id": "blood",
+      "label": "Sang",
+      "kind": "fluid"
+    },
+    {
+      "id": "plasma",
+      "label": "Plasma sanguin",
+      "kind": "fluid"
+    },
+    {
+      "id": "interstitial",
+      "label": "Liquide interstitiel",
+      "kind": "fluid"
+    },
+    {
+      "id": "replication",
+      "label": "Réplication de l’ADN",
+      "kind": "process"
+    },
+    {
+      "id": "mitosis",
+      "label": "Mitose",
+      "kind": "process"
+    },
+    {
+      "id": "cytokinesis",
+      "label": "Cytocinèse",
+      "kind": "process"
+    },
+    {
+      "id": "apoptosis",
+      "label": "Apoptose",
+      "kind": "process"
+    },
+    {
+      "id": "splicing",
+      "label": "Épissage",
+      "kind": "process"
+    },
+    {
+      "id": "fertilization",
+      "label": "Fécondation",
+      "kind": "process"
+    },
+    {
+      "id": "contraction",
+      "label": "Contraction",
+      "kind": "process"
+    },
+    {
+      "id": "coagulation",
+      "label": "Coagulation",
+      "kind": "process"
+    },
+    {
+      "id": "morphogenesis",
+      "label": "Morphogenèse",
+      "kind": "process"
+    },
+    {
+      "id": "oxidative_phosphorylation",
+      "label": "Phosphorylation oxydative",
+      "kind": "process"
+    },
+    {
+      "id": "muc5b",
+      "label": "MUC5B",
+      "kind": "protein"
+    },
+    {
+      "id": "albumin",
+      "label": "Albumine",
+      "kind": "protein"
+    },
+    {
+      "id": "aqp2",
+      "label": "Aquaporine 2",
+      "kind": "protein"
+    },
+    {
+      "id": "adh",
+      "label": "Vasopressine / ADH",
+      "kind": "hormone"
+    },
+    {
+      "id": "mucus",
+      "label": "Mucus respiratoire",
+      "kind": "fluid"
+    },
+    {
+      "id": "osteoblast",
+      "label": "Ostéoblaste",
+      "kind": "cell"
+    },
+    {
+      "id": "hydroxyapatite",
+      "label": "Hydroxyapatite",
+      "kind": "structure"
+    },
+    {
+      "id": "germ_cell",
+      "label": "Cellule germinale",
+      "kind": "cell"
+    },
+    {
+      "id": "trophoblast",
+      "label": "Trophoblaste",
+      "kind": "tissue"
+    },
+    {
+      "id": "endometrium",
+      "label": "Endomètre",
+      "kind": "tissue"
+    },
+    {
+      "id": "placenta",
+      "label": "Placenta",
+      "kind": "organ"
+    },
+    {
+      "id": "embryo",
+      "label": "Embryon",
+      "kind": "structure"
+    },
+    {
+      "id": "fetus",
+      "label": "Fœtus",
+      "kind": "structure"
+    },
+    {
+      "id": "blastocyst",
+      "label": "Blastocyste",
+      "kind": "structure"
+    },
+    {
+      "id": "meiosis",
+      "label": "Méiose",
+      "kind": "process"
+    },
+    {
+      "id": "implantation",
+      "label": "Nidation",
+      "kind": "process"
+    },
+    {
+      "id": "birth",
+      "label": "Naissance",
+      "kind": "process"
+    },
+    {
+      "id": "aging",
+      "label": "Vieillissement",
+      "kind": "process"
+    },
+    {
+      "id": "senescence",
+      "label": "Sénescence cellulaire",
+      "kind": "process"
+    },
+    {
+      "id": "gh",
+      "label": "Hormone de croissance GH",
+      "kind": "hormone"
+    },
+    {
+      "id": "igf1",
+      "label": "IGF-1",
+      "kind": "protein"
+    },
+    {
+      "id": "gnrh",
+      "label": "GnRH",
+      "kind": "hormone"
+    },
+    {
+      "id": "lh",
+      "label": "LH",
+      "kind": "hormone"
+    },
+    {
+      "id": "fsh",
+      "label": "FSH",
+      "kind": "hormone"
+    }
+  ],
+  "rules": [
+    {
+      "id": "cycle_cdk",
+      "category": "division",
+      "title": "Commande du cycle par cyclines et CDK",
+      "statement": "Les variations d’activité des complexes cycline–CDK coordonnent les transitions du cycle.",
+      "scope": "Eucaryotes étudiés",
+      "conditions": "Cellule compétente pour le cycle ; réseau régulateur fonctionnel.",
+      "compartment": "intracellulaire",
+      "stage": "G1/S/G2/M",
+      "participants": [
+        {
+          "entity": "cdk",
+          "role": "regulator"
+        },
+        {
+          "entity": "cyclin",
+          "role": "regulator"
+        },
+        {
+          "entity": "animal_cell",
+          "role": "subject"
+        }
+      ],
+      "source_ids": [
+        "cell_cycle"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Pas de période universelle ni de concentration seuil fournie.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [],
+        "taxon_scope": "see_text_scope_not_universal",
+        "cell_entity_ids": [
+          "animal_cell"
+        ],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "replication_before_m",
+      "category": "division",
+      "title": "Contrôle de réplication avant mitose",
+      "statement": "Une réplication inachevée peut empêcher l’entrée en mitose par les contrôles du cycle.",
+      "scope": "Cellules eucaryotes proliférantes",
+      "conditions": "Voies de contrôle intactes.",
+      "compartment": "noyau",
+      "stage": "G2/M",
+      "participants": [
+        {
+          "entity": "replication",
+          "role": "prerequisite"
+        },
+        {
+          "entity": "mitosis",
+          "role": "target"
+        },
+        {
+          "entity": "dna",
+          "role": "substrate"
+        }
+      ],
+      "source_ids": [
+        "checkpoints"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Un contrôle peut être déficient ; ce n’est pas une garantie absolue.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [],
+        "taxon_scope": "see_text_scope_not_universal",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "damage_checkpoint",
+      "category": "division",
+      "title": "Réponse aux lésions de l’ADN",
+      "statement": "Les lésions d’ADN peuvent arrêter le cycle ; des dommages graves peuvent conduire à l’apoptose.",
+      "scope": "Cellules animales étudiées",
+      "conditions": "Réponse dépendante de l’intensité et des voies disponibles.",
+      "compartment": "intracellulaire",
+      "stage": "cycle cellulaire",
+      "participants": [
+        {
+          "entity": "dna",
+          "role": "subject"
+        },
+        {
+          "entity": "apoptosis",
+          "role": "possible_outcome"
+        },
+        {
+          "entity": "mitosis",
+          "role": "target"
+        }
+      ],
+      "source_ids": [
+        "checkpoints"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Aucun seuil de dommage ou délai numérique extrapolé.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [],
+        "taxon_scope": "see_text_scope_not_universal",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "animal_cytokinesis",
+      "category": "division",
+      "title": "Anneau d’actomyosine",
+      "statement": "Un anneau cortical d’actine et de myosine II participe à la séparation du cytoplasme.",
+      "scope": "Cellules animales et certains eucaryotes unicellulaires",
+      "conditions": "Assemblage, positionnement et régulation de l’anneau.",
+      "compartment": "cortex",
+      "stage": "anaphase/télophase",
+      "participants": [
+        {
+          "entity": "actin",
+          "role": "component"
+        },
+        {
+          "entity": "myosin",
+          "role": "motor"
+        },
+        {
+          "entity": "contractile_ring",
+          "role": "structure"
+        },
+        {
+          "entity": "cytokinesis",
+          "role": "process"
+        }
+      ],
+      "source_ids": [
+        "cytokinesis"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Ne décrit ni la fission bactérienne ni la plaque cellulaire végétale.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [],
+        "taxon_scope": "see_text_scope_not_universal",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "mitosis_without_cytokinesis",
+      "category": "division",
+      "title": "Mitose et cytocinèse sont distinctes",
+      "statement": "Des divisions nucléaires peuvent survenir sans séparation du cytoplasme.",
+      "scope": "Certains embryons de drosophile et certaines cellules de vertébrés",
+      "conditions": "Contexte syncytial ou multinucléé approprié.",
+      "compartment": "cellule",
+      "stage": "développement ou différenciation",
+      "participants": [
+        {
+          "entity": "mitosis",
+          "role": "process"
+        },
+        {
+          "entity": "cytokinesis",
+          "role": "separate_process"
+        }
+      ],
+      "source_ids": [
+        "cytokinesis"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Ne pas imposer deux nouvelles cellules à toute mitose.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [],
+        "taxon_scope": "see_text_scope_not_universal",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "asymmetric_division",
+      "category": "division",
+      "title": "Division asymétrique",
+      "statement": "La polarité des déterminants et l’orientation du fuseau peuvent produire des filles différentes.",
+      "scope": "Cellules animales étudiées",
+      "conditions": "Déterminants distribués asymétriquement.",
+      "compartment": "cellule",
+      "stage": "mitose",
+      "participants": [
+        {
+          "entity": "spindle",
+          "role": "organizer"
+        },
+        {
+          "entity": "animal_cell",
+          "role": "subject"
+        }
+      ],
+      "source_ids": [
+        "cytokinesis"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Les destins exigent des déterminants et un contexte identifiés.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [],
+        "taxon_scope": "see_text_scope_not_universal",
+        "cell_entity_ids": [
+          "animal_cell"
+        ],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "adipocyte_turnover",
+      "category": "lipids",
+      "title": "Renouvellement des adipocytes",
+      "statement": "La population adipocytaire adulte se renouvelle ; stockage lipidique et renouvellement cellulaire sont des phénomènes distincts.",
+      "scope": "Homo sapiens ; adultes des cohortes de Spalding et al.",
+      "conditions": "Estimation de renouvellement par datation du carbone 14 de l’ADN.",
+      "compartment": "tissu adipeux",
+      "stage": "adulte",
+      "participants": [
+        {
+          "entity": "adipocyte",
+          "role": "subject"
+        },
+        {
+          "entity": "adipose",
+          "role": "tissue"
+        },
+        {
+          "entity": "dna",
+          "role": "measurement_target"
+        }
+      ],
+      "source_ids": [
+        "adipocytes"
+      ],
+      "evidence": "experimental_observation",
+      "limitations": "Ce taux de population ne mesure pas la mitose de chaque adipocyte mature et ne décrit pas l’embryogenèse.",
+      "quantitative_parameters": [
+        {
+          "name": "annual_population_renewal_fraction",
+          "value": 0.1,
+          "unit": "year^-1",
+          "qualifier": "approximately",
+          "uncertainty": null,
+          "conditions": "Adultes humains étudiés ; estimation populationnelle par 14C.",
+          "source_id": "adipocytes",
+          "simulation_use": "disabled_requires_contextual_calibration"
+        }
+      ],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [
+          "adipocyte"
+        ],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "bilayer_assembly",
+      "category": "lipids",
+      "title": "Auto-organisation de la bicouche",
+      "statement": "Les lipides amphiphiles peuvent s’organiser en bicouches dans l’eau.",
+      "scope": "Membranes biologiques à bicouche lipidique",
+      "conditions": "Composition, température et milieu aqueux compatibles.",
+      "compartment": "membrane",
+      "stage": "assemblage",
+      "participants": [
+        {
+          "entity": "phospholipid",
+          "role": "component"
+        },
+        {
+          "entity": "water",
+          "role": "medium"
+        },
+        {
+          "entity": "membrane",
+          "role": "product"
+        }
+      ],
+      "source_ids": [
+        "bilayer"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "L’auto-assemblage ne spécifie pas à lui seul la forme d’un organe.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [],
+        "taxon_scope": "see_text_scope_not_universal",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "membrane_fluidity",
+      "category": "lipids",
+      "title": "Composition et fluidité",
+      "statement": "Insaturation, longueur des chaînes, cholestérol et température modulent les propriétés de la bicouche.",
+      "scope": "Membranes contenant les lipides concernés",
+      "conditions": "Effets dépendant de la composition et de la température.",
+      "compartment": "membrane",
+      "stage": "tous stades",
+      "participants": [
+        {
+          "entity": "phospholipid",
+          "role": "component"
+        },
+        {
+          "entity": "cholesterol",
+          "role": "modulator"
+        },
+        {
+          "entity": "membrane",
+          "role": "target"
+        }
+      ],
+      "source_ids": [
+        "bilayer"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Pas de coefficient universel de fluidité.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [],
+        "taxon_scope": "see_text_scope_not_universal",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "muscle_filaments",
+      "category": "proteins",
+      "title": "Organisation contractile",
+      "statement": "Les filaments de myosine interagissent avec l’actine dans l’appareil contractile musculaire.",
+      "scope": "Muscles animaux étudiés",
+      "conditions": "Architecture et protéines régulatrices appropriées.",
+      "compartment": "sarcomère",
+      "stage": "muscle différencié",
+      "participants": [
+        {
+          "entity": "actin",
+          "role": "component"
+        },
+        {
+          "entity": "myosin",
+          "role": "component"
+        },
+        {
+          "entity": "sarcomere",
+          "role": "structure"
+        },
+        {
+          "entity": "skeletal_muscle",
+          "role": "tissue"
+        }
+      ],
+      "source_ids": [
+        "muscle"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Mélanger deux protéines ne suffit pas à générer un muscle fonctionnel.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [],
+        "taxon_scope": "see_text_scope_not_universal",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "motor_atp",
+      "category": "biochemistry",
+      "title": "Énergie des moteurs moléculaires",
+      "statement": "Les moteurs myosine couplent l’hydrolyse de l’ATP au mouvement sur les filaments d’actine.",
+      "scope": "Systèmes actomyosine",
+      "conditions": "ATP disponible et cycle mécanochemique fonctionnel.",
+      "compartment": "cytosquelette",
+      "stage": "contraction",
+      "participants": [
+        {
+          "entity": "myosin",
+          "role": "motor"
+        },
+        {
+          "entity": "actin",
+          "role": "track"
+        },
+        {
+          "entity": "atp",
+          "role": "energy_source"
+        },
+        {
+          "entity": "contraction",
+          "role": "process"
+        }
+      ],
+      "source_ids": [
+        "motors"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Cinétique et force dépendent de l’isoforme et de la charge.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [],
+        "taxon_scope": "see_text_scope_not_universal",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "integrin_ecm",
+      "category": "assembly",
+      "title": "Ancrage à la matrice",
+      "statement": "Les intégrines relient des ligands de la matrice à l’organisation du cytosquelette et à la signalisation.",
+      "scope": "Cellules animales exprimant les récepteurs adaptés",
+      "conditions": "Ligands compatibles ; cations divalents nécessaires à la liaison.",
+      "compartment": "interface cellule–matrice",
+      "stage": "adhésion/remodelage",
+      "participants": [
+        {
+          "entity": "integrin",
+          "role": "receptor"
+        },
+        {
+          "entity": "collagen",
+          "role": "ligand"
+        },
+        {
+          "entity": "laminin",
+          "role": "ligand"
+        },
+        {
+          "entity": "fibronectin",
+          "role": "ligand"
+        },
+        {
+          "entity": "ecm",
+          "role": "substrate"
+        }
+      ],
+      "source_ids": [
+        "integrins"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "La spécificité dépend de l’hétérodimère intégrine ; pas de liaison de tous à tous.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [],
+        "taxon_scope": "see_text_scope_not_universal",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "cadherin_adhesion",
+      "category": "assembly",
+      "title": "Adhésion entre cellules",
+      "statement": "Les cadhérines classiques assurent des adhésions homophiles dépendantes du calcium.",
+      "scope": "Tissus animaux exprimant les cadhérines concernées",
+      "conditions": "Calcium extracellulaire et partenaires compatibles.",
+      "compartment": "jonction cellulaire",
+      "stage": "organisation tissulaire",
+      "participants": [
+        {
+          "entity": "cadherin",
+          "role": "adhesion_molecule"
+        },
+        {
+          "entity": "calcium",
+          "role": "cofactor"
+        },
+        {
+          "entity": "adherens",
+          "role": "structure"
+        }
+      ],
+      "source_ids": [
+        "adhesion"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Les différents types de jonctions restent distincts.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [],
+        "taxon_scope": "see_text_scope_not_universal",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "epithelial_packing",
+      "category": "assembly",
+      "title": "Mécanique et voisinages épithéliaux",
+      "statement": "Tension, adhésion et prolifération influencent la géométrie des cellules d’un épithélium.",
+      "scope": "Épithélium de l’aile de Drosophila dans cette étude",
+      "conditions": "Paramètres et géométrie propres au tissu étudié.",
+      "compartment": "épithélium",
+      "stage": "croissance",
+      "participants": [
+        {
+          "entity": "animal_cell",
+          "role": "subject"
+        },
+        {
+          "entity": "morphogenesis",
+          "role": "process"
+        }
+      ],
+      "source_ids": [
+        "epithelium_mechanics"
+      ],
+      "evidence": "experimental_observation",
+      "limitations": "Le modèle mécanique de l’étude n’est pas calibré pour chaque organe humain.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          7227
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [
+          "animal_cell"
+        ],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "chick_villification",
+      "category": "assembly",
+      "title": "Plis intestinaux chez le poulet",
+      "statement": "La croissance contrainte par des couches musculaires contribue aux plis puis aux villosités intestinales.",
+      "scope": "Gallus gallus ; intestin embryonnaire étudié",
+      "conditions": "Géométrie et séquence de différenciation musculaire de cette étude.",
+      "compartment": "paroi intestinale",
+      "stage": "embryonnaire",
+      "participants": [
+        {
+          "entity": "intestine",
+          "role": "organ"
+        },
+        {
+          "entity": "intestinal_epithelium",
+          "role": "tissue"
+        },
+        {
+          "entity": "morphogenesis",
+          "role": "process"
+        }
+      ],
+      "source_ids": [
+        "villi"
+      ],
+      "evidence": "experimental_observation",
+      "limitations": "Ne pas imposer ce mécanisme à toutes les espèces ni à tous les tissus.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9031
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "wnt_pcp",
+      "category": "assembly",
+      "title": "Polarité planaire et mouvements",
+      "statement": "La voie Wnt non canonique de polarité planaire participe à des mouvements de morphogenèse.",
+      "scope": "Modèles de développement de vertébrés décrits dans la source",
+      "conditions": "Compétence cellulaire et contexte spatial adaptés.",
+      "compartment": "tissu embryonnaire",
+      "stage": "morphogenèse",
+      "participants": [
+        {
+          "entity": "wnt",
+          "role": "signal"
+        },
+        {
+          "entity": "morphogenesis",
+          "role": "process"
+        }
+      ],
+      "source_ids": [
+        "morphogenesis"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Ni concentration universelle ni code complet de forme disponible.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [],
+        "taxon_scope": "see_text_scope_not_universal",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "fgf_pcp_interaction",
+      "category": "assembly",
+      "title": "Interactions FGF et polarité",
+      "statement": "Des interactions entre signalisation FGF et polarité planaire coordonnent des comportements morphogénétiques.",
+      "scope": "Modèles embryonnaires décrits dans la source",
+      "conditions": "Réseau de signalisation dépendant de l’espèce et du stade.",
+      "compartment": "tissu embryonnaire",
+      "stage": "morphogenèse",
+      "participants": [
+        {
+          "entity": "fgf",
+          "role": "signal"
+        },
+        {
+          "entity": "wnt",
+          "role": "signal"
+        },
+        {
+          "entity": "morphogenesis",
+          "role": "process"
+        }
+      ],
+      "source_ids": [
+        "morphogenesis"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Une interaction contextuelle ne définit pas une position anatomique universelle.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [],
+        "taxon_scope": "see_text_scope_not_universal",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "rna_splicing",
+      "category": "genetics",
+      "title": "Épissage du pré-ARNm",
+      "statement": "L’épissage retire les introns et joint les exons ; des choix alternatifs peuvent produire plusieurs transcrits.",
+      "scope": "Gènes eucaryotes à introns épissables",
+      "conditions": "Sites et machinerie d’épissage compatibles.",
+      "compartment": "noyau",
+      "stage": "expression génique",
+      "participants": [
+        {
+          "entity": "pre_mrna",
+          "role": "substrate"
+        },
+        {
+          "entity": "mrna",
+          "role": "product"
+        },
+        {
+          "entity": "splicing",
+          "role": "process"
+        }
+      ],
+      "source_ids": [
+        "splicing"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "La séquence seule ne fournit pas toutes les proportions d’isoformes selon le tissu.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [],
+        "taxon_scope": "see_text_scope_not_universal",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "diploid_fertilization",
+      "category": "reproduction",
+      "title": "Contribution des deux gamètes",
+      "statement": "La fécondation associe les contributions haploïdes et active le développement de l’œuf.",
+      "scope": "Reproduction sexuée animale diploïde décrite par la source",
+      "conditions": "Gamètes compatibles et activation appropriée.",
+      "compartment": "ovocyte",
+      "stage": "fécondation",
+      "participants": [
+        {
+          "entity": "oocyte",
+          "role": "maternal_contribution"
+        },
+        {
+          "entity": "sperm",
+          "role": "paternal_contribution"
+        },
+        {
+          "entity": "zygote",
+          "role": "product"
+        },
+        {
+          "entity": "fertilization",
+          "role": "process"
+        }
+      ],
+      "source_ids": [
+        "fertilization"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Ni la viabilité ni l’organisme final ne se déduisent d’une concaténation d’ADN.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [],
+        "taxon_scope": "see_text_scope_not_universal",
+        "cell_entity_ids": [
+          "oocyte",
+          "sperm",
+          "zygote"
+        ],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "epidermal_renewal",
+      "category": "external_organs",
+      "title": "Renouvellement épidermique",
+      "statement": "Les cellules proliférantes basales alimentent les couches différenciées de l’épiderme.",
+      "scope": "Épiderme des mammifères décrit par la source",
+      "conditions": "Niche basale et différenciation fonctionnelles.",
+      "compartment": "peau",
+      "stage": "entretien postnatal",
+      "participants": [
+        {
+          "entity": "stem_cell",
+          "role": "source"
+        },
+        {
+          "entity": "keratinocyte",
+          "role": "descendant"
+        },
+        {
+          "entity": "epidermis",
+          "role": "tissue"
+        }
+      ],
+      "source_ids": [
+        "skin"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Toutes les couches ne sont pas également proliférantes.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [],
+        "taxon_scope": "see_text_scope_not_universal",
+        "cell_entity_ids": [
+          "stem_cell",
+          "keratinocyte"
+        ],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "skin_barrier",
+      "category": "external_organs",
+      "title": "Barrière cutanée",
+      "statement": "Les cellules kératinisées et les lipides de surface contribuent à limiter les pertes d’eau.",
+      "scope": "Peau des mammifères",
+      "conditions": "Stratification et maturation des composants de la barrière.",
+      "compartment": "couche cornée",
+      "stage": "différenciation",
+      "participants": [
+        {
+          "entity": "keratin",
+          "role": "component"
+        },
+        {
+          "entity": "barrier_lipid",
+          "role": "component"
+        },
+        {
+          "entity": "water",
+          "role": "regulated"
+        },
+        {
+          "entity": "epidermis",
+          "role": "tissue"
+        }
+      ],
+      "source_ids": [
+        "skin"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Une surface graphique ne constitue pas une barrière physiologique simulée.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [],
+        "taxon_scope": "see_text_scope_not_universal",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "skin_layers",
+      "category": "external_organs",
+      "title": "Épiderme et derme",
+      "statement": "L’épiderme recouvre un tissu conjonctif dermique riche en collagène.",
+      "scope": "Peau des mammifères",
+      "conditions": "Architecture cutanée concernée.",
+      "compartment": "peau",
+      "stage": "tissu organisé",
+      "participants": [
+        {
+          "entity": "epidermis",
+          "role": "outer_layer"
+        },
+        {
+          "entity": "dermis",
+          "role": "underlying_layer"
+        },
+        {
+          "entity": "collagen",
+          "role": "component"
+        }
+      ],
+      "source_ids": [
+        "skin"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "L’épaisseur varie selon espèce et site anatomique.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [],
+        "taxon_scope": "see_text_scope_not_universal",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "folate_nucleotides",
+      "category": "vitamins",
+      "title": "Folates et synthèse nucléotidique",
+      "statement": "Les folates assurent des transferts monocarbonés nécessaires à la synthèse des acides nucléiques, notamment du thymidylate.",
+      "scope": "Métabolisme humain documenté par NIH ODS",
+      "conditions": "Cofacteurs, enzymes et précurseurs présents.",
+      "compartment": "intracellulaire",
+      "stage": "synthèse ADN/ARN",
+      "participants": [
+        {
+          "entity": "folate",
+          "role": "cofactor"
+        },
+        {
+          "entity": "thymidylate",
+          "role": "product"
+        },
+        {
+          "entity": "dna",
+          "role": "target"
+        }
+      ],
+      "source_ids": [
+        "folate"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Ce n’est ni un mitogène universel ni une dose de supplémentation.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "ascorbate_collagen",
+      "category": "vitamins",
+      "title": "Vitamine C et collagène",
+      "statement": "L’ascorbate est nécessaire à la biosynthèse normale du collagène.",
+      "scope": "Homo sapiens ; contexte de la fiche NIH ODS",
+      "conditions": "Enzymes de maturation et substrats disponibles.",
+      "compartment": "biosynthèse de matrice",
+      "stage": "croissance/réparation",
+      "participants": [
+        {
+          "entity": "ascorbate",
+          "role": "cofactor"
+        },
+        {
+          "entity": "collagen",
+          "role": "target"
+        },
+        {
+          "entity": "ecm",
+          "role": "structure"
+        }
+      ],
+      "source_ids": [
+        "vitamin_c"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Le besoin alimentaire n’est pas identique chez les espèces qui synthétisent l’ascorbate.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "vitamin_d_minerals",
+      "category": "vitamins",
+      "title": "Vitamine D active et minéraux",
+      "statement": "Le calcitriol contribue à l’homéostasie du calcium et du phosphate nécessaire à la minéralisation osseuse.",
+      "scope": "Physiologie humaine décrite dans la source",
+      "conditions": "Activation et récepteurs de vitamine D fonctionnels.",
+      "compartment": "système endocrinien/intestin/os",
+      "stage": "homéostasie",
+      "participants": [
+        {
+          "entity": "vitamin_d",
+          "role": "precursor"
+        },
+        {
+          "entity": "calcitriol",
+          "role": "active_signal"
+        },
+        {
+          "entity": "calcium",
+          "role": "substrate"
+        },
+        {
+          "entity": "phosphate",
+          "role": "substrate"
+        },
+        {
+          "entity": "bone",
+          "role": "target"
+        }
+      ],
+      "source_ids": [
+        "vitamin_d"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Pas de règle directe vitamine→forme du squelette ni de dose thérapeutique.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "vitamin_k_carboxylation",
+      "category": "vitamins",
+      "title": "Vitamine K et maturation protéique",
+      "statement": "La vitamine K intervient dans la carboxylation de protéines participant notamment à l’hémostase.",
+      "scope": "Physiologie humaine décrite par NIH ODS",
+      "conditions": "Enzyme et cycle de vitamine K fonctionnels.",
+      "compartment": "maturation protéique",
+      "stage": "homéostasie",
+      "participants": [
+        {
+          "entity": "vitamin_k",
+          "role": "cofactor"
+        },
+        {
+          "entity": "coagulation",
+          "role": "downstream_process"
+        }
+      ],
+      "source_ids": [
+        "vitamin_k"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Ne concerne pas toutes les protéines plasmatiques et ne remplace pas une cascade de coagulation.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "platelet_plug",
+      "category": "fluids",
+      "title": "Clou plaquettaire",
+      "statement": "Une lésion vasculaire déclenche adhésion et activation plaquettaires contribuant à un bouchon local.",
+      "scope": "Hémostase humaine décrite par NHLBI",
+      "conditions": "Lésion et signaux appropriés.",
+      "compartment": "vaisseau lésé",
+      "stage": "réparation",
+      "participants": [
+        {
+          "entity": "platelet",
+          "role": "participant"
+        },
+        {
+          "entity": "blood",
+          "role": "fluid"
+        },
+        {
+          "entity": "coagulation",
+          "role": "process"
+        }
+      ],
+      "source_ids": [
+        "clot"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Pas de coagulation permanente dans un vaisseau sain.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "fibrin_mesh",
+      "category": "fluids",
+      "title": "Réseau de fibrine",
+      "statement": "L’activation des facteurs de coagulation conduit à un réseau de fibrine stabilisant le caillot.",
+      "scope": "Hémostase humaine décrite par NHLBI",
+      "conditions": "Cascade activée localement.",
+      "compartment": "vaisseau lésé",
+      "stage": "coagulation",
+      "participants": [
+        {
+          "entity": "fibrinogen",
+          "role": "precursor"
+        },
+        {
+          "entity": "fibrin",
+          "role": "product"
+        },
+        {
+          "entity": "plasma",
+          "role": "medium"
+        },
+        {
+          "entity": "coagulation",
+          "role": "process"
+        }
+      ],
+      "source_ids": [
+        "clot"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "La chimie détaillée et les mécanismes anticoagulants exigent d’autres règles.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "clot_removal",
+      "category": "fluids",
+      "title": "Résorption après réparation",
+      "statement": "Après réparation, les mécanismes de dissolution éliminent le caillot devenu inutile.",
+      "scope": "Hémostase humaine décrite par NHLBI",
+      "conditions": "Réparation et fibrinolyse régulées.",
+      "compartment": "vaisseau",
+      "stage": "résolution",
+      "participants": [
+        {
+          "entity": "fibrin",
+          "role": "substrate"
+        },
+        {
+          "entity": "coagulation",
+          "role": "related_process"
+        }
+      ],
+      "source_ids": [
+        "clot"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Aucun délai universel ; distinguer thrombose pathologique et réparation normale.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "insulin_glut4",
+      "category": "hormones",
+      "title": "Insuline et transport du glucose",
+      "statement": "La signalisation du récepteur de l’insuline favorise la translocation de GLUT4 dans muscle et tissu adipeux.",
+      "scope": "Mammifères ; physiologie du récepteur décrite par la source",
+      "conditions": "Cellules exprimant les composants de cette voie.",
+      "compartment": "membrane du muscle/adipocyte",
+      "stage": "réponse métabolique",
+      "participants": [
+        {
+          "entity": "insulin",
+          "role": "signal"
+        },
+        {
+          "entity": "insulin_receptor",
+          "role": "receptor"
+        },
+        {
+          "entity": "glut4",
+          "role": "transporter"
+        },
+        {
+          "entity": "glucose",
+          "role": "substrate"
+        },
+        {
+          "entity": "adipocyte",
+          "role": "target"
+        },
+        {
+          "entity": "skeletal_muscle",
+          "role": "target"
+        }
+      ],
+      "source_ids": [
+        "insulin"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Ne pas généraliser le transport GLUT4 à toutes les cellules.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [],
+        "taxon_scope": "see_text_scope_not_universal",
+        "cell_entity_ids": [
+          "adipocyte"
+        ],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "insulin_liver",
+      "category": "hormones",
+      "title": "Insuline et stockage hépatique",
+      "statement": "Dans le foie, l’insuline favorise le stockage sous forme de glycogène et réduit la production de glucose.",
+      "scope": "Mammifères ; foie étudié dans la source",
+      "conditions": "Réponse dépendante du contexte nutritionnel et hormonal.",
+      "compartment": "foie",
+      "stage": "postprandial",
+      "participants": [
+        {
+          "entity": "insulin",
+          "role": "signal"
+        },
+        {
+          "entity": "glycogen",
+          "role": "storage"
+        },
+        {
+          "entity": "glucose",
+          "role": "regulated"
+        }
+      ],
+      "source_ids": [
+        "insulin"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Aucune courbe dose–réponse clinique fournie.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [],
+        "taxon_scope": "see_text_scope_not_universal",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "oxygen_terminal_acceptor",
+      "category": "biochemistry",
+      "title": "Chaîne respiratoire mitochondriale",
+      "statement": "Les transferts d’électrons vers l’oxygène sont couplés à la génération d’un gradient de protons.",
+      "scope": "Cellules à respiration mitochondriale aérobie",
+      "conditions": "Chaîne respiratoire et membrane interne fonctionnelles.",
+      "compartment": "mitochondrie",
+      "stage": "métabolisme",
+      "participants": [
+        {
+          "entity": "oxygen",
+          "role": "terminal_acceptor"
+        },
+        {
+          "entity": "proton",
+          "role": "gradient"
+        },
+        {
+          "entity": "mitochondrion",
+          "role": "compartment"
+        },
+        {
+          "entity": "oxidative_phosphorylation",
+          "role": "process"
+        }
+      ],
+      "source_ids": [
+        "respiration"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Ne décrit pas tous les métabolismes ; pas de rendement ATP universel.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [],
+        "taxon_scope": "see_text_scope_not_universal",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "atp_gradient",
+      "category": "biochemistry",
+      "title": "Couplage chimiosmotique",
+      "statement": "Le gradient électrochimique fournit l’énergie utilisée par l’ATP synthase pour produire de l’ATP.",
+      "scope": "Phosphorylation oxydative mitochondriale",
+      "conditions": "Membrane suffisamment étanche et substrats disponibles.",
+      "compartment": "membrane mitochondriale interne",
+      "stage": "métabolisme",
+      "participants": [
+        {
+          "entity": "proton",
+          "role": "energy_gradient"
+        },
+        {
+          "entity": "atp_synthase",
+          "role": "catalyst"
+        },
+        {
+          "entity": "atp",
+          "role": "product"
+        }
+      ],
+      "source_ids": [
+        "respiration"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "La stœchiométrie dépend du système et des pertes ; pas de valeur arbitraire.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [],
+        "taxon_scope": "see_text_scope_not_universal",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "pulmonary_exchange",
+      "category": "internal_organs",
+      "title": "Échange gazeux pulmonaire",
+      "statement": "Le poumon transfère de l’oxygène au sang et élimine du dioxyde de carbone.",
+      "scope": "Humain ; respiration pulmonaire décrite par NHLBI",
+      "conditions": "Ventilation, perfusion et interface d’échange fonctionnelles.",
+      "compartment": "interface alvéole–capillaire",
+      "stage": "respiration aérienne",
+      "participants": [
+        {
+          "entity": "lung",
+          "role": "organ"
+        },
+        {
+          "entity": "blood",
+          "role": "fluid"
+        },
+        {
+          "entity": "oxygen",
+          "role": "inward_gas"
+        },
+        {
+          "entity": "co2",
+          "role": "outward_gas"
+        }
+      ],
+      "source_ids": [
+        "lungs"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Ne pas appliquer à la méduse, à la bactérie ou à la respiration placentaire fœtale.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "renal_balance",
+      "category": "internal_organs",
+      "title": "Équilibres rénaux",
+      "statement": "Les reins règlent les équilibres d’eau, de sels et l’élimination d’acides et déchets.",
+      "scope": "Humain ; physiologie rénale NIDDK",
+      "conditions": "Perfusion et fonctions néphroniques présentes.",
+      "compartment": "rein/sang",
+      "stage": "homéostasie",
+      "participants": [
+        {
+          "entity": "kidney",
+          "role": "organ"
+        },
+        {
+          "entity": "blood",
+          "role": "fluid"
+        },
+        {
+          "entity": "water",
+          "role": "regulated"
+        },
+        {
+          "entity": "sodium",
+          "role": "regulated"
+        },
+        {
+          "entity": "potassium",
+          "role": "regulated"
+        }
+      ],
+      "source_ids": [
+        "kidneys"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Ni débit universel ni modèle néphronique complet fourni.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "neural_action_potential",
+      "category": "nervous",
+      "title": "Conductances et potentiel d’action",
+      "statement": "Les variations de conductance au sodium et au potassium participent au potentiel d’action neuronal.",
+      "scope": "Neurones décrits dans la source",
+      "conditions": "Gradients ioniques et canaux fonctionnels.",
+      "compartment": "membrane neuronale",
+      "stage": "signalisation",
+      "participants": [
+        {
+          "entity": "neuron",
+          "role": "subject"
+        },
+        {
+          "entity": "ion_channel",
+          "role": "mediator"
+        },
+        {
+          "entity": "sodium",
+          "role": "ion"
+        },
+        {
+          "entity": "potassium",
+          "role": "ion"
+        }
+      ],
+      "source_ids": [
+        "neurons"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Pas de paramètres Hodgkin–Huxley transférables sans espèce et température.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [],
+        "taxon_scope": "see_text_scope_not_universal",
+        "cell_entity_ids": [
+          "neuron"
+        ],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "synaptic_calcium",
+      "category": "nervous",
+      "title": "Libération synaptique",
+      "statement": "L’arrivée du potentiel d’action au terminal présynaptique peut déclencher une libération de neurotransmetteurs dépendante du calcium.",
+      "scope": "Synapses chimiques neuronales décrites dans la source",
+      "conditions": "Vésicules, canaux et machinerie d’exocytose disponibles.",
+      "compartment": "synapse",
+      "stage": "transmission",
+      "participants": [
+        {
+          "entity": "calcium",
+          "role": "trigger"
+        },
+        {
+          "entity": "neurotransmitter",
+          "role": "released"
+        },
+        {
+          "entity": "synapse",
+          "role": "structure"
+        }
+      ],
+      "source_ids": [
+        "synapse"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Les synapses électriques et les différents neurotransmetteurs exigent d’autres règles.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [],
+        "taxon_scope": "see_text_scope_not_universal",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "muc5b_network",
+      "category": "fluids",
+      "title": "Réseau de mucines",
+      "statement": "Les polymères MUC5B peuvent former des associations réversibles dépendantes du calcium et du pH.",
+      "scope": "MUC5B respiratoire humain étudié expérimentalement",
+      "conditions": "Conformation, domaines protéiques et milieu expérimental appropriés.",
+      "compartment": "granules sécrétoires / mucus",
+      "stage": "assemblage",
+      "participants": [
+        {
+          "entity": "muc5b",
+          "role": "component"
+        },
+        {
+          "entity": "calcium",
+          "role": "modulator"
+        },
+        {
+          "entity": "mucus",
+          "role": "medium"
+        }
+      ],
+      "source_ids": [
+        "mucin"
+      ],
+      "evidence": "experimental_observation",
+      "limitations": "Ce mécanisme ne définit pas à lui seul la rhéologie de toute salive ou de tout mucus.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "albumin_oncotic",
+      "category": "fluids",
+      "title": "Albumine et pression oncotique",
+      "statement": "L’albumine contribue à la pression oncotique du plasma et transporte divers ligands.",
+      "scope": "Homo sapiens",
+      "conditions": "Barrière capillaire et composition plasmatique considérées.",
+      "compartment": "plasma",
+      "stage": "homéostasie",
+      "participants": [
+        {
+          "entity": "albumin",
+          "role": "component"
+        },
+        {
+          "entity": "plasma",
+          "role": "medium"
+        },
+        {
+          "entity": "water",
+          "role": "regulated"
+        }
+      ],
+      "source_ids": [
+        "albumin"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "La distribution des fluides dépend aussi de la perméabilité, des pressions et du drainage lymphatique.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "adh_aqp2",
+      "category": "hormones",
+      "title": "ADH et réabsorption d’eau",
+      "statement": "La vasopressine favorise la présence d’AQP2 à la membrane apicale du canal collecteur, augmentant sa perméabilité à l’eau.",
+      "scope": "Physiologie rénale humaine décrite dans la source",
+      "conditions": "Récepteurs, trafic membranaire et gradient osmotique fonctionnels.",
+      "compartment": "canal collecteur rénal",
+      "stage": "homéostasie",
+      "participants": [
+        {
+          "entity": "adh",
+          "role": "signal"
+        },
+        {
+          "entity": "aqp2",
+          "role": "transporter"
+        },
+        {
+          "entity": "water",
+          "role": "substrate"
+        },
+        {
+          "entity": "kidney",
+          "role": "organ"
+        }
+      ],
+      "source_ids": [
+        "vasopressin"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Ni débit d’eau ni concentration hormonale universels ; pas une loi de diffusion complète.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "bone_composite",
+      "category": "assembly",
+      "title": "Composite osseux",
+      "statement": "Le collagène et la phase minérale d’hydroxyapatite contribuent à des propriétés mécaniques complémentaires de l’os.",
+      "scope": "Squelette humain décrit dans la source",
+      "conditions": "Matrice organisée et minéralisation régulée.",
+      "compartment": "matrice osseuse",
+      "stage": "formation/remodelage",
+      "participants": [
+        {
+          "entity": "collagen",
+          "role": "component"
+        },
+        {
+          "entity": "hydroxyapatite",
+          "role": "component"
+        },
+        {
+          "entity": "bone",
+          "role": "tissue"
+        }
+      ],
+      "source_ids": [
+        "bone"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Le mélange brut de composants ne définit ni orientation, ni géométrie, ni résistance d’un os.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "osteoblast_matrix",
+      "category": "internal_organs",
+      "title": "Production de matrice osseuse",
+      "statement": "Les ostéoblastes produisent les composants organiques de la matrice osseuse, notamment le collagène.",
+      "scope": "Squelette humain décrit dans la source",
+      "conditions": "Différenciation ostéoblastique et environnement appropriés.",
+      "compartment": "os",
+      "stage": "formation",
+      "participants": [
+        {
+          "entity": "osteoblast",
+          "role": "source"
+        },
+        {
+          "entity": "collagen",
+          "role": "product"
+        },
+        {
+          "entity": "bone",
+          "role": "tissue"
+        }
+      ],
+      "source_ids": [
+        "bone"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "La résorption par les ostéoclastes et la régulation endocrine ne sont pas décrites par cette seule règle.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [
+          "osteoblast"
+        ],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "life_germline",
+      "category": "lifecycle",
+      "title": "Cycle 01 | Lignée germinale",
+      "statement": "La formation des gamètes exige une lignée germinale et une différenciation adaptée.",
+      "scope": "Homo sapiens ; développement et physiologie décrits par les sources, sauf portée comparative explicitée.",
+      "conditions": "Identité germinale, niche gonadique et programme de différenciation.",
+      "compartment": "gonades",
+      "stage": "gamétogenèse",
+      "participants": [
+        {
+          "entity": "germ_cell",
+          "role": "subject"
+        },
+        {
+          "entity": "oocyte",
+          "role": "possible_outcome"
+        },
+        {
+          "entity": "sperm",
+          "role": "possible_outcome"
+        }
+      ],
+      "source_ids": [
+        "meiosis",
+        "eggs"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Une cellule somatique quelconque ne devient pas spontanément un ovule.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [
+          "germ_cell",
+          "oocyte",
+          "sperm"
+        ],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "life_oocyte",
+      "category": "lifecycle",
+      "title": "Cycle 02 | Maturation ovocytaire",
+      "statement": "L’ovogenèse coordonne croissance ovocytaire, maturation et divisions méiotiques.",
+      "scope": "Homo sapiens ; développement et physiologie décrits par les sources, sauf portée comparative explicitée.",
+      "conditions": "Ovocyte compétent et environnement folliculaire approprié.",
+      "compartment": "ovaire",
+      "stage": "ovogenèse",
+      "participants": [
+        {
+          "entity": "oocyte",
+          "role": "subject"
+        },
+        {
+          "entity": "meiosis",
+          "role": "process"
+        }
+      ],
+      "source_ids": [
+        "eggs"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Le nombre de copies chromosomiques et l’état de la méiose doivent être suivis ; ovulation et fécondation sont distinctes.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [
+          "oocyte"
+        ],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "life_meiotic_reduction",
+      "category": "lifecycle",
+      "title": "Cycle 03 | Méiose et gamètes",
+      "statement": "La méiose réduit le nombre de jeux chromosomiques ; la différenciation des spermatozoïdes se poursuit après elle.",
+      "scope": "Homo sapiens ; développement et physiologie décrits par les sources, sauf portée comparative explicitée.",
+      "conditions": "Réplication préalable et ségrégation méiotiques fonctionnelles.",
+      "compartment": "lignée germinale",
+      "stage": "gamétogenèse",
+      "participants": [
+        {
+          "entity": "germ_cell",
+          "role": "subject"
+        },
+        {
+          "entity": "meiosis",
+          "role": "process"
+        },
+        {
+          "entity": "dna",
+          "role": "substrate"
+        },
+        {
+          "entity": "sperm",
+          "role": "product"
+        }
+      ],
+      "source_ids": [
+        "meiosis"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Ne pas confondre méiose, mitose et maturation d’un spermatozoïde.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [
+          "germ_cell",
+          "sperm"
+        ],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "life_activation",
+      "category": "lifecycle",
+      "title": "Cycle 04 | Fécondation et activation",
+      "statement": "L’union des gamètes accompagne l’activation de l’œuf et la contribution des deux génomes.",
+      "scope": "Homo sapiens ; développement et physiologie décrits par les sources, sauf portée comparative explicitée.",
+      "conditions": "Gamètes compatibles, activation et protection contre les contributions spermatiques multiples.",
+      "compartment": "ovocyte",
+      "stage": "fécondation",
+      "participants": [
+        {
+          "entity": "oocyte",
+          "role": "maternal_contribution"
+        },
+        {
+          "entity": "sperm",
+          "role": "paternal_contribution"
+        },
+        {
+          "entity": "zygote",
+          "role": "product"
+        }
+      ],
+      "source_ids": [
+        "fertilization"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Une animation de fusion ne démontre pas la viabilité ni le bon dosage chromosomique.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [
+          "oocyte",
+          "sperm",
+          "zygote"
+        ],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "life_cleavage",
+      "category": "lifecycle",
+      "title": "Cycle 05 | Segmentation et compaction",
+      "statement": "Les premières divisions du zygote produisent des blastomères qui s’organisent et se compactent.",
+      "scope": "Homo sapiens ; développement et physiologie décrits par les sources, sauf portée comparative explicitée.",
+      "conditions": "Cycle cellulaire, adhésion, polarité et ressources compatibles.",
+      "compartment": "embryon préimplantatoire",
+      "stage": "segmentation/morula",
+      "participants": [
+        {
+          "entity": "zygote",
+          "role": "source"
+        },
+        {
+          "entity": "mitosis",
+          "role": "process"
+        },
+        {
+          "entity": "cytokinesis",
+          "role": "process"
+        },
+        {
+          "entity": "cadherin",
+          "role": "adhesion_molecule"
+        }
+      ],
+      "source_ids": [
+        "week1"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Le nombre de cellules seul ne suffit pas à identifier un embryon normalement développé.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [
+          "zygote"
+        ],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "life_blastocyst",
+      "category": "lifecycle",
+      "title": "Cycle 06 | Organisation du blastocyste",
+      "statement": "Le blastocyste distingue une masse cellulaire interne, un trophoblaste et une cavité liquidienne.",
+      "scope": "Homo sapiens ; développement et physiologie décrits par les sources, sauf portée comparative explicitée.",
+      "conditions": "Différenciation des lignées, polarité épithéliale et transport de fluides.",
+      "compartment": "blastocyste",
+      "stage": "préimplantatoire",
+      "participants": [
+        {
+          "entity": "blastocyst",
+          "role": "structure"
+        },
+        {
+          "entity": "trophoblast",
+          "role": "component"
+        },
+        {
+          "entity": "water",
+          "role": "medium"
+        }
+      ],
+      "source_ids": [
+        "week1"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Ces compartiments ne sont pas équivalents à une sphère homogène de cellules.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "life_implantation",
+      "category": "lifecycle",
+      "title": "Cycle 07 | Nidation",
+      "statement": "L’apposition puis l’adhésion à l’endomètre précèdent l’invasion trophoblastique contrôlée.",
+      "scope": "Homo sapiens ; développement et physiologie décrits par les sources, sauf portée comparative explicitée.",
+      "conditions": "Blastocyste compétent et endomètre réceptif ; contexte hormonal et spatial adapté.",
+      "compartment": "interface embryon–endomètre",
+      "stage": "nidation",
+      "participants": [
+        {
+          "entity": "blastocyst",
+          "role": "subject"
+        },
+        {
+          "entity": "trophoblast",
+          "role": "participant"
+        },
+        {
+          "entity": "endometrium",
+          "role": "substrate"
+        },
+        {
+          "entity": "implantation",
+          "role": "process"
+        }
+      ],
+      "source_ids": [
+        "week1",
+        "placenta"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Contact géométrique et adhésion ne démontrent pas une implantation fonctionnelle.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "life_placental_exchange",
+      "category": "lifecycle",
+      "title": "Cycle 08 | Support placentaire",
+      "statement": "Le placenta participe aux échanges entre les environnements maternel et fœtal.",
+      "scope": "Homo sapiens ; développement et physiologie décrits par les sources, sauf portée comparative explicitée.",
+      "conditions": "Interface d’échange et circulations maternelle et fœtale fonctionnelles.",
+      "compartment": "placenta",
+      "stage": "gestation",
+      "participants": [
+        {
+          "entity": "placenta",
+          "role": "organ"
+        },
+        {
+          "entity": "blood",
+          "role": "fluid"
+        },
+        {
+          "entity": "oxygen",
+          "role": "substrate"
+        },
+        {
+          "entity": "fetus",
+          "role": "target"
+        }
+      ],
+      "source_ids": [
+        "placenta"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "La circulation fœtale ne doit pas être remplacée d’emblée par la physiologie pulmonaire adulte.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "life_organogenesis",
+      "category": "lifecycle",
+      "title": "Cycle 09 | Organogenèse",
+      "statement": "Les feuillets embryonnaires établis lors de la gastrulation contribuent à des organes et structures différenciés.",
+      "scope": "Homo sapiens ; développement et physiologie décrits par les sources, sauf portée comparative explicitée.",
+      "conditions": "Spécification des lignées, signaux spatiaux et morphogenèse coordonnés.",
+      "compartment": "embryon",
+      "stage": "gastrulation/organogenèse",
+      "participants": [
+        {
+          "entity": "embryo",
+          "role": "subject"
+        },
+        {
+          "entity": "morphogenesis",
+          "role": "process"
+        }
+      ],
+      "source_ids": [
+        "organogenesis"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "La présence de noms d’organes ne démontre ni leur architecture ni leur fonction.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "life_fetus",
+      "category": "lifecycle",
+      "title": "Cycle 10 | Période fœtale",
+      "statement": "Le développement fœtal poursuit croissance et maturation des structures et systèmes.",
+      "scope": "Homo sapiens ; développement et physiologie décrits par les sources, sauf portée comparative explicitée.",
+      "conditions": "Organisation embryonnaire préalable et support gestationnel suffisant.",
+      "compartment": "fœtus",
+      "stage": "gestation",
+      "participants": [
+        {
+          "entity": "fetus",
+          "role": "subject"
+        },
+        {
+          "entity": "placenta",
+          "role": "organ"
+        },
+        {
+          "entity": "morphogenesis",
+          "role": "process"
+        }
+      ],
+      "source_ids": [
+        "organogenesis",
+        "placenta"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Aucun calendrier humain n’est appliqué aux autres espèces ni aux secondes du simulateur.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "life_birth",
+      "category": "lifecycle",
+      "title": "Cycle 11 | Naissance",
+      "statement": "L’accouchement comprend le travail, la naissance du sujet et la délivrance placentaire.",
+      "scope": "Homo sapiens ; développement et physiologie décrits par les sources, sauf portée comparative explicitée.",
+      "conditions": "Contexte maternel et état du sujet appropriés ; transitions extra-utérines distinctes.",
+      "compartment": "utérus/interface externe",
+      "stage": "parturition",
+      "participants": [
+        {
+          "entity": "birth",
+          "role": "process"
+        },
+        {
+          "entity": "fetus",
+          "role": "subject"
+        },
+        {
+          "entity": "placenta",
+          "role": "participant"
+        }
+      ],
+      "source_ids": [
+        "labor"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Un seuil de cellules ou la fin d’un minuteur ne suffit pas à valider une naissance.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "life_neonatal_transition",
+      "category": "lifecycle",
+      "title": "Cycle 12 | Adaptation néonatale",
+      "statement": "La naissance exige une adaptation respiratoire, circulatoire et métabolique à la vie extra-utérine.",
+      "scope": "Homo sapiens ; développement et physiologie décrits par les sources, sauf portée comparative explicitée.",
+      "conditions": "Capacité d’échange pulmonaire, transition circulatoire, thermorégulation et apports adaptés.",
+      "compartment": "organisme",
+      "stage": "nouveau-né",
+      "participants": [
+        {
+          "entity": "birth",
+          "role": "related_process"
+        },
+        {
+          "entity": "lung",
+          "role": "organ"
+        },
+        {
+          "entity": "blood",
+          "role": "fluid"
+        },
+        {
+          "entity": "oxygen",
+          "role": "substrate"
+        }
+      ],
+      "source_ids": [
+        "neonatal"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "La disparition visuelle du liquide protecteur ne prouve pas l’autonomie physiologique.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "life_growth",
+      "category": "lifecycle",
+      "title": "Cycle 13 | Croissance et renouvellement",
+      "statement": "Les axes GH/IGF-1 participent à la croissance tissulaire ; le renouvellement varie selon le tissu.",
+      "scope": "Homo sapiens ; développement et physiologie décrits par les sources, sauf portée comparative explicitée.",
+      "conditions": "Ressources, signaux endocriniens et programmes tissulaires adaptés.",
+      "compartment": "organisme/tissus",
+      "stage": "croissance",
+      "participants": [
+        {
+          "entity": "gh",
+          "role": "signal"
+        },
+        {
+          "entity": "igf1",
+          "role": "signal"
+        },
+        {
+          "entity": "bone",
+          "role": "target"
+        },
+        {
+          "entity": "mitosis",
+          "role": "process"
+        }
+      ],
+      "source_ids": [
+        "growth"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Grandir n’est pas multiplier uniformément toutes les cellules ni agrandir indéfiniment les os.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "life_puberty",
+      "category": "lifecycle",
+      "title": "Cycle 14 | Maturité reproductive",
+      "statement": "La régulation pulsatile de GnRH et des gonadotrophines participe à la maturation gonadique et à la gamétogenèse.",
+      "scope": "Homo sapiens ; développement et physiologie décrits par les sources, sauf portée comparative explicitée.",
+      "conditions": "Axes endocriniens, gonades et tissus cibles fonctionnels.",
+      "compartment": "axe hypothalamo–hypophyso–gonadique",
+      "stage": "puberté/maturité",
+      "participants": [
+        {
+          "entity": "gnrh",
+          "role": "signal"
+        },
+        {
+          "entity": "lh",
+          "role": "signal"
+        },
+        {
+          "entity": "fsh",
+          "role": "signal"
+        },
+        {
+          "entity": "germ_cell",
+          "role": "target"
+        }
+      ],
+      "source_ids": [
+        "puberty"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Une taille adulte ou un âge seuls ne garantissent pas la fertilité.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [
+          "germ_cell"
+        ],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "life_reproductive_cycle",
+      "category": "lifecycle",
+      "title": "Cycle 15 | Reproduction et descendance",
+      "statement": "De nouveaux gamètes peuvent contribuer à une nouvelle fécondation ; les parents et la descendance restent des individus distincts.",
+      "scope": "Homo sapiens ; développement et physiologie décrits par les sources, sauf portée comparative explicitée.",
+      "conditions": "Fonction reproductive et gamètes compatibles ; partenaire requis dans le scénario biparental.",
+      "compartment": "lignée/organismes",
+      "stage": "reproduction",
+      "participants": [
+        {
+          "entity": "germ_cell",
+          "role": "source"
+        },
+        {
+          "entity": "sperm",
+          "role": "paternal_contribution"
+        },
+        {
+          "entity": "oocyte",
+          "role": "maternal_contribution"
+        },
+        {
+          "entity": "zygote",
+          "role": "product"
+        }
+      ],
+      "source_ids": [
+        "meiosis",
+        "fertilization"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "Le parent ne doit pas être remplacé par son zygote dans le suivi longitudinal.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [
+          "germ_cell",
+          "sperm",
+          "oocyte",
+          "zygote"
+        ],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "life_aging",
+      "category": "lifecycle",
+      "title": "Cycle 16 | Vieillissement multisystémique",
+      "statement": "Le vieillissement implique plusieurs mécanismes liés, notamment instabilité génomique, altérations épigénétiques et perte de protéostasie.",
+      "scope": "Homo sapiens ; développement et physiologie décrits par les sources, sauf portée comparative explicitée.",
+      "conditions": "Effets dépendant des tissus, de l’espèce et de l’histoire des expositions.",
+      "compartment": "organisme/cellules",
+      "stage": "vieillissement",
+      "participants": [
+        {
+          "entity": "aging",
+          "role": "process"
+        },
+        {
+          "entity": "dna",
+          "role": "target"
+        }
+      ],
+      "source_ids": [
+        "aging"
+      ],
+      "evidence": "review_framework",
+      "limitations": "Ce cadre mécanistique ne fournit pas une durée de vie ni un taux de mortalité universels.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "life_senescence",
+      "category": "lifecycle",
+      "title": "Cycle 17 | Sénescence et réserve de réparation",
+      "statement": "Sénescence cellulaire, épuisement de cellules souches et altérations mitochondriales figurent parmi les mécanismes associés au vieillissement.",
+      "scope": "Homo sapiens ; développement et physiologie décrits par les sources, sauf portée comparative explicitée.",
+      "conditions": "Réponses contextuelles aux stress ; plusieurs mécanismes interagissent.",
+      "compartment": "tissus",
+      "stage": "vieillissement",
+      "participants": [
+        {
+          "entity": "senescence",
+          "role": "process"
+        },
+        {
+          "entity": "stem_cell",
+          "role": "subject"
+        },
+        {
+          "entity": "mitochondrion",
+          "role": "structure"
+        },
+        {
+          "entity": "aging",
+          "role": "related_process"
+        }
+      ],
+      "source_ids": [
+        "aging"
+      ],
+      "evidence": "review_framework",
+      "limitations": "Vieillissement, arrêt de prolifération, apoptose et mort du sujet ne sont pas synonymes.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [
+          "stem_cell"
+        ],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    },
+    {
+      "id": "life_death_distinction",
+      "category": "lifecycle",
+      "title": "Cycle 18 | Mort cellulaire et mort du sujet",
+      "statement": "L’apoptose participe au développement et au contrôle des populations cellulaires d’un organisme.",
+      "scope": "Homo sapiens ; développement et physiologie décrits par les sources, sauf portée comparative explicitée.",
+      "conditions": "Contexte tissulaire et mécanismes de mort programmée.",
+      "compartment": "cellules/tissus",
+      "stage": "développement et entretien",
+      "participants": [
+        {
+          "entity": "apoptosis",
+          "role": "process"
+        },
+        {
+          "entity": "animal_cell",
+          "role": "subject"
+        }
+      ],
+      "source_ids": [
+        "apoptosis"
+      ],
+      "evidence": "documented_mechanism",
+      "limitations": "La perte d’une cellule ne signifie pas la mort du sujet ; les critères terminaux du simulateur restent une convention logicielle, non un diagnostic.",
+      "quantitative_parameters": [],
+      "engine_status": "reference_only",
+      "engine_binding": null,
+      "applicability": {
+        "ncbi_taxonomy_ids": [
+          9606
+        ],
+        "taxon_scope": "listed_taxa_only",
+        "cell_entity_ids": [
+          "animal_cell"
+        ],
+        "requires_context_match": true,
+        "automatic_applicability": false
+      }
+    }
+  ],
+  "curation": {
+    "method": "Sélection assistée par IA ; références vérifiées par recherche web ; synthèses en français, sans revue humaine indépendante.",
+    "source_access": "Certains chapitres NCBI bloquent l’ouverture directe par CAPTCHA ; leurs éléments ont été vérifiés dans l’index de recherche. Les pages complètes ne sont pas archivées.",
+    "review_status": "Corpus initial, sans revue indépendante ni validation expérimentale du moteur.",
+    "missing_values": "Liste vide : aucun paramètre quantitatif curaté. null : information non renseignée. Jamais un zéro implicite."
+  },
+  "coverage_gaps": [
+    {
+      "system": "Organogenèse complète",
+      "missing": [
+        "Réseaux de régulation propres à chaque lignée, espèce et stade",
+        "Conditions initiales, géométrie, interactions mécaniques et signaux spatiaux mesurés"
+      ]
+    },
+    {
+      "system": "Génome vers phénotype",
+      "missing": [
+        "Annotation fonctionnelle complète, variants, dosage, expression spatiotemporelle",
+        "Validation sur organismes de référence et estimation d’incertitude"
+      ]
+    },
+    {
+      "system": "Cinétique biochimique",
+      "missing": [
+        "Constantes, unités, température, pH et compartiments propres à chaque réaction",
+        "Concentrations initiales, conservation de masse et de charge, flux membranaires"
+      ]
+    },
+    {
+      "system": "Reproduction et développement vivipare",
+      "missing": [
+        "Implantation, placenta, échanges materno-fœtaux et immunologie",
+        "Viabilité réelle et chronologie spécifique à l’espèce",
+        "Les étapes sont documentées dans lifecycle_graph mais ne sont pas toutes exécutables dans le moteur."
+      ]
+    },
+    {
+      "system": "Physiologie intégrée",
+      "missing": [
+        "Hémodynamique, lymphatique, immunité, digestion, neuroendocrinologie détaillées",
+        "Couplage validé des organes et des fluides"
+      ]
+    },
+    {
+      "system": "Diversité du vivant",
+      "missing": [
+        "Métabolismes bactériens, cycles viraux, tissus des invertébrés et plantes",
+        "Jeux de règles séparés par taxon ; aucune extrapolation automatique des règles humaines"
+      ]
+    }
+  ],
+  "lifecycle_graph": {
+    "id": "human_placental_reference",
+    "scope": "Référence de développement humain placentaire ; pas une loi universelle du vivant.",
+    "ncbi_taxonomy_ids": [
+      9606
+    ],
+    "engine_status": "reference_only",
+    "time_basis": "biological_events_not_simulation_seconds",
+    "stages": [
+      {
+        "id": "germline",
+        "label": "Cellule germinale",
+        "terminal": false,
+        "concurrent": false,
+        "subject_level": "cell_or_gamete",
+        "failure_outcome": "cell_or_gamete_loss_not_parent_death"
+      },
+      {
+        "id": "oocyte_primary",
+        "label": "Ovocyte primaire",
+        "terminal": false,
+        "concurrent": false,
+        "subject_level": "cell_or_gamete",
+        "failure_outcome": "cell_or_gamete_loss_not_parent_death"
+      },
+      {
+        "id": "oocyte_secondary",
+        "label": "Ovocyte secondaire",
+        "terminal": false,
+        "concurrent": false,
+        "subject_level": "cell_or_gamete",
+        "failure_outcome": "cell_or_gamete_loss_not_parent_death"
+      },
+      {
+        "id": "sperm",
+        "label": "Spermatozoïde",
+        "terminal": false,
+        "concurrent": false,
+        "subject_level": "cell_or_gamete",
+        "failure_outcome": "cell_or_gamete_loss_not_parent_death"
+      },
+      {
+        "id": "zygote",
+        "label": "Zygote",
+        "terminal": false,
+        "concurrent": false,
+        "subject_level": "organism"
+      },
+      {
+        "id": "cleavage",
+        "label": "Segmentation mitotique",
+        "terminal": false,
+        "concurrent": false,
+        "subject_level": "organism"
+      },
+      {
+        "id": "morula",
+        "label": "Morula",
+        "terminal": false,
+        "concurrent": false,
+        "subject_level": "organism"
+      },
+      {
+        "id": "blastocyst",
+        "label": "Blastocyste",
+        "terminal": false,
+        "concurrent": false,
+        "subject_level": "organism"
+      },
+      {
+        "id": "implantation",
+        "label": "Nidation",
+        "terminal": false,
+        "concurrent": false,
+        "subject_level": "organism"
+      },
+      {
+        "id": "embryo",
+        "label": "Embryon / organogenèse",
+        "terminal": false,
+        "concurrent": false,
+        "subject_level": "organism"
+      },
+      {
+        "id": "fetus",
+        "label": "Fœtus",
+        "terminal": false,
+        "concurrent": false,
+        "subject_level": "organism"
+      },
+      {
+        "id": "birth",
+        "label": "Naissance",
+        "terminal": false,
+        "concurrent": false,
+        "subject_level": "organism"
+      },
+      {
+        "id": "neonate",
+        "label": "Nouveau-né",
+        "terminal": false,
+        "concurrent": false,
+        "subject_level": "organism"
+      },
+      {
+        "id": "juvenile",
+        "label": "Croissance",
+        "terminal": false,
+        "concurrent": false,
+        "subject_level": "organism"
+      },
+      {
+        "id": "mature",
+        "label": "Maturité reproductive",
+        "terminal": false,
+        "concurrent": false,
+        "subject_level": "organism"
+      },
+      {
+        "id": "reproducing",
+        "label": "Reproduction",
+        "terminal": false,
+        "concurrent": false,
+        "subject_level": "organism"
+      },
+      {
+        "id": "aging",
+        "label": "Vieillissement",
+        "terminal": false,
+        "concurrent": true,
+        "subject_level": "organism"
+      },
+      {
+        "id": "death",
+        "label": "Mort du sujet",
+        "terminal": true,
+        "concurrent": false,
+        "subject_level": "organism"
+      }
+    ],
+    "transitions": [
+      {
+        "id": "ovogenesis",
+        "from_stages": [
+          "germline"
+        ],
+        "to_stage": "oocyte_primary",
+        "rule_ids": [
+          "life_germline",
+          "life_oocyte"
+        ],
+        "required_observations": [
+          "Identité de lignée germinale ovocytaire",
+          "Niche gonadique et maturation appropriées"
+        ],
+        "creates_new_subject": false,
+        "preserves_parent": false,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "oocyte_maturation",
+        "from_stages": [
+          "oocyte_primary"
+        ],
+        "to_stage": "oocyte_secondary",
+        "rule_ids": [
+          "life_oocyte",
+          "life_meiotic_reduction"
+        ],
+        "required_observations": [
+          "Première division méiotique contrôlée",
+          "État chromosomique et cytoplasmique compatible"
+        ],
+        "creates_new_subject": false,
+        "preserves_parent": false,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "spermatogenesis",
+        "from_stages": [
+          "germline"
+        ],
+        "to_stage": "sperm",
+        "rule_ids": [
+          "life_meiotic_reduction"
+        ],
+        "required_observations": [
+          "Lignée spermatogénétique",
+          "Méiose puis différenciation et maturation fonctionnelles"
+        ],
+        "creates_new_subject": false,
+        "preserves_parent": false,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "fertilization",
+        "from_stages": [
+          "oocyte_secondary",
+          "sperm"
+        ],
+        "to_stage": "zygote",
+        "rule_ids": [
+          "life_activation",
+          "diploid_fertilization"
+        ],
+        "required_observations": [
+          "Deux gamètes compatibles présents",
+          "Activation, exclusion de polyspermie et contributions chromosomiques suivies",
+          "Gamètes consommés une seule fois ; parent et descendance identifiés séparément"
+        ],
+        "creates_new_subject": true,
+        "preserves_parent": true,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "first_divisions",
+        "from_stages": [
+          "zygote"
+        ],
+        "to_stage": "cleavage",
+        "rule_ids": [
+          "life_cleavage",
+          "animal_cytokinesis"
+        ],
+        "required_observations": [
+          "Cycle cellulaire fonctionnel",
+          "Ségrégation et cytocinèse suivies"
+        ],
+        "creates_new_subject": false,
+        "preserves_parent": false,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "compaction",
+        "from_stages": [
+          "cleavage"
+        ],
+        "to_stage": "morula",
+        "rule_ids": [
+          "life_cleavage"
+        ],
+        "required_observations": [
+          "Blastomères compactés et adhésions appropriées"
+        ],
+        "creates_new_subject": false,
+        "preserves_parent": false,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "cavitation",
+        "from_stages": [
+          "morula"
+        ],
+        "to_stage": "blastocyst",
+        "rule_ids": [
+          "life_blastocyst"
+        ],
+        "required_observations": [
+          "Cavité, masse cellulaire interne et trophoblaste différenciés"
+        ],
+        "creates_new_subject": false,
+        "preserves_parent": false,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "uterine_attachment",
+        "from_stages": [
+          "blastocyst"
+        ],
+        "to_stage": "implantation",
+        "rule_ids": [
+          "life_implantation"
+        ],
+        "required_observations": [
+          "Endomètre réceptif",
+          "Apposition, adhésion et invasion contrôlée"
+        ],
+        "creates_new_subject": false,
+        "preserves_parent": false,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "embryonic_organization",
+        "from_stages": [
+          "implantation"
+        ],
+        "to_stage": "embryo",
+        "rule_ids": [
+          "life_placental_exchange",
+          "life_organogenesis"
+        ],
+        "required_observations": [
+          "Support gestationnel fonctionnel",
+          "Gastrulation, lignées et morphogenèse coordonnées"
+        ],
+        "creates_new_subject": false,
+        "preserves_parent": false,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "fetal_development",
+        "from_stages": [
+          "embryo"
+        ],
+        "to_stage": "fetus",
+        "rule_ids": [
+          "life_fetus"
+        ],
+        "required_observations": [
+          "Organisation des systèmes et poursuite de leur maturation"
+        ],
+        "creates_new_subject": false,
+        "preserves_parent": false,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "delivery",
+        "from_stages": [
+          "fetus"
+        ],
+        "to_stage": "birth",
+        "rule_ids": [
+          "life_birth"
+        ],
+        "required_observations": [
+          "Travail et délivrance dans le contexte approprié",
+          "Sujet distinct des tissus extra-embryonnaires"
+        ],
+        "creates_new_subject": false,
+        "preserves_parent": false,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "extrauterine_adaptation",
+        "from_stages": [
+          "birth"
+        ],
+        "to_stage": "neonate",
+        "rule_ids": [
+          "life_neonatal_transition"
+        ],
+        "required_observations": [
+          "Échanges extra-utérins et adaptation circulatoire",
+          "Thermorégulation et support énergétique"
+        ],
+        "creates_new_subject": false,
+        "preserves_parent": false,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "postnatal_growth",
+        "from_stages": [
+          "neonate"
+        ],
+        "to_stage": "juvenile",
+        "rule_ids": [
+          "life_growth"
+        ],
+        "required_observations": [
+          "Croissance et renouvellement spécifiques aux tissus"
+        ],
+        "creates_new_subject": false,
+        "preserves_parent": false,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "reproductive_maturation",
+        "from_stages": [
+          "juvenile"
+        ],
+        "to_stage": "mature",
+        "rule_ids": [
+          "life_puberty"
+        ],
+        "required_observations": [
+          "Axe reproducteur fonctionnel",
+          "Gamètes fonctionnels ; fertilité non déduite de la taille seule"
+        ],
+        "creates_new_subject": false,
+        "preserves_parent": false,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "reproductive_activity",
+        "from_stages": [
+          "mature"
+        ],
+        "to_stage": "reproducing",
+        "rule_ids": [
+          "life_reproductive_cycle"
+        ],
+        "required_observations": [
+          "Fonction reproductive, gamètes et conditions compatibles"
+        ],
+        "creates_new_subject": false,
+        "preserves_parent": true,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "offspring",
+        "from_stages": [
+          "reproducing"
+        ],
+        "to_stage": "zygote",
+        "rule_ids": [
+          "life_reproductive_cycle",
+          "life_activation"
+        ],
+        "required_observations": [
+          "Deux contributions gamétiques disponibles",
+          "Nouveau sujet identifié séparément ; parents conservés",
+          "Gamètes consommés une seule fois ; parent et descendance identifiés séparément"
+        ],
+        "creates_new_subject": true,
+        "preserves_parent": true,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "parent_continues",
+        "from_stages": [
+          "reproducing"
+        ],
+        "to_stage": "mature",
+        "rule_ids": [
+          "life_reproductive_cycle"
+        ],
+        "required_observations": [
+          "Le parent survit et conserve sa capacité reproductive"
+        ],
+        "creates_new_subject": false,
+        "preserves_parent": true,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "senescence_progression",
+        "from_stages": [
+          "mature"
+        ],
+        "to_stage": "aging",
+        "rule_ids": [
+          "life_aging",
+          "life_senescence"
+        ],
+        "required_observations": [
+          "État de dommages, réparations et réserve tissulaire suivi ; pas de minuteur universel"
+        ],
+        "creates_new_subject": false,
+        "preserves_parent": false,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "reproduction_while_aging",
+        "from_stages": [
+          "aging"
+        ],
+        "to_stage": "reproducing",
+        "rule_ids": [
+          "life_puberty",
+          "life_aging"
+        ],
+        "required_observations": [
+          "Capacité reproductive encore fonctionnelle malgré le vieillissement"
+        ],
+        "creates_new_subject": false,
+        "preserves_parent": true,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "loss_zygote",
+        "from_stages": [
+          "zygote"
+        ],
+        "to_stage": "death",
+        "rule_ids": [
+          "life_death_distinction"
+        ],
+        "required_observations": [
+          "Critère terminal propre au modèle déclaré et irréversibilité dans ce modèle",
+          "Aucune déduction de mort à partir d’une pause ou d’un simple compteur d’âge"
+        ],
+        "creates_new_subject": false,
+        "preserves_parent": false,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "loss_cleavage",
+        "from_stages": [
+          "cleavage"
+        ],
+        "to_stage": "death",
+        "rule_ids": [
+          "life_death_distinction"
+        ],
+        "required_observations": [
+          "Critère terminal propre au modèle déclaré et irréversibilité dans ce modèle",
+          "Aucune déduction de mort à partir d’une pause ou d’un simple compteur d’âge"
+        ],
+        "creates_new_subject": false,
+        "preserves_parent": false,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "loss_morula",
+        "from_stages": [
+          "morula"
+        ],
+        "to_stage": "death",
+        "rule_ids": [
+          "life_death_distinction"
+        ],
+        "required_observations": [
+          "Critère terminal propre au modèle déclaré et irréversibilité dans ce modèle",
+          "Aucune déduction de mort à partir d’une pause ou d’un simple compteur d’âge"
+        ],
+        "creates_new_subject": false,
+        "preserves_parent": false,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "loss_blastocyst",
+        "from_stages": [
+          "blastocyst"
+        ],
+        "to_stage": "death",
+        "rule_ids": [
+          "life_death_distinction"
+        ],
+        "required_observations": [
+          "Critère terminal propre au modèle déclaré et irréversibilité dans ce modèle",
+          "Aucune déduction de mort à partir d’une pause ou d’un simple compteur d’âge"
+        ],
+        "creates_new_subject": false,
+        "preserves_parent": false,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "loss_implantation",
+        "from_stages": [
+          "implantation"
+        ],
+        "to_stage": "death",
+        "rule_ids": [
+          "life_death_distinction"
+        ],
+        "required_observations": [
+          "Critère terminal propre au modèle déclaré et irréversibilité dans ce modèle",
+          "Aucune déduction de mort à partir d’une pause ou d’un simple compteur d’âge"
+        ],
+        "creates_new_subject": false,
+        "preserves_parent": false,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "loss_embryo",
+        "from_stages": [
+          "embryo"
+        ],
+        "to_stage": "death",
+        "rule_ids": [
+          "life_death_distinction"
+        ],
+        "required_observations": [
+          "Critère terminal propre au modèle déclaré et irréversibilité dans ce modèle",
+          "Aucune déduction de mort à partir d’une pause ou d’un simple compteur d’âge"
+        ],
+        "creates_new_subject": false,
+        "preserves_parent": false,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "loss_fetus",
+        "from_stages": [
+          "fetus"
+        ],
+        "to_stage": "death",
+        "rule_ids": [
+          "life_death_distinction"
+        ],
+        "required_observations": [
+          "Critère terminal propre au modèle déclaré et irréversibilité dans ce modèle",
+          "Aucune déduction de mort à partir d’une pause ou d’un simple compteur d’âge"
+        ],
+        "creates_new_subject": false,
+        "preserves_parent": false,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "loss_birth",
+        "from_stages": [
+          "birth"
+        ],
+        "to_stage": "death",
+        "rule_ids": [
+          "life_death_distinction"
+        ],
+        "required_observations": [
+          "Critère terminal propre au modèle déclaré et irréversibilité dans ce modèle",
+          "Aucune déduction de mort à partir d’une pause ou d’un simple compteur d’âge"
+        ],
+        "creates_new_subject": false,
+        "preserves_parent": false,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "loss_neonate",
+        "from_stages": [
+          "neonate"
+        ],
+        "to_stage": "death",
+        "rule_ids": [
+          "life_death_distinction"
+        ],
+        "required_observations": [
+          "Critère terminal propre au modèle déclaré et irréversibilité dans ce modèle",
+          "Aucune déduction de mort à partir d’une pause ou d’un simple compteur d’âge"
+        ],
+        "creates_new_subject": false,
+        "preserves_parent": false,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "loss_juvenile",
+        "from_stages": [
+          "juvenile"
+        ],
+        "to_stage": "death",
+        "rule_ids": [
+          "life_death_distinction"
+        ],
+        "required_observations": [
+          "Critère terminal propre au modèle déclaré et irréversibilité dans ce modèle",
+          "Aucune déduction de mort à partir d’une pause ou d’un simple compteur d’âge"
+        ],
+        "creates_new_subject": false,
+        "preserves_parent": false,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "loss_mature",
+        "from_stages": [
+          "mature"
+        ],
+        "to_stage": "death",
+        "rule_ids": [
+          "life_death_distinction"
+        ],
+        "required_observations": [
+          "Critère terminal propre au modèle déclaré et irréversibilité dans ce modèle",
+          "Aucune déduction de mort à partir d’une pause ou d’un simple compteur d’âge"
+        ],
+        "creates_new_subject": false,
+        "preserves_parent": false,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "loss_reproducing",
+        "from_stages": [
+          "reproducing"
+        ],
+        "to_stage": "death",
+        "rule_ids": [
+          "life_death_distinction"
+        ],
+        "required_observations": [
+          "Critère terminal propre au modèle déclaré et irréversibilité dans ce modèle",
+          "Aucune déduction de mort à partir d’une pause ou d’un simple compteur d’âge"
+        ],
+        "creates_new_subject": false,
+        "preserves_parent": false,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      },
+      {
+        "id": "loss_aging",
+        "from_stages": [
+          "aging"
+        ],
+        "to_stage": "death",
+        "rule_ids": [
+          "life_death_distinction"
+        ],
+        "required_observations": [
+          "Critère terminal propre au modèle déclaré et irréversibilité dans ce modèle",
+          "Aucune déduction de mort à partir d’une pause ou d’un simple compteur d’âge"
+        ],
+        "creates_new_subject": false,
+        "preserves_parent": false,
+        "engine_status": "reference_only",
+        "automatic": false,
+        "requires_all_source_stages": true
+      }
+    ],
+    "notes": [
+      "La mitose est un processus récurrent ; elle ne cesse pas après la segmentation.",
+      "Le vieillissement peut coexister avec la reproduction ; il n’est pas un simple stade exclusif.",
+      "Un arrêt utilisateur ou une pause ne constituent jamais une mort biologique.",
+      "Une mort précoce est possible ; aucune étape ne garantit le succès de la suivante.",
+      "Les branches gamétiques concernent des cellules du parent ; leur échec ne signifie pas la mort de ce parent. Les sources multiples d’une transition sont toutes requises."
+    ]
+  }
+}

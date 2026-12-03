@@ -2,9 +2,14 @@
 #include "Layers.hpp"
 #include "runtimes/RuntimeRouter.hpp"
 #include "Planning/ExecutionCalibration.hpp"
+#include "Models/Registry/ModelArchitectures.hpp"
+#include "runtimes/cpu/CpuRuntime.hpp"
 #include <thread>
 #include <iostream>
 #include <stdexcept>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 using namespace Mimir::Planning;
 static void check(bool b,const char* why){if(!b)throw std::runtime_error(why);}
 class Timed final:public AbstractRuntime {
@@ -139,6 +144,70 @@ int main(){try{
           "native NMS validation changed the stop-gradient result");
     check(nms_cpu.backward_calls==cpu_calls && cuda.backward_calls==cuda_calls+1,
           "native NMS validation replayed or executed the CPU path");
+    setTestEnvironment("MIMIR_RUNTIME_AUTOTUNE","1");
+    setTestEnvironment("MIMIR_RUNTIME_AUTOTUNE_PER_PASS","1");
+    Timed budget_cpu("CPU"),budget_gpu("VULKAN");budget_gpu.delay=2000;
+    router.setRuntimes(nullptr,nullptr,&budget_gpu,nullptr,&budget_cpu);
+    layer.type_enum=LayerType::Linear;
+    std::vector<float> cold_a(13,1.f),cold_b(17,1.f);
+    {
+        Calibration::PassBudgetScope first(true);
+        check(router.dispatchForwardLayer({&cold_a},out,layer,true,&selected) && selected==&budget_cpu,
+              "first training pass did not use safe reference");
+        check(budget_gpu.forward_calls==0 && budget_cpu.forward_calls==1,
+              "first training pass performed timing replays");
+        check(!Calibration::forward_profiles.count(&layer),"deferred route published measured profile");
+    }
+    {
+        Calibration::PassBudgetScope warm(false);
+        check(router.dispatchForwardLayer({&cold_a},out,layer,true,&selected) && selected==&budget_cpu,
+              "warm pass failed to calibrate deferred shape");
+        check(Calibration::forward_profiles.count(&layer),"deferred shape was cached as permanently unmeasured");
+        const int measured_calls=budget_gpu.forward_calls;
+        check(measured_calls>=6,"warm pass never measured device");
+        {
+            Calibration::PassBudgetScope nested(false);
+            check(router.dispatchForwardLayer({&cold_b},out,layer,true,&selected) && selected==&budget_cpu,
+                  "nested deferred reference failed");
+            check(budget_gpu.forward_calls==measured_calls,"nested model reset parent calibration budget");
+        }
+        check(router.dispatchForwardLayer({&cold_a},out,layer,true,&selected) &&
+              budget_gpu.forward_calls==measured_calls && Calibration::forward_profiles.count(&layer),
+              "exhausted pass failed to reuse measured route");
+    }
+    const int before_direct=budget_gpu.forward_calls;
+    check(router.dispatchForwardLayer({&cold_b},out,layer,true,&selected) && budget_gpu.forward_calls>=before_direct+6,
+          "direct runtime benchmark inherited exhausted model budget");
+    setTestEnvironment("MIMIR_RUNTIME_AUTOTUNE_PER_PASS","0");
+    { Calibration::PassBudgetScope zero(false);check(!Calibration::consumeMeasurement(),"zero budget allowed measurement"); }
+    setTestEnvironment("MIMIR_RUNTIME_AUTOTUNE_PER_PASS","full");
+    { Calibration::PassBudgetScope full(true);for(int i=0;i<3;++i)check(Calibration::consumeMeasurement(),"explicit full calibration was throttled"); }
+    unsetTestEnvironment("MIMIR_RUNTIME_AUTOTUNE_PER_PASS");
+#ifdef _OPENMP
+    omp_set_num_threads(2);
+    // Exercise scope installation on the actual Model forward/backward paths.
+    for (const char* runtime : {"MIMIR_DISABLE_CUDA","MIMIR_DISABLE_ROCM","MIMIR_DISABLE_VULKAN","MIMIR_DISABLE_OPENCL"})
+        setTestEnvironment(runtime,"1");
+    auto model=ModelArchitectures::create("basic_mlp",{{"input_dim",16},{"hidden_dim",32},{"output_dim",8},{"hidden_layers",2}});
+    model->allocateParams();model->initializeWeights("xavier",42);
+    CpuRuntime real_cpu;check(real_cpu.initialize(RuntimeConfig{}),"CPU initialization failed");
+    router.setActivators({},{},{},{},{});router.setRuntimes(nullptr,nullptr,nullptr,nullptr,&real_cpu);
+    const std::vector<float> model_input(16,.25f),model_gradient(8,.1f);
+    (void)model->forwardPass(model_input,true);
+    check(Calibration::forward_profiles.empty(),"Model first forward replayed calibration");
+    model->backwardPass(model_gradient);
+    check(Calibration::backward_profiles.empty(),"Model first backward replayed calibration");
+    Optimizer optimizer;model->optimizerStep(optimizer,.001f);
+    model->zeroGradients();
+    (void)model->forwardPass(model_input,true);
+    check(Calibration::forward_profiles.size()==1,"Model warm forward did not bound cold signatures");
+    model->backwardPass(model_gradient);
+    check(Calibration::backward_profiles.size()==1,"Model warm backward did not bound cold signatures");
+    model->allocateParams();
+    router.setRuntimes(nullptr,nullptr,nullptr,nullptr,&real_cpu);
+    (void)model->forwardPass(model_input,true);
+    check(Calibration::forward_profiles.empty(),"allocation did not reset Model cold-start budget");
+#endif
     unsetTestEnvironment("MIMIR_RUNTIME_AUTOTUNE");
     unsetTestEnvironment("MIMIR_PLANNER_AUTOTUNE");
     router.setRuntimes(nullptr,nullptr,nullptr,nullptr,nullptr);

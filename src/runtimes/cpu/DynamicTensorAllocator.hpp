@@ -1,8 +1,13 @@
 #ifndef __DYNAMIC_TENSOR_ALLOCATOR_HPP__
 #define __DYNAMIC_TENSOR_ALLOCATOR_HPP__
 
+#include "CpuMemory.hpp"
 #include "AdvancedRAMManager.hpp"
 #include "MemoryGuard.hpp"
+#include "StreamedTensorStorage.hpp"
+#include <cstdlib>
+#include <cerrno>
+#include <limits>
 #include <vector>
 #include <string>
 #include <memory>
@@ -35,6 +40,7 @@ public:
         bool is_loaded = false;
         bool is_compressed = false;
         std::string cache_key;
+        std::shared_ptr<StreamedTensorStorage> streamed;
         float* data_ptr = nullptr;  // Pointeur vers données actives
         bool reserved = false;      // Réservation comptabilisée dans MemoryGuard
         size_t reserved_bytes = 0;  // Bytes réservés (typiquement size*sizeof(float))
@@ -47,6 +53,7 @@ public:
         size_t reserved_count = 0;
         size_t loaded_bytes = 0;
         size_t reserved_bytes = 0;
+        size_t streamed_count = 0, streamed_bytes = 0;
     };
     
     // Configuration
@@ -84,6 +91,8 @@ public:
     TensorHandle* allocateTensor(size_t num_elements, const std::string& tag = "") {
         std::lock_guard<std::mutex> lock(mutex_);
         
+        if (num_elements > std::numeric_limits<size_t>::max() / sizeof(float))
+            throw std::overflow_error("Tensor element count overflow");
         size_t bytes_needed = num_elements * sizeof(float);
         
         // Créer le handle
@@ -97,7 +106,7 @@ public:
         handle->reserved_bytes = 0;
 
         // Mode non-lazy: réserver tout de suite (comptabilisation immédiate)
-        if (!lazy_mode_) {
+        if (!lazy_mode_ && !shouldStream(bytes_needed)) {
             auto& guard = MemoryGuard::instance();
 
             // Éviction proactive dès 90% de la limite (évite le refus dur).
@@ -123,6 +132,7 @@ public:
     
     // Obtenir les données d'un tenseur (chargement à la demande)
     float* getTensorData(TensorHandle* handle) {
+        Mimir::CpuMemory::validatePolicies();
         if (!handle) return nullptr;
         
         std::lock_guard<std::mutex> lock(mutex_);
@@ -133,6 +143,23 @@ public:
             return handle->data_ptr;
         }
         
+        auto& allocation_guard = MemoryGuard::instance();
+        if (allocation_guard.isBlocked() || allocation_guard.isFrozen()) return nullptr;
+        // New weights can be paged without evicting an outstanding raw pointer.
+        // Compressed historical contents must still go through their reload path.
+        if (!handle->is_compressed && shouldStream(handle->size * sizeof(float))) {
+            const char* directory = std::getenv("MIMIR_TENSOR_STREAM_DIR");
+            auto storage = std::make_shared<StreamedTensorStorage>(handle->size * sizeof(float),
+                streamSize("MIMIR_TENSOR_STREAM_WINDOW_BYTES", 8u*1024*1024),
+                directory && *directory ? directory : ".mimir-spill");
+            if (handle->reserved) allocation_guard.releaseAllocation(handle->reserved_bytes);
+            handle->reserved = false; handle->reserved_bytes = 0;
+            handle->streamed = std::move(storage);
+            handle->data_ptr = handle->streamed->data(); handle->is_loaded = true;
+            access_order_[handle->cache_key] = ++access_counter_;
+            return handle->data_ptr;
+        }
+
         // Charger depuis AdvancedRAMManager ou allouer
         auto& ram_mgr = AdvancedRAMManager::instance();
 
@@ -165,6 +192,7 @@ public:
                 handle->data_ptr = reinterpret_cast<float*>(
                     malloc(handle->size * sizeof(float)));
                 if (handle->data_ptr) {
+                    Mimir::CpuMemory::advise(handle->data_ptr,handle->size*sizeof(float));
                     memcpy(handle->data_ptr, data->data(), 
                            handle->size * sizeof(float));
                     handle->is_loaded = true;
@@ -181,7 +209,8 @@ public:
                 malloc(handle->size * sizeof(float)));
             if (handle->data_ptr) {
                 // Initialiser à 0
-                memset(handle->data_ptr, 0, handle->size * sizeof(float));
+                Mimir::CpuMemory::advise(handle->data_ptr,handle->size*sizeof(float));
+                Mimir::CpuMemory::zero(handle->data_ptr,handle->size*sizeof(float));
                 handle->is_loaded = true;
                 access_order_[handle->cache_key] = ++access_counter_;
                 return handle->data_ptr;
@@ -208,6 +237,10 @@ public:
         auto& guard = MemoryGuard::instance();
         
         // Libérer données actives
+        if (handle->streamed) {
+            handle->streamed.reset();
+            handle->data_ptr = nullptr;
+        }
         if (handle->data_ptr) {
             free(handle->data_ptr);
             handle->data_ptr = nullptr;
@@ -277,7 +310,8 @@ public:
         for (const auto& [k, h] : handles_) {
             if (h->is_loaded) {
                 s.loaded_count++;
-                s.loaded_bytes += h->size * sizeof(float);
+                if (h->streamed) { ++s.streamed_count; s.streamed_bytes += h->size * sizeof(float); }
+                else s.loaded_bytes += h->size * sizeof(float);
             }
             if (h->is_compressed) {
                 s.compressed_count++;
@@ -292,6 +326,26 @@ public:
 
 private:
     DynamicTensorAllocator() = default;
+
+    static size_t streamSize(const char* name, size_t fallback) {
+        const char* text = std::getenv(name);
+        if (!text || !*text) return fallback;
+        char* end = nullptr; errno = 0;
+        const auto value = std::strtoull(text, &end, 10);
+        if (*text == '-' || errno || *end || !value || value > std::numeric_limits<size_t>::max())
+            throw std::invalid_argument(std::string("Invalid streaming size: ") + name);
+        return static_cast<size_t>(value);
+    }
+    static bool shouldStream(size_t bytes) {
+        if (!bytes || !StreamedTensorStorage::supported()) return false;
+        const char* enabled = std::getenv("MIMIR_TENSOR_STREAMING");
+        if (enabled && std::string(enabled) == "0") return false;
+        const auto& guard = MemoryGuard::instance();
+        if (guard.isBlocked() || guard.isFrozen()) return false;
+        const size_t limit = guard.getLimit(), current = guard.getCurrentBytes();
+        const size_t threshold = streamSize("MIMIR_TENSOR_STREAM_THRESHOLD_BYTES", limit ? limit : std::numeric_limits<size_t>::max());
+        return bytes > threshold || (limit && bytes > limit - std::min(limit, current));
+    }
 
     // Éviction proactive pour rester sous un ratio de la limite MemoryGuard.
     // Suppose mutex_ déjà tenu.
@@ -312,6 +366,7 @@ private:
     // Retourne true si on a réellement libéré la réservation MemoryGuard.
     bool compressTensorLocked(TensorHandle* handle) {
         if (!handle || !handle->is_loaded || !handle->data_ptr) return false;
+        if (handle->streamed) { handle->streamed->releasePages(); return false; }
 
         auto& ram_mgr = AdvancedRAMManager::instance();
 

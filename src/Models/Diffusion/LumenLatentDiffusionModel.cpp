@@ -266,7 +266,7 @@ std::optional<Model::TrainStepResult> LumenLatentDiffusionModel::trainStep(
     if (request.mode == TrainStepMode::Accumulate && request.grad_scale != 1.0f) {
         for (float& gradient : loss_gradient) gradient *= request.grad_scale;
     }
-    backwardPass(loss_gradient);
+    backwardPassFromTensor(loss_gradient, "x");
 
     double gradient_sum = 0.0;
     for (const Layer& layer : getLayers()) {
@@ -1156,6 +1156,9 @@ void LumenLatentDiffusionModel::buildInto(Model& model, const Config& cfg) {
         if (metadata.value("type", std::string()) != "vae_text" ||
             metadata.value("vocab_size", 0) != cfg.vocab_size)
             throw std::runtime_error("Lumen: incompatible VAEText configuration/tokenizer");
+        const auto tokenization = metadata.value("text_tokenization", std::string("words"));
+        if (tokenization != "words" && tokenization != "bpe")
+            throw std::invalid_argument("Lumen: VAEText text_tokenization must be words or bpe");
         const int dim = metadata.at("d_model").get<int>();
         const int latent_tokens = metadata.at("latent_tokens").get<int>();
         if (dim < 1 || latent_tokens < 1 || metadata.at("seq_len").get<int>() != text_len)
@@ -1190,6 +1193,7 @@ void LumenLatentDiffusionModel::buildInto(Model& model, const Config& cfg) {
         }
         if (!found_mu) throw std::runtime_error("Lumen: VAEText encoder has no mu output");
         model.modelConfig["text_vae_checkpoint"] = cfg.text_vae_checkpoint;
+        model.modelConfig["text_vae_tokenization"] = tokenization;
         model.modelConfig["dynamic_text_seq_len"] = false;
         model.modelConfig["frozen_layer_prefixes"] = json::array({prefix});
         model.modelConfig["initialize_from_layer_weights"] = true;
@@ -1412,7 +1416,8 @@ void LumenLatentDiffusionModel::buildInto(Model& model, const Config& cfg) {
 std::vector<int> LumenLatentDiffusionModel::conditionedPromptIds(const std::string& prompt, const json* annotation) const {
     const auto context=BBoxSupervision::groundedPrompt(prompt,annotation);
     if(!modelConfig.value("dynamic_text_seq_len",cfg_.dynamic_text_seq_len) && annotation && annotation->is_object() && annotation->contains("entities") && !(*annotation)["entities"].empty()) {
-        const auto count=getTokenizer().tokenize(context).size();
+        const auto count=(modelConfig.value("text_vae_tokenization",std::string("words"))=="bpe"
+            ? getTokenizer().tokenizeBPE(context) : getTokenizer().tokenize(context)).size();
         if(count>static_cast<size_t>(cfg_.text_seq_len))throw std::invalid_argument(
             "Lumen annotation context requires "+std::to_string(count)+" tokens; increase text_seq_len (current "+std::to_string(cfg_.text_seq_len)+")");
     }
@@ -1420,7 +1425,8 @@ std::vector<int> LumenLatentDiffusionModel::conditionedPromptIds(const std::stri
 }
 
 std::vector<int> LumenLatentDiffusionModel::promptIds(const std::string& prompt) const {
-    std::vector<int> ids = getTokenizer().tokenize(prompt);
+    std::vector<int> ids = modelConfig.value("text_vae_tokenization",std::string("words"))=="bpe"
+        ? getTokenizer().tokenizeBPE(prompt) : getTokenizer().tokenize(prompt);
     const int pad = std::max(0, getTokenizer().getPadId());
     const int unknown = std::max(0, getTokenizer().getUnkId());
     if (!modelConfig.value("dynamic_text_seq_len",cfg_.dynamic_text_seq_len)) {

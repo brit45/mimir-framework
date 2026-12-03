@@ -1,4 +1,5 @@
 #include "Model.hpp"
+#include "FrameworkLog.hpp"
 #include "Models/Registry/ModelArchitectures.hpp"
 #include "scriptings/Lua/luaScripting/LuaScripting.hpp"
 #ifdef MIMIR_ENABLE_SCRIPTING_RUST
@@ -59,24 +60,6 @@ using namespace ModelArchitectures;
 // Spill disque: dossier attendu par le système en cas d'éviction/MemoryGuard.
 static std::string g_mimir_spill_dir = ".mimir-spill";
 
-namespace {
-std::mutex g_framework_log_mutex;
-std::ofstream* g_framework_log_stream = nullptr;
-}
-
-void framework_log_write(const char* data, size_t size) {
-    std::lock_guard<std::mutex> lock(g_framework_log_mutex);
-    if (!g_framework_log_stream || !g_framework_log_stream->is_open() || data == nullptr || size == 0) {
-        return;
-    }
-    g_framework_log_stream->write(data, static_cast<std::streamsize>(size));
-    g_framework_log_stream->flush();
-}
-
-void framework_log_write_file_only(const char* data, size_t size) {
-    framework_log_write(data, size);
-}
-
 class FrameworkLogTee {
 public:
     FrameworkLogTee() {
@@ -110,7 +93,7 @@ public:
                 saved_cerr_, log_file_.rdbuf(), concise_console);
             std::cout.rdbuf(tee_cout_.get());
             std::cerr.rdbuf(tee_cerr_.get());
-            g_framework_log_stream = &log_file_;
+            framework_log_set_stream(&log_file_);
             active_ = true;
         } catch (...) {
             cleanup();
@@ -231,7 +214,7 @@ private:
         if (saved_cerr_) {
             std::cerr.rdbuf(saved_cerr_);
         }
-        g_framework_log_stream = nullptr;
+        framework_log_set_stream(nullptr);
     }
 
     void cleanup() {
@@ -471,10 +454,10 @@ void printUsage(const char *prog)
     std::cout << "  --js <script.js>         Exécuter un script JavaScript (Node.js)\n";
 #endif
 #ifdef MIMIR_ENABLE_SCRIPTING_CSHARP
-    std::cout << "  --csharp <script.csx>    Exécuter un script C# (dotnet-script/csi)\n";
+    std::cout << "  --csharp <script.csx>    Exécuter un script C# (SDK .NET)\n";
 #endif
 #ifdef MIMIR_ENABLE_SCRIPTING_RUST
-    std::cout << "  --rust <script.rs>       Exécuter un script Rust (rust-script)\n";
+    std::cout << "  --rust <script.rs>       Exécuter un script Rust (rustc)\n";
 #endif
     std::cout << "  --config <config.json>   Charger et entraîner depuis config\n";
     std::cout << "  --conf <config.json>     Charger une conf et exécuter lua.scripts\n";
@@ -691,7 +674,9 @@ int main(int argc, char **argv)
                 } else if (opt == "--csharp") {
                     CSharpScripting cs;
                     cs.registerAPI();
-                    cs.setArgs(script_path, script_args);
+                    auto cs_args = script_args;
+                    if (!cs_args.empty() && cs_args.front() == "--") cs_args.erase(cs_args.begin());
+                    cs.setArgs(script_path, cs_args);
                     if (!cs.loadScript(script_path)) {
                         std::cerr << "❌ Échec exécution C#: " << script_path << "\n";
                         return 1;
@@ -923,6 +908,48 @@ int main(int argc, char **argv)
                 return 0;
             } catch (const std::exception& e) {
                 std::cerr << "--conf Rust: " << e.what() << "\n";
+                return 1;
+            }
+        }
+#endif
+#ifdef MIMIR_ENABLE_SCRIPTING_CSHARP
+        // C# config-driven entry uses the same globals and script argument contract.
+        const json* csharp_conf = nullptr;
+        if (task_conf->contains("csharp") && (*task_conf)["csharp"].is_object())
+            csharp_conf = &(*task_conf)["csharp"];
+        else if (task_conf->contains("run") && (*task_conf)["run"].is_object()
+                 && (*task_conf)["run"].contains("csharp") && (*task_conf)["run"]["csharp"].is_object())
+            csharp_conf = &(*task_conf)["run"]["csharp"];
+        if (csharp_conf) {
+            std::vector<json> entries;
+            if (csharp_conf->contains("scripts") && (*csharp_conf)["scripts"].is_array())
+                for (const auto& entry : (*csharp_conf)["scripts"]) entries.push_back(entry);
+            else if (csharp_conf->contains("script")) entries.push_back((*csharp_conf)["script"]);
+            if (entries.empty()) {
+                std::cerr << "--conf: expected csharp.script or csharp.scripts\n";
+                return 1;
+            }
+            try {
+                CSharpScripting csharp;
+                for (const auto& entry : entries) {
+                    const std::string path = entry.is_string() ? entry.get<std::string>() : entry.value("script", "");
+                    std::vector<std::string> args;
+                    if (entry.is_object() && entry.contains("args")) {
+                        if (!entry.at("args").is_array())
+                            throw std::runtime_error("csharp script args must be an array");
+                        for (const auto& arg : entry.at("args"))
+                            args.push_back(arg.is_string() ? arg.get<std::string>() : arg.dump());
+                    }
+                    csharp.setArgs(path, args);
+                    csharp.setSystemConfig(conf, fs::absolute(conf_path).string(),
+                                       fs::absolute(fs::path(conf_path)).parent_path().string());
+                    if (path.empty()) throw std::runtime_error("csharp script path is empty");
+                    if (!csharp.loadScript(path)) return 1;
+                }
+                CSharpContext::getInstance().resetRuntimeState();
+                return 0;
+            } catch (const std::exception& e) {
+                std::cerr << "--conf C#: " << e.what() << "\n";
                 return 1;
             }
         }

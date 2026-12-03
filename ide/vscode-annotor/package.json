@@ -1,0 +1,95 @@
+{
+  "name": "annotor-viewer",
+  "displayName": "Annotor — Aperçu d’items",
+  "description": "Visualise les médias et annotations Annotor dans un onglet VS Code : squelettes, boîtes, masques, relations et segments. Parcourt les datasets dataset.index.json.",
+  "version": "1.1.0",
+  "publisher": "mimir-local",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "license": "SEE LICENSE IN LICENSE",
+  "main": "./extension.js",
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    },
+    "virtualWorkspaces": {
+      "supported": true
+    }
+  },
+  "activationEvents": [
+    "onCustomEditor:mimir.annotorItem",
+    "onCommand:annotor.openPreview",
+    "onCommand:annotor.openDataset",
+    "onCommand:annotor.openItem",
+    "onCustomEditor:mimir.annotorDataset"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "annotor.openPreview",
+        "title": "Annotor : Visualiser cet item",
+        "icon": "$(eye)"
+      },
+      {
+        "command": "annotor.openDataset",
+        "title": "Annotor : Ouvrir la page Fichiers",
+        "icon": "$(files)"
+      },
+      {
+        "command": "annotor.openItem",
+        "title": "Annotor : Ouvrir la page Annotation",
+        "icon": "$(edit)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "annotor.openPreview",
+          "when": "resourceExtname =~ /\\.(json|jpg|jpeg|png|webp|gif|bmp|tif|tiff|avif|heic|heif|ppm|pgm|pnm|tga|ico|svg|txt|md|csv|mp4|webm|mov|mkv|wav|mp3|ogg|flac|m4a)$/i",
+          "group": "navigation@2"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "annotor.openPreview",
+          "when": "!explorerResourceIsFolder && resourceExtname =~ /\\.(json|jpg|jpeg|png|webp|gif|bmp|tif|tiff|avif|heic|heif|ppm|pgm|pnm|tga|ico|svg|txt|md|csv|mp4|webm|mov|mkv|wav|mp3|ogg|flac|m4a)$/i",
+          "group": "navigation@9"
+        }
+      ]
+    },
+    "customEditors": [
+      {
+        "viewType": "mimir.annotorDataset",
+        "displayName": "Annotor — Gestionnaire de dataset",
+        "priority": "default",
+        "selector": [
+          {
+            "filenamePattern": "**/dataset.index.json"
+          }
+        ]
+      },
+      {
+        "viewType": "mimir.annotorItem",
+        "displayName": "Annotor — Item et annotations",
+        "priority": "option",
+        "selector": [
+          {
+            "filenamePattern": "*.{json,jpg,jpeg,png,webp,gif,bmp,tif,tiff,avif,heic,heif,ppm,pgm,pnm,tga,ico,svg,txt,md,csv,mp4,webm,mov,mkv,wav,mp3,ogg,flac,m4a,JPG,JPEG,PNG,WEBP}"
+          }
+        ]
+      }
+    ]
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.cjs",
+    "check": "node --check extension.js && node --check model.js && node --check media/viewer.js && node --check dataset.js && node --check dataset-provider.js && node --check media/dataset.js && node --check media/dataset-browser.js",
+    "package": "python3 build_vsix.py"
+  }
+}

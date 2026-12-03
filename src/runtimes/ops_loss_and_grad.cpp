@@ -9,6 +9,14 @@
 #include <cmath>
 #include <mutex>
 #include <unordered_map>
+#include <utility>
+#include <limits>
+#include "runtimes/cpu/Parallel.hpp"
+#include "runtimes/cpu/SimdDispatch.hpp"
+#if (!defined(MIMIR_SIMD_ENABLED) || MIMIR_SIMD_ENABLED) && (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
+#include <immintrin.h>
+#define MIMIR_DCT_AVX2 1
+#endif
 
 #if defined(_MSC_VER)
 #define MIMIR_LOSS_RESTRICT __restrict
@@ -37,6 +45,19 @@ std::string canonical_pixel_loss_name(std::string name) {
     return name;
 }
 
+std::string canonical_reconstruction_loss_name(std::string name) {
+    const auto first = name.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) return {};
+    name = name.substr(first, name.find_last_not_of(" \t\r\n") - first + 1);
+    name = canonical_pixel_loss_name(std::move(name));
+    if (name == "cross_entropy" || name == "cross-entropy" || name == "xent") return "ce";
+    return name;
+}
+
+bool is_cross_entropy_loss(const std::string& name) {
+    return canonical_reconstruction_loss_name(name) == "ce";
+}
+
 namespace Host {
 
 LossWithGrad pixel_loss_and_grad(
@@ -46,6 +67,8 @@ LossWithGrad pixel_loss_and_grad(
     const std::string& loss_type,
     const PixelLossOptions& options
 ) {
+    if (is_cross_entropy_loss(loss_type))
+        throw std::invalid_argument("Categorical reconstruction CE requires text_cross_entropy logits, integer targets and vocabulary dimensions");
     LossWithGrad out;
     out.grad.assign(count, 0.0f);
     if (count == 0 || pred == nullptr || target == nullptr) return out;
@@ -357,6 +380,7 @@ void avgpool2x2_back_hwc(
 struct Dct1DCache {
     int n = 0;
     std::vector<float> cos_nk;
+    std::vector<float> cos_kn;
     std::vector<float> alpha_k;
 };
 
@@ -373,6 +397,7 @@ static const Dct1DCache& get_dct1d_cache(int N) {
         Dct1DCache c;
         c.n = N;
         c.cos_nk.assign(static_cast<size_t>(N) * static_cast<size_t>(N), 0.0f);
+        c.cos_kn.resize(static_cast<size_t>(N)*N);
         c.alpha_k.assign(static_cast<size_t>(N), 0.0f);
 
         const double invN = 1.0 / static_cast<double>(N);
@@ -386,7 +411,9 @@ static const Dct1DCache& get_dct1d_cache(int N) {
             const double nn = static_cast<double>(n) + 0.5;
             for (int k = 0; k < N; ++k) {
                 const double ang = (pi * nn * static_cast<double>(k)) * invN;
-                c.cos_nk[static_cast<size_t>(n) * static_cast<size_t>(N) + static_cast<size_t>(k)] = static_cast<float>(std::cos(ang));
+                const float value=static_cast<float>(std::cos(ang));
+                c.cos_nk[static_cast<size_t>(n)*N+k]=value;
+                c.cos_kn[static_cast<size_t>(k)*N+n]=value;
             }
         }
 
@@ -395,151 +422,112 @@ static const Dct1DCache& get_dct1d_cache(int N) {
     }
 }
 
-static void dct2d_ortho_hwc(
-    const std::vector<float>& in,
-    int w,
-    int h,
-    int c,
-    std::vector<float>& out
-) {
-    const int W = std::max(1, w);
-    const int H = std::max(1, h);
-    const int C = std::max(1, c);
-    const size_t n = static_cast<size_t>(W) * static_cast<size_t>(H) * static_cast<size_t>(C);
-    out.assign(n, 0.0f);
-    if (in.size() < n) return;
-
-    const float* MIMIR_LOSS_RESTRICT in_ptr = in.data();
-    float* MIMIR_LOSS_RESTRICT out_ptr = out.data();
-
-    const auto& cw = get_dct1d_cache(W);
-    const auto& ch = get_dct1d_cache(H);
-    const float* MIMIR_LOSS_RESTRICT cw_cos = cw.cos_nk.data();
-    const float* MIMIR_LOSS_RESTRICT cw_alpha = cw.alpha_k.data();
-    const float* MIMIR_LOSS_RESTRICT ch_cos = ch.cos_nk.data();
-    const float* MIMIR_LOSS_RESTRICT ch_alpha = ch.alpha_k.data();
-
-    const size_t n2 = static_cast<size_t>(W) * static_cast<size_t>(H);
-    static thread_local std::vector<float> tmp_row;
-    static thread_local std::vector<float> tmp_col;
-    tmp_row.resize(n2);
-    tmp_col.resize(n2);
-    float* MIMIR_LOSS_RESTRICT tmp_row_ptr = tmp_row.data();
-    float* MIMIR_LOSS_RESTRICT tmp_col_ptr = tmp_col.data();
-
-    const size_t stride_c = static_cast<size_t>(C);
-    const size_t stride_wc = static_cast<size_t>(W) * stride_c;
-    const size_t stride_w = static_cast<size_t>(W);
-    const size_t stride_h = static_cast<size_t>(H);
-
-    for (int cc = 0; cc < C; ++cc) {
-        for (int yy = 0; yy < H; ++yy) {
-            for (int kk = 0; kk < W; ++kk) {
-                double sum = 0.0;
-                const float alpha = cw_alpha[static_cast<size_t>(kk)];
-                for (int xx = 0; xx < W; ++xx) {
-                    const size_t iidx = static_cast<size_t>(yy) * stride_wc + static_cast<size_t>(xx) * stride_c + static_cast<size_t>(cc);
-                    const float x = in_ptr[iidx];
-                    const float co = cw_cos[static_cast<size_t>(xx) * stride_w + static_cast<size_t>(kk)];
-                    sum += static_cast<double>(x) * static_cast<double>(co);
-                }
-                tmp_row_ptr[static_cast<size_t>(yy) * stride_w + static_cast<size_t>(kk)] = static_cast<float>(static_cast<double>(alpha) * sum);
-            }
+// Vectorize independent coefficients, never the ordered reduction. All
+// intermediates keep the original double accumulation and FP32 boundaries.
+static void dct_line_scalar(const float* source,size_t step,const float* coefficients,
+                     const float* alpha,int outputs,int reduction,float* destination,
+                     size_t destination_step,bool inverse,int start=0) {
+    constexpr int tile=8;
+    for(int first=start;first<outputs;first+=tile) {
+        double sums[tile]={};const int count=std::min(tile,outputs-first);
+        for(int k=0;k<reduction;++k) {
+            double value=static_cast<double>(source[size_t(k)*step]);
+            if(inverse)value=static_cast<double>(alpha[k])*value;
+            const float* row=coefficients+size_t(k)*outputs+first;
+            #pragma omp simd
+            for(int lane=0;lane<count;++lane)sums[lane]+=value*static_cast<double>(row[lane]);
         }
-
-        for (int kkx = 0; kkx < W; ++kkx) {
-            for (int kky = 0; kky < H; ++kky) {
-                double sum = 0.0;
-                const float alpha = ch_alpha[static_cast<size_t>(kky)];
-                for (int yy = 0; yy < H; ++yy) {
-                    const float v = tmp_row_ptr[static_cast<size_t>(yy) * stride_w + static_cast<size_t>(kkx)];
-                    const float co = ch_cos[static_cast<size_t>(yy) * stride_h + static_cast<size_t>(kky)];
-                    sum += static_cast<double>(v) * static_cast<double>(co);
-                }
-                tmp_col_ptr[static_cast<size_t>(kky) * stride_w + static_cast<size_t>(kkx)] = static_cast<float>(static_cast<double>(alpha) * sum);
-            }
-        }
-
-        for (int yy = 0; yy < H; ++yy) {
-            for (int xx = 0; xx < W; ++xx) {
-                const size_t oidx = static_cast<size_t>(yy) * stride_wc + static_cast<size_t>(xx) * stride_c + static_cast<size_t>(cc);
-                out_ptr[oidx] = tmp_col_ptr[static_cast<size_t>(yy) * stride_w + static_cast<size_t>(xx)];
-            }
-        }
+        for(int lane=0;lane<count;++lane)
+            destination[size_t(first+lane)*destination_step]=static_cast<float>(inverse?sums[lane]:
+                static_cast<double>(alpha[first+lane])*sums[lane]);
     }
 }
-
-static void idct2d_ortho_hwc(
-    const std::vector<float>& in,
-    int w,
-    int h,
-    int c,
-    std::vector<float>& out
-) {
-    const int W = std::max(1, w);
-    const int H = std::max(1, h);
-    const int C = std::max(1, c);
-    const size_t n = static_cast<size_t>(W) * static_cast<size_t>(H) * static_cast<size_t>(C);
-    out.assign(n, 0.0f);
-    if (in.size() < n) return;
-
-    const float* MIMIR_LOSS_RESTRICT in_ptr = in.data();
-    float* MIMIR_LOSS_RESTRICT out_ptr = out.data();
-
-    const auto& cw = get_dct1d_cache(W);
-    const auto& ch = get_dct1d_cache(H);
-    const float* MIMIR_LOSS_RESTRICT cw_cos = cw.cos_nk.data();
-    const float* MIMIR_LOSS_RESTRICT cw_alpha = cw.alpha_k.data();
-    const float* MIMIR_LOSS_RESTRICT ch_cos = ch.cos_nk.data();
-    const float* MIMIR_LOSS_RESTRICT ch_alpha = ch.alpha_k.data();
-
-    const size_t n2 = static_cast<size_t>(W) * static_cast<size_t>(H);
-    static thread_local std::vector<float> tmp_row;
-    static thread_local std::vector<float> tmp_col;
-    tmp_row.resize(n2);
-    tmp_col.resize(n2);
-    float* MIMIR_LOSS_RESTRICT tmp_row_ptr = tmp_row.data();
-    float* MIMIR_LOSS_RESTRICT tmp_col_ptr = tmp_col.data();
-
-    const size_t stride_c = static_cast<size_t>(C);
-    const size_t stride_wc = static_cast<size_t>(W) * stride_c;
-    const size_t stride_w = static_cast<size_t>(W);
-    const size_t stride_h = static_cast<size_t>(H);
-
-    for (int cc = 0; cc < C; ++cc) {
-        for (int yy = 0; yy < H; ++yy) {
-            for (int xx = 0; xx < W; ++xx) {
-                const size_t iidx = static_cast<size_t>(yy) * stride_wc + static_cast<size_t>(xx) * stride_c + static_cast<size_t>(cc);
-                tmp_col_ptr[static_cast<size_t>(yy) * stride_w + static_cast<size_t>(xx)] = in_ptr[iidx];
-            }
+#ifdef MIMIR_DCT_AVX2
+#if defined(__GNUC__) && !defined(__clang__)
+__attribute__((target("avx2"),optimize("fp-contract=off")))
+#else
+__attribute__((target("avx2")))
+#endif
+static void dct_line_avx2(const float* source,size_t step,const float* coefficients,
+                          const float* alpha,int outputs,int reduction,float* destination,
+                          size_t destination_step,bool inverse) {
+#if defined(__clang__)
+    #pragma clang fp contract(off)
+#endif
+    int first=0;
+    for(;first+8<=outputs;first+=8) {
+        __m256d a=_mm256_setzero_pd(),b=_mm256_setzero_pd();
+        for(int k=0;k<reduction;++k) {
+            double value=static_cast<double>(source[size_t(k)*step]);
+            if(inverse)value=static_cast<double>(alpha[k])*value;
+            const auto v=_mm256_set1_pd(value);
+            const float* row=coefficients+size_t(k)*outputs+first;
+            a=_mm256_add_pd(a,_mm256_mul_pd(v,_mm256_cvtps_pd(_mm_loadu_ps(row))));
+            b=_mm256_add_pd(b,_mm256_mul_pd(v,_mm256_cvtps_pd(_mm_loadu_ps(row+4))));
         }
-
-        for (int kkx = 0; kkx < W; ++kkx) {
-            for (int yy = 0; yy < H; ++yy) {
-                double sum = 0.0;
-                for (int kky = 0; kky < H; ++kky) {
-                    const float alpha = ch_alpha[static_cast<size_t>(kky)];
-                    const float v = tmp_col_ptr[static_cast<size_t>(kky) * stride_w + static_cast<size_t>(kkx)];
-                    const float co = ch_cos[static_cast<size_t>(yy) * stride_h + static_cast<size_t>(kky)];
-                    sum += static_cast<double>(alpha) * static_cast<double>(v) * static_cast<double>(co);
-                }
-                tmp_row_ptr[static_cast<size_t>(yy) * stride_w + static_cast<size_t>(kkx)] = static_cast<float>(sum);
-            }
+        if(!inverse) {
+            a=_mm256_mul_pd(_mm256_cvtps_pd(_mm_loadu_ps(alpha+first)),a);
+            b=_mm256_mul_pd(_mm256_cvtps_pd(_mm_loadu_ps(alpha+first+4)),b);
         }
-
-        for (int yy = 0; yy < H; ++yy) {
-            for (int xx = 0; xx < W; ++xx) {
-                double sum = 0.0;
-                for (int kk = 0; kk < W; ++kk) {
-                    const float alpha = cw_alpha[static_cast<size_t>(kk)];
-                    const float v = tmp_row_ptr[static_cast<size_t>(yy) * stride_w + static_cast<size_t>(kk)];
-                    const float co = cw_cos[static_cast<size_t>(xx) * stride_w + static_cast<size_t>(kk)];
-                    sum += static_cast<double>(alpha) * static_cast<double>(v) * static_cast<double>(co);
-                }
-                const size_t oidx = static_cast<size_t>(yy) * stride_wc + static_cast<size_t>(xx) * stride_c + static_cast<size_t>(cc);
-                out_ptr[oidx] = static_cast<float>(sum);
-            }
-        }
+        float values[8];_mm_storeu_ps(values,_mm256_cvtpd_ps(a));_mm_storeu_ps(values+4,_mm256_cvtpd_ps(b));
+        for(int i=0;i<8;++i)destination[size_t(first+i)*destination_step]=values[i];
+    }
+    if(first<outputs)dct_line_scalar(source,step,coefficients,alpha,outputs,reduction,destination,destination_step,inverse,first);
+}
+#endif
+static void dct_line(const float* source,size_t step,const float* coefficients,const float* alpha,
+                     int outputs,int reduction,float* destination,size_t destination_step,bool inverse) {
+#ifdef MIMIR_DCT_AVX2
+    const auto isa=RuntimeSimd::selectedIsa();
+    if((isa==RuntimeSimd::Isa::AVX2 || isa==RuntimeSimd::Isa::AVX512) && RuntimeSimd::supported(RuntimeSimd::Isa::AVX2)) {
+        dct_line_avx2(source,step,coefficients,alpha,outputs,reduction,destination,destination_step,inverse);return;
+    }
+#endif
+    dct_line_scalar(source,step,coefficients,alpha,outputs,reduction,destination,destination_step,inverse);
+}
+static int dct_workers(size_t rows,size_t columns,size_t reduction) {
+#ifdef _OPENMP
+    if(omp_in_parallel())return 1;
+    const size_t limit=std::numeric_limits<size_t>::max();
+    size_t work=rows>limit/columns?limit:rows*columns;
+    work=work>limit/reduction?limit:work*reduction;
+    return int(std::max(size_t(1),std::min({rows,work/(4*1024*1024),size_t(std::max(1,omp_get_max_threads()))})));
+#else
+    return 1;
+#endif
+}
+static void dct2d_ortho_hwc(const std::vector<float>& in,int w,int h,int c,std::vector<float>& out) {
+    const int W=std::max(1,w),H=std::max(1,h),C=std::max(1,c);
+    const size_t n=size_t(W)*H*C;out.assign(n,0.f);if(in.size()<n)return;
+    const auto& cw=get_dct1d_cache(W);const auto& ch=get_dct1d_cache(H);
+    static thread_local std::vector<float> tmp_row,tmp_col;
+    tmp_row.resize(size_t(W)*H);tmp_col.resize(size_t(W)*H);
+    float* row=tmp_row.data();float* col=tmp_col.data();
+    for(int cc=0;cc<C;++cc) {
+        RuntimeParallel::forEach(H,dct_workers(H,W,W),[&](size_t y) {
+            dct_line(in.data()+y*W*C+cc,C,cw.cos_nk.data(),cw.alpha_k.data(),W,W,row+y*W,1,false);
+        });
+        RuntimeParallel::forEach(W,dct_workers(W,H,H),[&](size_t x) {
+            dct_line(row+x,W,ch.cos_nk.data(),ch.alpha_k.data(),H,H,col+x,W,false);
+        });
+        for(int y=0;y<H;++y)for(int x=0;x<W;++x)out[(size_t(y)*W+x)*C+cc]=col[size_t(y)*W+x];
+    }
+}
+static void idct2d_ortho_hwc(const std::vector<float>& in,int w,int h,int c,std::vector<float>& out) {
+    const int W=std::max(1,w),H=std::max(1,h),C=std::max(1,c);
+    const size_t n=size_t(W)*H*C;out.assign(n,0.f);if(in.size()<n)return;
+    const auto& cw=get_dct1d_cache(W);const auto& ch=get_dct1d_cache(H);
+    static thread_local std::vector<float> tmp_row,tmp_col;
+    tmp_row.resize(size_t(W)*H);tmp_col.resize(size_t(W)*H);
+    float* row=tmp_row.data();float* col=tmp_col.data();
+    for(int cc=0;cc<C;++cc) {
+        for(int y=0;y<H;++y)for(int x=0;x<W;++x)col[size_t(y)*W+x]=in[(size_t(y)*W+x)*C+cc];
+        RuntimeParallel::forEach(W,dct_workers(W,H,H),[&](size_t x) {
+            dct_line(col+x,W,ch.cos_kn.data(),ch.alpha_k.data(),H,H,row+x,W,true);
+        });
+        RuntimeParallel::forEach(H,dct_workers(H,W,W),[&](size_t y) {
+            dct_line(row+y*W,1,cw.cos_kn.data(),cw.alpha_k.data(),W,W,out.data()+y*W*C+cc,C,true);
+        });
     }
 }
 

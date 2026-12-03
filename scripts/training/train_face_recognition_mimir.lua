@@ -28,6 +28,7 @@
 
 local Args = dofile(ROOTWORK.."/scripts/modules/args.lua")
 local opts = Args.parse(arg) or {}
+local TrainingDataset = dofile((ROOTWORK or ".").."/scripts/modules/training_dataset.lua")
 local FS = dofile(ROOTWORK.."/scripts/modules/fs.lua")
 local Ckpt = dofile(ROOTWORK.."/scripts/modules/checkpoint_resume.lua")
 
@@ -174,7 +175,9 @@ if arch ~= "vgg16" and arch ~= "vgg19" then
   error("--arch doit être vgg16 ou vgg19")
 end
 
-local dataset_root = opt_str("dataset-root", "dataset_faces")
+local dataset_selection = TrainingDataset.resolve(opts, {default="dataset_faces",
+  config=type(CONF)=="table" and CONF.dataset or nil,formats={"annotated_images_v1"}})
+local dataset_root = dataset_selection.source
 local out_dir = opt_str("out-dir", "checkpoint/face_id_vgg16")
 local labels_out = opt_str("labels-out", FS.join(out_dir, "labels.txt"))
 
@@ -212,7 +215,7 @@ log(string.format("- labels_out=%s", labels_out))
 log(string.format("- image=%dx%dx%d", image_w, image_h, image_c))
 log(string.format("- epochs=%d lr=%.6g seed=%d", epochs, lr, seed))
 
-local ok_ds, n_or_err = Mimir.Dataset.load(dataset_root, image_w, image_h, 2, true, "dataset_cache.json", 10240, true)
+local ok_ds, n_or_err = TrainingDataset.load(dataset_selection, image_w, image_h, 2, true, "dataset_cache.json", 10240, true)
 assert_ok(ok_ds, n_or_err, "Dataset.load failed")
 local n_items = tonumber(n_or_err) or 0
 if n_items <= 0 then

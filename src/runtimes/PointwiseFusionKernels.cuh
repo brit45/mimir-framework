@@ -69,6 +69,8 @@ __device__ static inline float fusion_derivative(float x,int op,float alpha) {
             const float x3 = x2 * x;
             const float u = c * (x + 0.044715f * x3);
             const float t = tanhf(u);
+            if (t == 1.0f) { d = 1.0f; break; }
+            if (t == -1.0f) { d = 0.0f; break; }
             const float sech2 = 1.0f - t * t;
             const float du = c * (1.0f + 0.134145f * x2);
             d = 0.5f * (1.0f + t) + 0.5f * x * sech2 * du;

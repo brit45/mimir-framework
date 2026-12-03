@@ -8,7 +8,9 @@ pilotage ; ils ne remplacent pas le moteur. Ne pas exécuter le stub Lua avec
 |---|---|---|
 | Lua | `lua/mimir-api.lua` : EmmyLua, signatures, types et documentation | LuaLS, VS Code/VSCodium, Neovim, Emacs, Sublime ; EmmyLua pour JetBrains |
 | JavaScript | `javascript/mimir.d.ts` : namespaces, arguments, primitives, retours bruts | TypeScript Language Service, VS Code/VSCodium, WebStorm, Neovim, Emacs, Sublime |
+| C# | API dynamique découverte à l’exécution ; [contrat et exemples](../docs/03-API-Reference/24-CSharp-API.md) | SDK .NET 8+ ; scripts C# de premier niveau, sans stub statique généré |
 | Rust | `rust/` : crate std-only, `Value`, `Result`, méthodes des namespaces | rust-analyzer, RustRover/IntelliJ Rust, VS Code/VSCodium, Neovim, Emacs |
+| Annotor | `vscode-annotor/` : aperçu d’images, squelettes et annotations dans un onglet | VS Code / VSCodium, [installation locale](vscode-annotor/README.md) |
 | MPK | `vscode-mpk/` : extension, schéma et snippets existants | VS Code/VSCodium |
 
 Les fichiers `.luarc.json`, `.vscode/settings.json` et `jsconfig.json` à la racine
@@ -17,7 +19,76 @@ référencent ces dossiers. Les recommandations VS Code sont dans
 les clés utiles dans `.vscode/` si ce dossier est absent ou ignoré par Git.
 Les paramètres existants de l'utilisateur sont conservés.
 
+## Configuration par `config.sh`
+
+La configuration de compilation prépare aussi les aides IDE (Python 3.9+).
+En lançant `./config.sh` dans un terminal, le tableau propose cinq cases IDE à
+la suite des options de compilation : VS Code/VSCodium, JetBrains, Neovim,
+Emacs et Sublime Text. Utiliser les flèches et Espace pour choisir les
+configurations à préparer. Elles sont toutes présélectionnées par défaut ;
+`--ide` et `--no-ide` règlent cette présélection. Sans `whiptail`, le tableau
+texte propose de saisir la liste des IDE.
+
+Pour préparer uniquement l’espace de travail, sans CMake ni installation :
+
+```sh
+./config.sh --ide-only --ide all
+./config.sh --ide-only --ide vscode,jetbrains --build-dir build-debug
+```
+
+`--ide` accepte `all` (défaut), `none`, ou une liste de `vscode`, `jetbrains`,
+`neovim`, `emacs`, `sublime`. `vscodium`, `clion`, `idea` et `jetbrain` sont
+également acceptés. `--ide none` ou `--no-ide` présélectionne aucun IDE ; sans
+menu interactif, cette étape est désactivée. `--non-interactive` applique
+directement la liste fournie.
+Une configuration de compilation normale active aussi
+`CMAKE_EXPORT_COMPILE_COMMANDS` ; la base C++ est produite par CMake avec les
+[générateurs Makefiles ou Ninja](https://www.jetbrains.com/help/clion/compilation-database.html).
+`--ide-only` référence cette base mais ne la génère pas.
+
+Les réglages JSON/JSONC existants, leurs commentaires et les tâches personnelles
+sont conservés. Une nouvelle exécution complète les clés manquantes et met à jour
+les chemins précédemment générés tant qu’ils n’ont pas été personnalisés.
+Les fichiers texte personnels comme `.clangd` sont conservés avec un message.
+Les configurations locales et leur suivi sont dans `.mimir/ide/`.
+Aucun plugin ni serveur de langage n’est installé automatiquement.
+
+- **VS Code / VSCodium** : ouvrir `Mimir.code-workspace` ou le dossier racine.
+  Les recommandations et tâches « Mímir » sont ajoutées à `.vscode/`.
+- **JetBrains / CLion / IDEA / WebStorm** : les bibliothèques Lua/JavaScript et
+  les configurations d’exécution sont dans `.idea/`. Les modules `.idea/*.iml`
+  existants sont raccordés aux bibliothèques. Installer EmmyLua pour Lua ; si le
+  projet n’a pas de module, rattacher `Mimir Lua` dans Structure du projet.
+  CLion utilise le projet CMake ; attacher `ide/rust/Cargo.toml` dans un IDE Rust.
+  Les tâches communes nécessitent le plugin Shell Script et Python.
+- **Neovim** : charger explicitement `:luafile .mimir/ide/neovim.lua`.
+- **Emacs** : charger explicitement `.mimir/ide/emacs.el` avec `M-x load-file`.
+- **Sublime Text** : ouvrir `Mimir.sublime-project` ; installer LSP et ses clients.
+
+Les configurations partagent les mêmes outils, également utilisables en terminal :
+
+```sh
+python3 scripts/tools/ide_tool.py build
+python3 scripts/tools/ide_tool.py check-api
+python3 scripts/tools/ide_tool.py generate-api
+python3 scripts/tools/ide_tool.py annotor
+python3 scripts/tools/ide_tool.py package-vscode
+python3 scripts/tools/ide_tool.py install-vscode
+```
+
+La génération/vérification utilise le binaire natif compilé (cache CMake puis
+`build/bin` et `bin`), sans exécuter les stubs. Annotor démarre sur
+`http://127.0.0.1:8080` et nécessite PHP ; arrêter avec Ctrl+C.
+L’empaquetage des extensions MPK et Annotor fonctionne hors ligne. Leur
+installation ne se produit que lorsque `install-vscode` est lancé explicitement.
+Les icônes restent configurables séparément dans `vscode-mimir-icons/`.
+
 ## Installer dans un éditeur
+
+Pour JavaScript, [nn.d.ts](javascript/nn.d.ts) décrit `Mimir.nn` et l’alias
+`nn` : modules appelables, couches, construction et export MPK. Le fichier
+généré `mimir.d.ts` le référence ; les API natives `Model.create_from_graph`
+et `Serialization.export_mpk` sont générées depuis le registre commun.
 
 - **VS Code / VSCodium** : ouvrir la racine du dépôt, installer les extensions
   recommandées. LuaLS et JavaScript découvrent les fichiers de configuration ;
@@ -84,3 +155,9 @@ manquantes et génère les déclarations JS, les méthodes Rust et
 `api-manifest.json`. Les champs de configuration extensibles et certains retours
 JS conservent un type ouvert ; les déclarations ne prétendent pas décrire une
 structure plus stricte que l'API native.
+
+Les déclarations JavaScript de sérialisation incluent les formats, dont `onnx`,
+et les champs `SaveOptions` / `LoadOptions` issus des annotations Lua. Le
+manifest et les méthodes Rust sont régénérés depuis le registre natif compilé.
+Les modules Lua applicatifs, comme `pipeline.lua`, ne deviennent pas des modules
+JavaScript/Rust/C# : les bridges partagent l’API C++ de pilotage.

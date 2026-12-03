@@ -128,6 +128,59 @@ int main() {
     TASSERT_TRUE(memory.getCurrentRAM() > baseline);
     portrait.unload(); TASSERT_TRUE(!portrait.text && !portrait.annotation);
     TASSERT_TRUE(memory.getCurrentRAM() == baseline);
+    // Annotor's optional description must not turn valid structured samples
+    // into raw JSON text, drop their metadata, or fall back to a stale .txt.
+    {
+        const auto optional_root=root / "optional_caption";
+        fs::create_directories(optional_root);
+        json rich=a;rich["captions"]["primary"]="";
+        rich["entities"][0]["skeleton"]["points"][0]["role"]="tête";
+        auto& hand=rich["entities"][0]["skeleton"]["points"][1];
+        hand["role"]="saisie";hand["marker"]="hand";
+        hand["direction"]={{"from",{0.4,0.6}},{"to",{0.5,0.65}},{"custom_metadata",{{"keep",true}}}};
+        rich["entities"][0]["skeleton"]["points"].push_back({
+            {"name","head · nez"},{"parent","head"},{"position",{0.2,0.31}},
+            {"role","détail facial"},{"facial_feature","nose"}});
+        const std::string rich_before=rich.dump();
+        TASSERT_TRUE(datasetAnnotationCaption(rich,"photo.ppm").empty());
+        TASSERT_TRUE(parseDatasetAnnotation(rich,"photo.ppm")==rich);
+        TASSERT_TRUE(rich.dump()==rich_before);
+        json legacy_empty={{"image","photo.ppm"},{"captions",{{"primary",""}}}};
+        TASSERT_TRUE(parseDatasetAnnotation(legacy_empty,"photo.ppm")==legacy_empty);
+        auto missing_caption=legacy_empty;missing_caption["captions"].erase("primary");
+        TASSERT_TRUE(rejects(missing_caption,"photo.ppm"));
+        auto nontext_caption=legacy_empty;nontext_caption["captions"]["primary"]=42;
+        TASSERT_TRUE(rejects(nontext_caption,"photo.ppm"));
+        rich["captions"]["primary"]=" \t\n";
+        TASSERT_TRUE(datasetAnnotationCaption(rich,"photo.ppm")==" \t\n");
+        rich["captions"]["primary"]="";
+        writeImage(optional_root / "photo.ppm");writeText(optional_root / "photo.json",rich.dump(2));
+        writeText(optional_root / "photo.txt","Stale caption must not be substituted.");
+        auto empty_items=loadDataset(optional_root.string(),8,4,2);
+        TASSERT_TRUE(empty_items.size()==1 && empty_items.front().countModalities()==2);
+        TASSERT_TRUE(empty_items.front().loadText());
+        TASSERT_TRUE(empty_items.front().text && empty_items.front().text->empty());
+        TASSERT_TRUE(empty_items.front().annotation && *empty_items.front().annotation==rich);
+        empty_items.front().unload();
+        auto asset=[&](const std::string& name){
+            std::ifstream in(optional_root/name,std::ios::binary);
+            std::ostringstream bytes;bytes<<in.rdbuf();
+            return json{{"path",name},{"bytes",bytes.str().size()},{"sha256",sha256(bytes.str())}};
+        };
+        auto image_asset=asset("photo.ppm"),annotation_asset=asset("photo.json");
+        annotation_asset["format"]="mimir_annotation";image_asset["annotation"]=annotation_asset;
+        const json index_document={{"schema","mimir.dataset_index"},{"version",1},{"default_profile","annotations"},
+            {"profiles",{{"annotations",{{"format","annotated_images_v1"},{"splits",{
+                {"train",json::array({image_asset})},{"validation",json::array()},{"test",json::array()}}}}}}}};
+        writeText(optional_root/"dataset.index.json",index_document.dump(2));
+        auto indexed_empty=loadDataset((optional_root/"dataset.index.json").string(),8,4,2);
+        TASSERT_TRUE(indexed_empty.size()==1 && indexed_empty.front().loadText());
+        TASSERT_TRUE(indexed_empty.front().text && indexed_empty.front().text->empty());
+        TASSERT_TRUE(indexed_empty.front().annotation && *indexed_empty.front().annotation==rich);
+        indexed_empty.front().unload();
+        fs::remove_all(optional_root);
+        TASSERT_TRUE(memory.getCurrentRAM()==baseline);
+    }
     TASSERT_TRUE(named(items, "legacy/photo").loadText());
     TASSERT_TRUE(*named(items, "legacy/photo").text == "Description historique.");
     named(items, "legacy/photo").unload();
@@ -170,7 +223,7 @@ int main() {
     TASSERT_TRUE(rejects(invalid,root/"portraits/photo.ppm"));
     invalid = a; invalid["image"] = "another.ppm";
     TASSERT_TRUE(rejects(invalid,root/"portraits/photo.ppm"));
-    invalid = a; invalid["captions"]["primary"] = "  ";
+    invalid = a; invalid["captions"]["primary"] = nullptr;
     TASSERT_TRUE(rejects(invalid,root/"portraits/photo.ppm"));
     writeText(annotation_path, invalid.dump(2));
     bool failed = false;

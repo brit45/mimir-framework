@@ -13,12 +13,12 @@ Suivre le bon ordre d'appels pour éviter les erreurs courantes.
 - [Diagramme d'explication](#diagramme-dexplication)
 - [Vue d'ensemble (ordre recommandé - Moderne)](#vue-densemble-ordre-recommandé---moderne)
 - [1) Récupérer une config (et la surcharger)](#1-récupérer-une-config-et-la-surcharger)
-- [2) Create (structure + construction automatique)](#2-create-structure-construction-automatique)
+- [2) Create (structure + construction automatique)](#2-create-structure--construction-automatique)
 - [Types de layers gérés (table rapide)](#types-de-layers-gérés-table-rapide)
 - [3) Allouer les paramètres (poids)](#3-allouer-les-paramètres-poids)
 - [4) Initialiser OU charger un checkpoint](#4-initialiser-ou-charger-un-checkpoint)
 - [5) Forward (inputs)](#5-forward-inputs)
-- [6) Backward / optimizer (niveau bas)](#6-backward-optimizer-niveau-bas)
+- [6) Backward / optimizer (niveau bas)](#6-backward--optimizer-niveau-bas)
 - [Étapes suivantes](#étapes-suivantes)
 
 ## Diagramme d'explication

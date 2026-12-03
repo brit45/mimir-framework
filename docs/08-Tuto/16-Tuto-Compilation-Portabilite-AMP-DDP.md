@@ -11,11 +11,11 @@ préparé ; elles ne sont pas des commandes de smoketest universelles.
 | Intermédiaire | Choisir un backend Viz et vérifier AMP sans changer le graphe. |
 | Expert | Lancer plusieurs rangs MPI et vérifier la synchronisation effective. |
 
-Les architectures restent des classes C++ dérivées de `Model`, selon le
-[contrat d'architecture](../07-Devs/08-Architecture-Contract.md). La compilation
-active des chemins d'exécution, pas une seconde définition du graphe. Lua et
-JSON configurent les modèles natifs ; MPK est expérimental et n'est pas encore
-pleinement exploitable en production.
+La compilation active les runtimes et fonctionnalités du moteur. Les modèles
+du registre sont définis dans leurs classes C++ ; les graphes composés en JS
+sont construits dans `ScriptedGraphModel`. Dans les deux cas, AMP et DDP
+s’appliquent aux chemins natifs pris en charge, selon le
+[contrat d’architecture](../07-Devs/08-Architecture-Contract.md).
 
 ## 1. Lire les options disponibles
 

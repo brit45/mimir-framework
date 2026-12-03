@@ -4,6 +4,7 @@
 #include "runtimes/ConvolutionND.hpp"
 #include "runtimes/GradientCommit.hpp"
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -33,6 +34,7 @@ json Mimir::tpuLayerDescriptor(const Layer& l) {
     FIELD(stride_d); FIELD(stride_t); FIELD(pad_d); FIELD(pad_t); FIELD(dilation_d); FIELD(dilation_t);
     FIELD(input_spatial_shape); FIELD(kernel_shape); FIELD(stride_shape); FIELD(padding_shape); FIELD(dilation_shape);
     FIELD(groups); FIELD(dilation_w);
+    FIELD(kernel_size); FIELD(stride); FIELD(padding);
     FIELD(kernel_h); FIELD(kernel_w); FIELD(stride_h); FIELD(stride_w); FIELD(pad_h); FIELD(pad_w);
     FIELD(dilation); FIELD(dilation_h); FIELD(eps); FIELD(num_groups); FIELD(affine);
     FIELD(use_bias); FIELD(track_running_stats); FIELD(running_mean); FIELD(running_var);
@@ -61,6 +63,15 @@ json Mimir::tpuLayerDescriptor(const Layer& l) {
     return j;
 }
 namespace {
+bool invalidNormalizationEpsilon(const Layer& layer) {
+    if(std::isfinite(layer.eps) && layer.eps>=0.f)return false;
+    switch(layer.type_enum) {
+        case LayerType::BatchNorm1d:case LayerType::BatchNorm2d:
+        case LayerType::LayerNorm:case LayerType::RMSNorm:
+        case LayerType::GroupNorm:case LayerType::InstanceNorm2d:return true;
+        default:return false;
+    }
+}
 #if defined(__linux__) || defined(__APPLE__)
 bool transfer(int fd, void* data, size_t size, bool writing) {
     auto* bytes = static_cast<char*>(data);
@@ -97,16 +108,25 @@ void TpuRuntime::closeWorker() {
 void TpuRuntime::shutdown() { std::lock_guard<std::mutex> lock(mutex_); closeWorker(); }
 bool TpuRuntime::exchange(json request, const std::vector<const std::vector<float>*>& arrays,
                           json& response, std::vector<std::vector<float>>& result) {
+    std::vector<ArrayView> views;views.reserve(arrays.size());
+    for(const auto* array:arrays) {
+        if(!array)return false;
+        views.push_back({array->data(),array->size()});
+    }
+    return exchangeViews(std::move(request),views,response,result);
+}
+bool TpuRuntime::exchangeViews(json request,const std::vector<ArrayView>& arrays,
+                               json& response,std::vector<std::vector<float>>& result) {
 #if defined(__linux__) || defined(__APPLE__)
     if (socket_ < 0) return false;
     request["sizes"] = json::array();
-    for (const auto* a : arrays) { if (!a) return false; request["sizes"].push_back(a->size()); }
+    for (const auto& a : arrays) { if (a.size && !a.data) return false; request["sizes"].push_back(a.size); }
     std::string header = request.dump();
     uint32_t size = static_cast<uint32_t>(header.size());
     auto fail = [&]() { last_error_ = "TPU worker transport failed"; closeWorker(); return false; };
     if (!transfer(socket_, &size, sizeof(size), true) || !transfer(socket_, header.data(), header.size(), true)) return fail();
-    for (const auto* a : arrays)
-        if (!transfer(socket_, const_cast<float*>(a->data()), a->size()*sizeof(float), true)) return fail();
+    for (const auto& a : arrays)
+        if (!transfer(socket_, const_cast<float*>(a.data), a.size*sizeof(float), true)) return fail();
     if (!transfer(socket_, &size, sizeof(size), false) || size > 1024*1024) return fail();
     header.resize(size);
     if (!transfer(socket_, header.data(), size, false)) return fail();
@@ -263,6 +283,11 @@ bool TpuRuntime::supportsBackwardLayerType(LayerType t) const { return supportsF
 RuntimeCapabilityLevel TpuRuntime::queryForwardOperationCapability(const Layer& l,
     const std::vector<const std::vector<float>*>& in,bool training) const {
     if(config_.disabled)return RuntimeCapabilityLevel::Unsupported;
+    if(invalidNormalizationEpsilon(l))return RuntimeCapabilityLevel::Unsupported;
+    // The worker implements ordinary MHA. Grouped keys with rotary positions
+    // use a separate CPU contract and must be routed to that implementation.
+    if(l.type_enum==LayerType::MultiHeadAttention && l.num_kv_heads>0 && l.rope_theta>0.f)
+        return RuntimeCapabilityLevel::Unsupported;
     if(l.type_enum==LayerType::Conv3d || l.type_enum==LayerType::Conv4d){
         if(in.size()!=1 || !in[0] || !l.getWeights())return RuntimeCapabilityLevel::Unsupported;
         try{
@@ -274,6 +299,9 @@ RuntimeCapabilityLevel TpuRuntime::queryForwardOperationCapability(const Layer& 
 }
 RuntimeCapabilityLevel TpuRuntime::queryBackwardOperationCapability(const Layer& l,
     const std::vector<const std::vector<float>*>& in,const std::vector<const std::vector<float>*>& go,bool training) const {
+    if(invalidNormalizationEpsilon(l))return RuntimeCapabilityLevel::Unsupported;
+    if(l.type_enum==LayerType::MultiHeadAttention && l.num_kv_heads>0 && l.rope_theta>0.f)
+        return RuntimeCapabilityLevel::Unsupported;
     if(l.type_enum==LayerType::Conv3d || l.type_enum==LayerType::Conv4d){
         if(!runtimeCapabilityIsNative(queryForwardOperationCapability(l,in,training)) || go.size()!=1 || !go[0])return RuntimeCapabilityLevel::Unsupported;
         try{
@@ -290,14 +318,17 @@ bool TpuRuntime::forward(const std::vector<const std::vector<float>*>& inputs,
     if (!initialized_ || !supportsForwardLayerType(l.type_enum) || !runtimeCapabilityIsNative(queryForwardOperationCapability(l,inputs,training))) return false;
     for (auto* p : inputs) if (!p) return false;
     if (l.type_enum != LayerType::Constant && inputs.empty()) return false;
-    std::vector<float> weights;
-    if (l.getWeightsSize()) { if (!l.getWeights()) return false; weights.assign(l.getWeights(), l.getWeights()+l.getWeightsSize()); }
-    auto arrays=inputs; arrays.push_back(&weights);
+    if(l.getWeightsSize() && !l.getWeights())return false;
+    std::vector<ArrayView> arrays;arrays.reserve(inputs.size()+1);
+    for(const auto* input:inputs)arrays.push_back({input->data(),input->size()});
+    // Synchronous transport under mutex_: borrow current parameters rather
+    // than cloning them before sending the exact same bytes to the worker.
+    arrays.push_back({l.getWeights(),l.getWeightsSize()});
     auto descriptor=Mimir::tpuLayerDescriptor(l);
     if(l.type_enum==LayerType::Conv3d || l.type_enum==LayerType::Conv4d)
         descriptor["conv_nd"]["batch"]=RuntimeConvolutionND::checkedGeometry(l,inputs[0]->size()).batch;
     json response; std::vector<std::vector<float>> result;
-    if (!exchange({{"command","forward"},{"layer",descriptor},{"training",training},
+    if (!exchangeViews({{"command","forward"},{"layer",descriptor},{"training",training},
                    {"fused",fused},{"inputs",inputs.size()}},arrays,response,result)) throw std::runtime_error("TPU forward "+l.type+": "+last_error_);
     const size_t count=response.value("outputs",size_t(0));
     if (result.size()!=count+1 || count==0) return false;
@@ -308,7 +339,11 @@ bool TpuRuntime::forwardLayer(const std::vector<const std::vector<float>*>& in,
     std::vector<std::vector<float>>& out,const Layer& l,bool training) { return forward(in,out,l,training,false,nullptr); }
 bool TpuRuntime::forwardLayerWithContext(const std::vector<const std::vector<float>*>& in,
     std::vector<std::vector<float>>& out,const Layer& l,bool training,const RuntimeForwardContext& ctx) {
-    return forward(in,out,l,training && (l.type_enum!=LayerType::Reparameterize || ctx.stochastic_latent),true,ctx.output_mask);
+    if(l.type_enum==LayerType::Reparameterize && !validLatentNoiseScale(ctx.latent_noise_scale))return false;
+    const bool sample=training && (l.type_enum!=LayerType::Reparameterize ||
+        (ctx.stochastic_latent && ctx.latent_noise_scale>0.f));
+    if(!forward(in,out,l,sample,true,ctx.output_mask))return false;
+    return l.type_enum!=LayerType::Reparameterize || applyLatentNoiseScale(in,out,ctx.latent_noise_scale);
 }
 bool TpuRuntime::backwardLayer(const std::vector<const std::vector<float>*>& in,
     const std::vector<const std::vector<float>*>& go,std::vector<std::vector<float>>& gi,Layer& l,bool training) {
@@ -318,20 +353,23 @@ bool TpuRuntime::backwardLayerWithContext(const std::vector<const std::vector<fl
     const std::vector<const std::vector<float>*>& go,std::vector<std::vector<float>>& gi,Layer& l,bool training,const RuntimeBackwardContext& ctx) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!initialized_ || !supportsBackwardLayerType(l.type_enum) || !runtimeCapabilityIsNative(queryBackwardOperationCapability(l,in,go,training))) return false;
-    std::vector<float> weights,mask,empty;
-    if(l.getWeightsSize()) { if(!l.getWeights())return false; weights.assign(l.getWeights(),l.getWeights()+l.getWeightsSize()); }
-    if(ctx.output_mask) for(uint8_t v:*ctx.output_mask)mask.push_back(v?1.f:0.f);
-    auto arrays=in; arrays.push_back(&weights);
-    arrays.insert(arrays.end(),go.begin(),go.end()); arrays.push_back(ctx.output?ctx.output:&empty); arrays.push_back(&mask);
-    for(auto* p:arrays)if(!p)return false;
+    if(l.getWeightsSize() && !l.getWeights())return false;
+    std::vector<float> mask;
+    if(ctx.output_mask) {mask.reserve(ctx.output_mask->size());for(uint8_t v:*ctx.output_mask)mask.push_back(v?1.f:0.f);}
+    std::vector<ArrayView> arrays;arrays.reserve(in.size()+go.size()+3);
+    for(const auto* p:in){if(!p)return false;arrays.push_back({p->data(),p->size()});}
+    arrays.push_back({l.getWeights(),l.getWeightsSize()});
+    for(const auto* p:go){if(!p)return false;arrays.push_back({p->data(),p->size()});}
+    arrays.push_back({ctx.output?ctx.output->data():nullptr,ctx.output?ctx.output->size():0});
+    arrays.push_back({mask.data(),mask.size()});
     auto descriptor=Mimir::tpuLayerDescriptor(l);
     if(l.type_enum==LayerType::Conv3d || l.type_enum==LayerType::Conv4d)
         descriptor["conv_nd"]["batch"]=RuntimeConvolutionND::checkedGeometry(l,in[0]->size()).batch;
     json response; std::vector<std::vector<float>> result;
-    if(!exchange({{"command","backward"},{"layer",descriptor},{"training",training},
+    if(!exchangeViews({{"command","backward"},{"layer",descriptor},{"training",training},
                  {"inputs",in.size()},{"grad_outputs",go.size()}},arrays,response,result))throw std::runtime_error("TPU backward "+l.type+": "+last_error_);
     const size_t count=response.value("grad_inputs",size_t(0));
-    if(result.size()!=count+2 || result[count].size()!=weights.size())return false;
+    if(result.size()!=count+2 || result[count].size()!=l.getWeightsSize())return false;
     auto& gw=result[count];auto& gb=result[count+1];
     if(!RuntimeGradientCommit::finite(result))return false;
     if(!gw.empty() && (l.type_enum!=LayerType::Constant || l.trainable_parameter) &&
@@ -410,6 +448,6 @@ bool TpuRuntime::reconstructionLoss(const RuntimeLossGrad::Request& r,RuntimeLos
     const size_t expected=r.operation==RuntimeLossGrad::Operation::Pool?size_t(std::max(1,r.width/2))*std::max(1,r.height/2)*r.channels:r.count;
     if(result[1].size()!=expected)return false;
     RuntimeLossGrad::LossWithGrad candidate;candidate.loss=result[0][0];candidate.relation_loss=result[2][0];candidate.grad=std::move(result[1]);
-    if(!std::isfinite(candidate.loss) || !std::all_of(candidate.grad.begin(),candidate.grad.end(),[](float x){return std::isfinite(x);}))return false;
+    if(!std::isfinite(candidate.loss) || !RuntimeGradientCommit::finite(candidate.grad))return false;
     out=std::move(candidate);return true;
 }

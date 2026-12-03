@@ -41,6 +41,7 @@ DatasetPrefetcher::Options DatasetPrefetcher::Options::fromEnvironment(int width
 struct DatasetPrefetcher::State {
     struct Source {
         std::string name,text_file,text_inline,annotation_file,image_file,mask_file,audio_file,video_file;
+        std::optional<json> dataset_metadata;
         bool linked=false;
         size_t text_bytes=0;
     };
@@ -80,6 +81,7 @@ struct DatasetPrefetcher::State {
         for(const auto& item:items) {
             Source source;
             source.name=item.name;source.text_file=item.text_file;source.text_inline=item.text_inline;
+            source.dataset_metadata=item.dataset_metadata;
             if(source.text_file.empty() && source.text_inline.empty() && item.text)source.text_inline=*item.text;
             source.annotation_file=item.annotation_file;source.image_file=item.image_file;source.mask_file=item.mask_file;
             source.audio_file=item.audio_file;source.video_file=item.video_file;source.linked=item.is_linked;
@@ -207,6 +209,7 @@ struct DatasetPrefetcher::State {
     void prepare(Slot& slot,const Key& key) {
         auto& sample=slot.sample;const auto& source=sources[key.index];auto& item=sample.item;
         sample.index=key.index;item.name=source.name;item.is_linked=source.linked;
+        item.dataset_metadata=source.dataset_metadata;
         item.text_file=source.text_file;item.text_inline=source.text_inline;item.annotation_file=source.annotation_file;
         item.image_file=source.image_file;item.mask_file=source.mask_file;item.audio_file=source.audio_file;item.video_file=source.video_file;
         item.w=options.width;item.h=options.height;item.img_c=0;

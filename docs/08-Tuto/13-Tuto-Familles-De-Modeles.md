@@ -99,9 +99,18 @@ présenté comme un assistant conversationnel déjà entraîné.
 
 Pour comparer : le [tutoriel causal](12-Tuto-Entrainement-Validation-Reprise-Inference.md)
 apprend à prédire le prochain token puis génère de manière autorégressive.
-`vae_text` reconstruit du texte via un latent et une pénalité KL ; son guide
-documente aussi des objectifs de contenu. Les noms de têtes auxiliaires ne
-constituent pas une mesure de compréhension sémantique.
+`vae_text` reconstruit du texte via un latent et une pénalité KL ; son
+[guide](../02-User-Guide/11-VAEText.md) documente aussi les objectifs de contenu.
+Le script d'entraînement parcourt toutes les fenêtres pour les nouveaux runs,
+avec un cache de tokens sur disque et un curseur de reprise au milieu des
+shards. `--steps-per-epoch N` borne les mises à jour d'une époque sans ramener
+le curseur au début du shard ; zéro parcourt le corpus complet.
+
+Après chargement du checkpoint, `Mimir.Model.forward(prompt, false)` accepte
+un prompt naturel et renvoie les logits de reconstruction. L'option
+`{top_k=5}` ou le script `vae_text_logits.lua --top-k 5` évite de transférer et
+d'exporter le vocabulaire entier à chaque position. Les noms de têtes
+auxiliaires ne constituent pas une mesure de compréhension sémantique.
 
 **Exercice :** dessinez les formes d'entrée et de sortie de chaque famille.
 Expliquez pourquoi des logits `[T,V]` ne sont ni un texte décodé ni les
@@ -133,7 +142,7 @@ doit correspondre au checkpoint à la reprise.
 Pour continuer avec un checkpoint réel, consultez l'aide de l'outil :
 
 ```bash
-./run_mimir.sh --lua scripts/inferences/infer_vae_conv.lua -- --help
+./run_mimir.sh --lua scripts/inferences/infer_vae_conv_generate.lua -- --help
 ```
 
 L'encodage attend une image PPM, le décodage un latent RAW float32 suivant la

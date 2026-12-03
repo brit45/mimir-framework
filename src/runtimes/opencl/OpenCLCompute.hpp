@@ -9,6 +9,7 @@
 #include <vector>
 #include <array>
 #include <mutex>
+#include "runtimes/portable/DeviceSelection.hpp"
 
 #ifdef ENABLE_OPENCL
 #define CL_TARGET_OPENCL_VERSION 300
@@ -27,13 +28,14 @@ public:
     ComputeEngine(const ComputeEngine&) = delete;
     ComputeEngine& operator=(const ComputeEngine&) = delete;
 
-    bool initialize() {
+    bool initialize(int device_index=0) {
         std::lock_guard<std::recursive_mutex> lock(mutex_);
 #ifndef ENABLE_OPENCL
         initialized_ = false;
         return false;
 #else
-        if (initialized_) return true;
+        if (initialized_ && device_index_==device_index) return true;
+        if(initialized_)cleanup();
 
         cl_int err = CL_SUCCESS;
         cl_uint num_platforms = 0;
@@ -48,33 +50,21 @@ public:
             return false;
         }
 
-        // Choix: GPU d'abord, sinon CPU
-        cl_platform_id chosen_platform = nullptr;
-        cl_device_id chosen_device = nullptr;
-        auto pick = [&](cl_device_type t) {
-            for (cl_uint i = 0; i < num_platforms; ++i) {
-                cl_uint dev_count = 0;
-                if (clGetDeviceIDs(platforms[i], t, 0, nullptr, &dev_count) == CL_SUCCESS && dev_count > 0) {
-                    std::vector<cl_device_id> devs(dev_count);
-                    if (clGetDeviceIDs(platforms[i], t, dev_count, devs.data(), nullptr) == CL_SUCCESS) {
-                        chosen_platform = platforms[i];
-                        chosen_device = devs[0];
-                        return true;
-                    }
-                }
-            }
-            return false;
-        };
-        if (!pick(CL_DEVICE_TYPE_GPU)) {
-            (void)pick(CL_DEVICE_TYPE_CPU);
-        }
-
-        if (!chosen_device) {
-            return false;
-        }
-
-        platform_ = chosen_platform;
-        device_ = chosen_device;
+        std::vector<cl_device_id> devices;
+        std::vector<cl_platform_id> device_platforms;
+        for(auto platform:platforms){cl_uint count=0;
+            if(clGetDeviceIDs(platform,CL_DEVICE_TYPE_ALL,0,nullptr,&count)!=CL_SUCCESS || !count)continue;
+            std::vector<cl_device_id> found(count);
+            if(clGetDeviceIDs(platform,CL_DEVICE_TYPE_ALL,count,found.data(),nullptr)!=CL_SUCCESS)continue;
+            for(auto device:found){devices.push_back(device);device_platforms.push_back(platform);}}
+        std::vector<PortableStaging::DeviceCandidate> candidates;
+        for(auto device:devices){cl_device_type type=0;cl_bool available=CL_FALSE;
+            const bool usable=clGetDeviceInfo(device,CL_DEVICE_TYPE,sizeof(type),&type,nullptr)==CL_SUCCESS &&
+                clGetDeviceInfo(device,CL_DEVICE_AVAILABLE,sizeof(available),&available,nullptr)==CL_SUCCESS && available;
+            candidates.push_back({bool(type&CL_DEVICE_TYPE_GPU),usable});}
+        const auto selected=PortableStaging::selectDevice(candidates,device_index);
+        if(!selected)return false;
+        platform_=device_platforms[*selected];device_=devices[*selected];device_index_=device_index;
 
         context_ = clCreateContext(nullptr, 1, &device_, nullptr, nullptr, &err);
         if (err != CL_SUCCESS || !context_) {
@@ -744,6 +734,7 @@ __kernel void binary_forward(
 #endif
 
     bool initialized_ = false;
+    int device_index_ = 0;
 };
 
 } // namespace OpenCLCompute

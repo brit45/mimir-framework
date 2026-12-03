@@ -14,6 +14,10 @@ class ConfigureCliTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             directory=Path(tmp);bin_dir=directory/'bin';bin_dir.mkdir()
             log=directory/'calls.jsonl'
+            project=directory/'project';project.mkdir()
+            for name in ['CMakeLists.txt','scripts/tools/configure_ide_workspace.py','ide/lua/mimir-api.lua','ide/javascript/mimir.d.ts','ide/rust/Cargo.toml']:
+                destination=project/name;destination.parent.mkdir(parents=True,exist_ok=True)
+                destination.write_bytes((ROOT/name).read_bytes())
             tool='''#!/usr/bin/env python3
 import json,os,sys
 from pathlib import Path
@@ -25,8 +29,8 @@ print('mock tool 1.0')
 '''
             for name in ['sudo','apt-get','cmake','c++','lua','pkg-config']:
                 p=bin_dir/name;p.write_text(tool);p.chmod(0o755)
-            environment={**os.environ,'PATH':str(bin_dir)+os.pathsep+os.environ['PATH'],'MIMIR_CONFIG_TEST_CALLS':str(log),'RUSTICL_ENABLE':'','SKIP_SYSTEM_DEPS':'0'}
-            result=subprocess.run(['bash',str(ROOT/'config.sh'),'--gui','NONE','--non-interactive','--build-dir',str(directory/'build'),'--disable','ENABLE_VULKAN','--disable','ENABLE_OPENCL','--disable','ENABLE_FFMPEG',*arguments],env=environment,capture_output=True,text=True)
+            environment={**os.environ,'PATH':str(bin_dir)+os.pathsep+os.environ['PATH'],'WORKROOT':str(project),'MIMIR_CONFIG_TEST_CALLS':str(log),'RUSTICL_ENABLE':'','SKIP_SYSTEM_DEPS':'0'}
+            result=subprocess.run(['bash',str(ROOT/'config.sh'),'--ide','none','--gui','NONE','--non-interactive','--build-dir',str(directory/'build'),'--disable','ENABLE_VULKAN','--disable','ENABLE_OPENCL','--disable','ENABLE_FFMPEG',*arguments],env=environment,capture_output=True,text=True)
             calls=[json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
             return result,calls
 
@@ -36,7 +40,7 @@ print('mock tool 1.0')
         self.assertIn(['apt-get','update'],calls)
         # config.sh installs required and optional dependencies in separate calls.
         install=[item for call in calls if call[:2]==['apt-get','install'] for item in call]
-        for dependency in ['ninja-build','liblua5.3-dev','liblz4-dev']:
+        for dependency in ['ninja-build','liblua5.3-dev','libsqlite3-dev','liblz4-dev']:
             self.assertIn(dependency,install)
         self.assertNotIn('libavcodec-dev',install)
         cmake=next(c for c in calls if c[0]=='cmake' and '-S' in c)
@@ -50,6 +54,13 @@ print('mock tool 1.0')
         cmake=next(c for c in calls if c[0]=='cmake' and '-S' in c)
         for value in ['-DCMAKE_SYSTEM_NAME=Windows','-DCMAKE_TOOLCHAIN_FILE=/directory with spaces/toolchain.cmake','-DCMAKE_BUILD_TYPE=Debug']:
             self.assertIn(value,cmake)
+
+    def test_ide_enables_compilation_database(self):
+        result,calls=self.run_config('--skip-system-deps','--ide','vscode,jetbrains')
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        cmake=next(c for c in calls if c[0]=='cmake' and '-S' in c)
+        self.assertIn('-DCMAKE_EXPORT_COMPILE_COMMANDS=ON',cmake)
+        self.assertIn('[IDE] .vscode/tasks.json',result.stdout)
 
     def test_invalid_selection_exits_before_installation(self):
         for arguments in [('--enable','UNKNOWN_FEATURE'),('--disable',),('--build-type','Invalid'),('--generator',)]:

@@ -69,6 +69,11 @@ void projectionAndEvolution() {
     check(!projectLiveWeightNetwork3D(reset, &next).live_weight_baseline_available, "model reset retained baseline");
     reset = next; ++reset.live_weights.network.layers.front().units;
     check(!projectLiveWeightNetwork3D(reset, &next).live_weight_baseline_available, "schema change retained baseline");
+    reset = next;
+    reset.live_weights.weights.front().kernel_shape = {1,2};
+    reset.live_weights.weights.front().kernel_coordinate = {0,0};
+    check(!projectLiveWeightNetwork3D(reset, &next).live_weight_baseline_available,
+          "kernel-axis schema change retained an incompatible delta baseline");
     reset = next; reset.optimizer_step = 2;
     check(!projectLiveWeightNetwork3D(reset, &next).live_weight_baseline_available, "step rewind retained baseline");
     auto extreme = first;

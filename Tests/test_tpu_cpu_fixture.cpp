@@ -165,11 +165,39 @@ int main(int argc,char** argv) {
         if(t==LayerType::NMS) { Layer limited=l;limited.nms_max_detections=1;emit(limited,x);emit(l,{{},{}}); }
         if(t==LayerType::Conv2d) { Layer dilated=l;dilated.dilation=2;emit(dilated,x); }
         if(t==LayerType::MaxPool2d||t==LayerType::MaxPool1d)emit(l,{std::vector<float>(8,1.f)});
-        if(t==LayerType::GroupNorm) { Layer grouped=l;grouped.num_groups=1;emit(grouped,x); }
+        if(t==LayerType::GroupNorm) {
+            Layer grouped=l;grouped.num_groups=1;emit(grouped,x);
+            emit(grouped,{values(24)}); // Every sample owns separate group statistics.
+            grouped.in_channels=0;grouped.input_height=1;grouped.input_width=2;
+            grouped.params_count=128;emit(grouped,{values(128)});
+        }
+        if(t==LayerType::LayerNorm) {
+            Layer inferred=l;inferred.in_features=0;inferred.params_count=6;emit(inferred,{values(3)});
+            inferred=l;inferred.params_count+=2;emit(inferred,x); // Trailing unused parameters are not the bias view.
+        }
+        if(t==LayerType::Linear||t==LayerType::Conv1d) {
+            Layer trailing=l;trailing.params_count+=2;emit(trailing,x);
+        }
+        if(t==LayerType::SelfAttention||t==LayerType::MultiHeadAttention) {
+            Layer inferred=l;inferred.seq_len=1;inferred.embed_dim=0;inferred.num_heads=1;
+            inferred.params_count=18;emit(inferred,{values(2)});
+        }
+        if(t==LayerType::Conv1d||t==LayerType::DepthwiseConv2d) {
+            Layer scalar=l;scalar.kernel_h=0;scalar.kernel_size=2;scalar.stride=2;scalar.padding=1;
+            scalar.params_count=t==LayerType::Conv1d?15:10;emit(scalar,x);
+        }
+        if(t==LayerType::MaxPool1d||t==LayerType::AvgPool1d) {
+            Layer scalar=l;scalar.kernel_h=0;scalar.kernel_size=3;scalar.stride=2;scalar.padding=1;emit(scalar,x);
+        }
+        if(t==LayerType::MaxPool2d) {
+            Layer rectangular=l;rectangular.kernel_h=1;rectangular.kernel_w=2;
+            rectangular.stride_h=1;rectangular.stride_w=2;rectangular.pad_w=1;emit(rectangular,x);
+        }
         if(t==LayerType::Dropout||t==LayerType::Dropout2d||t==LayerType::AlphaDropout||t==LayerType::Reparameterize) {
             emit(l,x,true);l.dropout_p=1;emit(l,x,true);l.dropout_p=0;emit(l,x,true);
         }
         if(t==LayerType::BatchNorm2d||t==LayerType::BatchNorm1d) {
+            Layer partial=l;partial.params_count=3;emit(partial,x); // No complete beta block is present.
             emit(l,x,true);l.running_mean={.3f,-.2f};l.running_var={.7f,1.2f};emit(l,x);
         }
         if(t==LayerType::Conv2d||t==LayerType::ConvTranspose2d) {

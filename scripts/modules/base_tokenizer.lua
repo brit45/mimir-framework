@@ -47,6 +47,7 @@ end
 ---@param opts? MimirBaseTokenizerOptions
 ---@return boolean ok
 ---@return string? err
+---@return boolean? loaded_existing True only after successfully loading the shared tokenizer.
 function BaseTok.load_base(opts)
   opts = opts or {}
   local path = opts.path or BaseTok.default_path()
@@ -66,12 +67,12 @@ function BaseTok.load_base(opts)
         return false, "Tokenizer.load(base) a échoué: " .. tostring(err)
       end
       log("⚠️  Base tokenizer: load a échoué: " .. tostring(err))
-      return true
+      return true, nil, false
     end
 
     -- Log de confirmation
     log("✓ Base tokenizer chargé: " .. tostring(path) .. " (vocab=" .. tostring(Mimir.Tokenizer.vocab_size()) .. ")")
-    return true
+    return true, nil, true
   end
 
   if require_base then
@@ -95,7 +96,7 @@ function BaseTok.load_base(opts)
   end
 
   log("⚠️  Base tokenizer manquant, fallback tokenizer vierge (vocab=" .. tostring(Mimir.Tokenizer.vocab_size()) .. ")")
-  return true
+  return true, nil, false
 end
 
 function BaseTok.vocab_size()

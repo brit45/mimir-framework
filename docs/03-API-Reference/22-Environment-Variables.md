@@ -10,9 +10,10 @@ limites propres à chaque backend sans recompiler le projet.
 - [Configuration JSON `env`](#configuration-json-env)
 - [2) Configuration par backend (CPU/CUDA/ROCM)](#2-configuration-par-backend-cpucudarocm)
 - [Sélection SIMD CPU](#sélection-simd-cpu)
+- [Accélérations CPU, dtypes et mémoire](#accélérations-cpu-dtypes-et-mémoire)
 - [Sessions TPU et FPGA](#sessions-tpu-et-fpga)
 - [Préchargement des datasets](#préchargement-des-datasets)
-- [3) Vulkan/OpenCL (offload Linear/MatMul + Conv2d/ConvTranspose2d)](#3-vulkanopencl-offload-linearmatmul-conv2dconvtranspose2d)
+- [3) Vulkan/OpenCL (offload Linear/MatMul + Conv2d/ConvTranspose2d)](#3-vulkanopencl-offload-linearmatmul--conv2dconvtranspose2d)
 - [4) Planner et fusion](#4-planner-et-fusion)
 - [4.1) Verbose runtime et cartographie planner](#41-verbose-runtime-et-cartographie-planner)
 - [5) Bridge scripting (injectées par Mímir)](#5-bridge-scripting-injectées-par-mímir)
@@ -73,6 +74,7 @@ plus `omp_set_num_threads()` dans les builds OpenMP.
 | `MIMIR_DISABLE_OPENCL` | bool | `0` | Désactive le backend OpenCL Compute. |
 | `MIMIR_DISABLE_TPU` | bool | `0` | Désactive la session TPU, même si elle a été demandée. |
 | `MIMIR_DISABLE_FPGA` | bool | `0` | Désactive la détection/session FPGA. |
+| `MIMIR_ALLOW_SOFTWARE_GPU` | bool | `0` | Autorise `Model` à retenir les devices Vulkan/OpenCL logiciels dans sa sélection automatique ; destinés aux tests, ils ne prouvent pas une exécution sur GPU physique. |
 
 Notes sur les colonnes allocator (quand `MIMIR_ALLOCATOR_LOG=1`) :
 
@@ -127,7 +129,7 @@ par le CPU et son OS :
 
 | Valeur | Sélection |
 | --- | --- |
-| `auto` ou absence | meilleure variante disponible |
+| `auto` ou absence | variante disponible la plus large au départ ; l'autotune peut comparer des ISA admissibles par opération |
 | `scalar` | calcul scalaire |
 | `sse2` / `sse` | SSE2 |
 | `avx` / `avx256` | AVX, vecteurs de 256 bits |
@@ -140,6 +142,48 @@ non supportée. La sélection est lue une fois ; définissez-la avant le lanceme
 sous-capacités détectées. Un flag SSE3, AVX512BW ou F16C détecté n'implique pas
 un kernel indépendant pour chaque opération du framework.
 
+Avec l'autotune actif, le choix mesuré d'une opération est propagé à ses
+workers sans changer l'ISA des autres opérations. Une demande explicite par
+`MIMIR_CPU_ISA` est prioritaire et désactive ces comparaisons entre ISA.
+L'option CMake existante `ENABLE_SIMD` contrôle la compilation des variantes.
+
+### Accélérations CPU, dtypes et mémoire
+
+| Variable | Valeurs | Défaut | Effet |
+| --- | --- | --- | --- |
+| `MIMIR_CPU_SHA` | `auto`, `scalar`, `sha` | `auto` | SHA-256 SHA-NI si CPU et build compatibles, sinon scalaire. `sha` indisponible est une erreur ; les empreintes sont identiques. Indépendant de l'ISA AVX choisie. |
+| `MIMIR_CPU_LOW_PRECISION` | `auto`, `scalar`, `avx2`, `vnni`, `avx512bf16`, `amx` | `auto` | Sélection des produits natifs I8/BF16/F16 selon dtype, forme, CPU, OS, compilateur et restriction ISA. Ne change pas le dtype du modèle. Un chemin forcé incompatible est refusé. |
+| `MIMIR_CPU_HUGEPAGES` | `auto`, `off`, `advise` | `auto` | `auto` et `advise` conseillent `MADV_HUGEPAGE` sous Linux pour les plages intérieures de 2 Mio des allocations admissibles d'au moins 4 Mio. Aucun changement global, aucune garantie de backing effectif. |
+| `MIMIR_CPU_ZERO` | `auto`, `libc`, `clzero` | `auto` | `auto` garde `memset` libc. `clzero` est un essai explicite, réservé aux CPU AMD compatibles à lignes de cache de 64 octets ; une demande indisponible est refusée. |
+| `MIMIR_CPU_AFFINITY` | `auto`, `none` | `auto` du lanceur | `run_mimir.sh` organise les places physiques avant SMT ; `none` ne fixe pas de placement. Les réglages OpenMP explicites sont conservés. |
+
+Les kernels I8 accumulent exactement en INT64, y compris les valeurs `-128`.
+VNNI concerne I8 ; AVX512-BF16 concerne BF16 ; AMX requiert la variante du
+dtype, les états de tuiles autorisés par l'OS et la permission du processus.
+Les variantes AMX ont été compilées, mais ne sont pas validées matériellement
+sur le Ryzen 5 5500U. BF16/F16 utilisent une accumulation FP32 dont l'ordre
+SIMD/AMX peut modifier l'arrondi ; F16C est une conversion FP16, pas un
+produit matriciel FP16 natif.
+
+Le runtime utilise ces chemins pour `Linear` autocast F16/BF16 et pour le
+produit typé I8. En `auto` sur AVX2, l'expansion directe F16/BF16 est limitée
+aux grandes projections d'une ligne (`m=1`, `n>=1024`, `k>=64`). Les lots
+conservent le produit FP32 packed après arrondi, mesuré plus rapide sur Zen 2.
+Le choix low-precision `scalar` n'y désactive donc pas le SIMD du produit FP32.
+Le mode `scalar` de cette variable concerne uniquement les kernels réduits ;
+utiliser aussi `MIMIR_CPU_ISA=scalar` pour limiter le dispatcher SIMD.
+
+L'API explicite `RuntimeCpuInt4::matmul` accepte uniquement `auto`, `scalar`
+ou `avx2` pour `MIMIR_CPU_LOW_PRECISION`. Elle exige des poids INT4 déjà
+empaquetés et des échelles par ligne ; aucun modèle n'est automatiquement
+quantifié par cette variable.
+
+`bin/mimir_cpu_info --json` expose topologie, CPUID/état OS et sélections.
+`--devices` ajoute l'inventaire Vulkan/OpenCL sans demander ROCm. Une capacité
+annoncée n'est pas une preuve d'exécution de kernel. Aucun flag ne fournit
+actuellement un adaptateur NPU/XDNA, XMX, ACE ou DSA.
+Voir les [chemins et limites CPU](../05-Advanced/01-Performance.md#détection-topologie-et-choix-mesurés).
+
 ### Sessions TPU et FPGA
 
 | Variable | Défaut | Usage |
@@ -150,18 +194,26 @@ un kernel indépendant pour chaque opération du framework.
 | `MIMIR_TPU_PYTHON` | `python3` | Exécutable Python du worker. |
 | `MIMIR_TPU_WORKER` | chemin fourni par le build | Chemin explicite de `src/runtimes/tpu/worker.py`. |
 | `MIMIR_FPGA_IO` | actif si le firmware le permet | La valeur exacte `0` désactive le staging dataset et la conversion/contrôle de checkpoints FPGA. |
+| `MIMIR_FPGA_ALLOW_RGB_LED` | désactivé | La valeur exacte `1` autorise `Mimir.FPGA.set_rgb_led` pour la LED RGB intégrée de l'iCESugar-Pro. Chaque commande a un bail maximal de 5 s. |
+| `MIMIR_FPGA_ALLOW_GPIO` | désactivé | La valeur exacte `1` autorise `Mimir.FPGA.write_gpio` sur les 98 signaux logiques du brochage officiel P2–P6. Sorties LVCMOS33 0/1 uniquement, bail de 1 à 5 s et retour en haute impédance à l'expiration. |
 | `MIMIR_FPGA_DEVICE` | tty détecté | Remplacement du chemin tty pour un périphérique identifié par la détection. |
 | `MIMIR_FPGA_SYSFS_ROOT` | `/sys/bus/usb/devices` | Racine sysfs utilisée par la détection FPGA. |
 
 La session TPU actuelle utilise un worker POSIX et les dépendances JAX adaptées.
-FPGA fournit un chemin d'I/O et de diagnostics selon le firmware ; ses couches
-neuronales restent sur CPU/GPU. Ces variables ne constituent pas une preuve
-d'exécution matérielle. `Model.hardware_caps()` expose les états des sessions.
+FPGA fournit un chemin d'I/O, de diagnostics et un contrôle hôte borné de la
+LED RGB intégrée et des GPIO numériques P2–P6 selon le firmware ; ses couches
+neuronales restent sur CPU/GPU. Les sorties LED et GPIO sont refusées par défaut;
+les GPIO restent limitées aux signaux du brochage, au niveau 3,3 V et à un bail
+de cinq secondes au plus. P1 ne présente aucun signal GPIO dans le brochage
+officiel. Les broches d'alimentation 3,3 V/5 V et GND ne sont jamais adressables.
+Ces variables ne constituent pas une preuve d'exécution matérielle.
+`Model.hardware_caps()` expose les états des sessions.
 
 ## 3) Vulkan/OpenCL (offload Linear/MatMul + Conv2d/ConvTranspose2d)
 
 | Variable | Type | Défaut | Effet |
 | --- | --- | --- | --- |
+| `MIMIR_GPU_SHARED_MEMORY` | `auto` ou `off` | `auto` | Autorise le staging Vulkan par segments directement dans l'arène cohérente mappée sur device intégré admissible ; évite l'arène hôte intermédiaire, sans résidence complète entre couches. OpenCL garde son staging actuel. |
 | `MIMIR_VULKAN_LINEAR` | bool | `1` | Active offload `Linear` (et gating MatMul/BatchMatMul du runtime) vers Vulkan. |
 | `MIMIR_VULKAN_LINEAR_MIN_OPS` | int | `0` | Seuil minimal d'opérations pour Vulkan `Linear`/MatMul. |
 | `MIMIR_VULKAN_CONV` | bool | `1` | Active offload `Conv2d` et `ConvTranspose2d` vers Vulkan. |
@@ -192,10 +244,19 @@ Notes Vulkan SPIR-V:
 | `MIMIR_DATASET_PREFETCH` | entier | `8` natif ; `10` via `run_mimir.sh` | Nombre fixe d'échantillons anticipés, entre 0 et 256, plus l'échantillon en cours. `0` conserve le chargement synchrone. |
 | `MIMIR_DATASET_PREFETCH_BYTES` | octets | `67108864` | Budget de la file de préparation native. `0` désactive l'anticipation. Un élément demandé trop grand peut être préparé seul, sous les contrôles RAM du dataset. |
 
-Ces réglages sont lus à la création du lecteur lazy. Les scripts et les bridges
+Ces réglages sont lus à la création du lecteur lazy. Le lanceur actuel force
+`MIMIR_DATASET_PREFETCH=10` : une valeur différente exportée dans le shell est
+écrasée. Pour désactiver cette anticipation avec ce lanceur, utiliser
+`MIMIR_DATASET_PREFETCH_BYTES=0`, dont la valeur est conservée. Les scripts et les bridges
 peuvent fournir l'ordre mélangé via `Mimir.Dataset.prefetch(indices)` ; les
 boucles natives le fournissent automatiquement. Voir [l'API Dataset](13-Dataset.md#préchargement-en-arrière-plan)
 pour les compteurs, les durées de vie et les limites de l'anticipation.
+
+VAEText en mode `all` utilise un cache de tokens sur disque lu par blocs,
+réglé par `--text-token-cache-dir` et `--text-token-cache-block-bytes`.
+`MIMIR_DATASET_PREFETCH_BYTES` ne borne pas ce cache et ne modifie pas ses
+blocs. La file ci-dessus reste utilisée par son parcours historique `sample`.
+Voir le [guide VAEText](../02-User-Guide/11-VAEText.md#parcours-complet-et-cache-de-tokens).
 
 ## 4) Planner et fusion
 
@@ -214,6 +275,7 @@ séparément pour permettre des comparaisons reproductibles.
 | `MIMIR_PLANNER_COST_MODEL` | bool | `1` | Autorise le mode `cost` ; avec `0`, une demande `cost` est traitée comme `legacy`. N’arrête pas l’autotuning des opérations. |
 | `MIMIR_PLANNER_BUFFER_REUSE` | bool | `1` en mode `cost`, sinon `0` | Autorise la réutilisation de buffers lorsque le chemin runtime peut appliquer le plan. |
 | `MIMIR_RUNTIME_AUTOTUNE` | bool | `1` | Mesure les choix d’exécution natifs et les fusions rejouables. Peut comparer plusieurs configurations CPU même avec un seul backend. La valeur exacte `0` désactive les mesures. |
+| `MIMIR_RUNTIME_AUTOTUNE_PER_PASS` | entier ou `full` | `1` | Budget de nouvelles signatures mesurées par passage d'entraînement `Model` : entier positif, `0` pour différer les nouvelles sondes, `-1` ou `full` pour une calibration exhaustive dès le premier passage. Les routes en cache restent utilisables. |
 | `MIMIR_PLANNER_AUTOTUNE` | bool | `1` | Ancien réglage lu uniquement si `MIMIR_RUNTIME_AUTOTUNE` est absent. Même convention de désactivation par `0`. |
 | `MIMIR_PLANNER_CALIBRATION_MAX_BYTES` | octets | mémoire disponible | Plafond explicite des temporaires de calibration, aussi soumis à la mémoire disponible et au `MemoryGuard`. `0` interdit une nouvelle mesure nécessitant des copies. |
 | `MIMIR_PLANNER_SCRATCH_BYTES` | octets | cache L2 détecté | Budget de tuilage de la convolution pointwise CPU, également limité par le `MemoryGuard`. |
@@ -226,12 +288,22 @@ fournies dans son environnement :
 
 | Variable | Défaut du lanceur |
 | --- | --- |
-| `MIMIR_PLANNER_MODE` | `static` |
-| `MIMIR_PLANNER_COST_MODEL` | `0` |
+| `MIMIR_PLANNER_MODE` | `cost` |
+| `MIMIR_PLANNER_COST_MODEL` | `1` |
 | `MIMIR_PLANNER_FUSION`, `MIMIR_ENABLE_FUSION_TRAIN` | `1` |
-| `MIMIR_RUNTIME_AUTOTUNE`, `MIMIR_PLANNER_BUFFER_REUSE` | `1` |
-| `MIMIR_PLANNER_DUMP` | `1` |
+| `MIMIR_PLANNER_BUFFER_REUSE` | `1` |
+| `MIMIR_RUNTIME_AUTOTUNE` | `1` |
+| `MIMIR_PLANNER_DUMP` | `0` |
 | `MIMIR_PLANNER_JSON` | `.mimir-spill/execution-plan.json` |
+
+Quand l'autotune est activé, le budget par défaut évite les nouvelles sondes
+pendant le premier forward/backward d'entraînement et le premier update d'un
+optimiseur neuf, puis autorise une signature froide par passage. Les modèles
+imbriqués partagent le budget parent. La parité et les mesures restent
+nécessaires avant de publier une nouvelle décision ; la durée d'une mesure
+individuelle n'est pas plafonnée par ce compteur. L'API de routage directe hors
+`Model` garde sa calibration complète, comme la configuration de benchmarks
+qui fixe explicitement `MIMIR_RUNTIME_AUTOTUNE_PER_PASS=-1`.
 
 Le lanceur renseigne donc `MIMIR_RUNTIME_AUTOTUNE` et `MIMIR_PLANNER_FUSION`
 même si seuls les anciens noms ont été exportés. Avec ce lanceur, utiliser les
@@ -309,6 +381,9 @@ export MIMIR_RUNTIME_TRACE=1
 | Variable | Type | Défaut | Utilisation |
 | --- | --- | --- | --- |
 | `TMPDIR` | path | `/tmp` | Emplacement des fichiers temporaires bridge (dont cache `mimir_bridge_arch_cache.json`). |
+| `OMP_NUM_THREADS` | entier | CPU logiques autorisés / rangs MPI via le lanceur | Plafond OpenMP ; le routeur peut mesurer des équipes plus petites selon forme et topologie. |
+| `OMP_PLACES`, `OMP_PROC_BIND`, `GOMP_CPU_AFFINITY` | placement OpenMP | placement physique avant SMT, `close`, via le lanceur | Les valeurs explicites sont conservées ; pas d'affinité ajoutée automatiquement avec plusieurs rangs MPI. |
+| `OMP_WAIT_POLICY` | `active` ou `passive` | `passive` via le lanceur | Attente entre régions OpenMP. `active` est un choix à mesurer pour un run CPU ; peut consommer davantage pendant les attentes. |
 
 ## 7) Variables utilisées côté scripts Lua (`scripts/`)
 
@@ -370,6 +445,9 @@ mémoire et ne lit aucun dataset.
 
 - `src/runtimes/AbstractRuntime.cpp`
 - `src/runtimes/cpu/SimdDispatch.cpp`
+- `src/runtimes/cpu/CpuHardware.cpp`, `CpuMemory.hpp`, `CpuLowPrecision.cpp`, `CpuInt4.cpp`
+- `src/runtimes/cpu/CpuInfo.cpp`, `src/Sha256.cpp`
+- `src/Planning/CpuTopology.hpp`, `src/runtimes/portable/PortableDevice.cpp`
 - `src/runtimes/tpu/TpuRuntime.cpp`
 - `src/runtimes/fpga/FpgaSession.cpp`, `src/runtimes/fpga/FpgaIo.cpp`
 - `src/Model.cpp`

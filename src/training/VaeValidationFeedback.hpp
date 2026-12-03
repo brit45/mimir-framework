@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 
 class VaeValidationFeedback {
 public:
@@ -47,6 +48,12 @@ public:
         bool kl_changed = false;
         bool rewarded = false;
         bool penalized = false;
+    };
+
+    struct State {
+        float lr_scale = 1.0f;
+        float kl_beta = 0.0f;
+        float best_reconstruction = std::numeric_limits<float>::quiet_NaN();
     };
 
     explicit VaeValidationFeedback(Config config)
@@ -126,6 +133,21 @@ public:
 
     float lrScale() const { return lr_scale_; }
     float klBeta() const { return kl_beta_; }
+    State state() const { return {lr_scale_, kl_beta_, best_reconstruction_}; }
+    const Config& config() const { return config_; }
+    void restore(const State& state) {
+        if (!std::isfinite(state.lr_scale) || state.lr_scale < 0.0f ||
+            ((state.lr_scale < config_.lr_scale_min || state.lr_scale > config_.lr_scale_max) && state.lr_scale != 1.0f) ||
+            !std::isfinite(state.kl_beta) || state.kl_beta < 0.0f ||
+            ((state.kl_beta < config_.kl_beta_min || state.kl_beta > config_.kl_beta_max) && state.kl_beta != config_.initial_kl_beta) ||
+            (!std::isnan(state.best_reconstruction) &&
+             (!std::isfinite(state.best_reconstruction) || state.best_reconstruction < 0.0f))) {
+            throw std::invalid_argument("Invalid VAE validation feedback checkpoint state");
+        }
+        lr_scale_ = state.lr_scale;
+        kl_beta_ = state.kl_beta;
+        best_reconstruction_ = state.best_reconstruction;
+    }
 
 private:
     static Config sanitize(Config config) {

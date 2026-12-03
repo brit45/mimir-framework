@@ -37,6 +37,7 @@
 namespace RuntimeSimd {
 namespace {
 std::atomic<int> requested{-1};
+thread_local int scoped_isa=-1;
 Features detect() {
     Features f;
 #ifdef MIMIR_SIMD_X86
@@ -130,11 +131,22 @@ template<bool Fused>void axpyScalar(float* c,const float* a,float scale,std::siz
 }
 
 #ifdef MIMIR_SIMD_MULTIVERSION
-// Three independent vector accumulators hide arithmetic latency while each
+// Six independent vector accumulators hide arithmetic latency while each
 // output retains exactly the scalar reduction order, including short tails.
 #define MIMIR_DEFINE_ROWS(NAME,TARGET,VEC,WIDTH,ZERO,SET,LOAD,STORE,ADD,MUL,FMADD,FUSED) \
 MIMIR_SIMD_TARGET(TARGET) void NAME(float* c,const float* a,const float* b,std::size_t n,std::size_t k,std::size_t aStep,std::size_t bStep,bool accumulate,bool resume) { \
     std::size_t j=0; \
+    for(;j+6*WIDTH<=n;j+=6*WIDTH) { \
+        VEC s0=resume?LOAD(c+j):ZERO(),s1=resume?LOAD(c+j+WIDTH):ZERO(),s2=resume?LOAD(c+j+2*WIDTH):ZERO(); \
+        VEC s3=resume?LOAD(c+j+3*WIDTH):ZERO(),s4=resume?LOAD(c+j+4*WIDTH):ZERO(),s5=resume?LOAD(c+j+5*WIDTH):ZERO(); \
+        for(std::size_t r=0;r<k;++r) {const VEC v=SET(a[r*aStep]);const float* br=b+r*bStep+j; \
+            s0=FMADD(v,LOAD(br),s0);s1=FMADD(v,LOAD(br+WIDTH),s1);s2=FMADD(v,LOAD(br+2*WIDTH),s2); \
+            s3=FMADD(v,LOAD(br+3*WIDTH),s3);s4=FMADD(v,LOAD(br+4*WIDTH),s4);s5=FMADD(v,LOAD(br+5*WIDTH),s5);} \
+        if(accumulate){s0=ADD(LOAD(c+j),s0);s1=ADD(LOAD(c+j+WIDTH),s1);s2=ADD(LOAD(c+j+2*WIDTH),s2); \
+            s3=ADD(LOAD(c+j+3*WIDTH),s3);s4=ADD(LOAD(c+j+4*WIDTH),s4);s5=ADD(LOAD(c+j+5*WIDTH),s5);} \
+        STORE(c+j,s0);STORE(c+j+WIDTH,s1);STORE(c+j+2*WIDTH,s2); \
+        STORE(c+j+3*WIDTH,s3);STORE(c+j+4*WIDTH,s4);STORE(c+j+5*WIDTH,s5); \
+    } \
     for(;j+3*WIDTH<=n;j+=3*WIDTH) { \
         VEC x=resume?LOAD(c+j):ZERO(),y=resume?LOAD(c+j+WIDTH):ZERO(),z=resume?LOAD(c+j+2*WIDTH):ZERO(); \
         for(std::size_t r=0;r<k;++r) {const VEC v=SET(a[r*aStep]); const float* br=b+r*bStep+j; \
@@ -210,8 +222,13 @@ template<class Fn>void forRows(std::size_t rows,int workers,const Fn& fn) {
 #ifdef _OPENMP
     workers=std::max(1,std::min(workers,int(std::min(rows,std::size_t(0x7fffffff)))));
     if(workers>1 && !omp_in_parallel()) {
-        #pragma omp parallel for num_threads(workers) schedule(static)
-        for(std::size_t r=0;r<rows;++r)fn(r);
+        const auto isa=selectedIsa();
+        #pragma omp parallel num_threads(workers)
+        {
+            IsaScope isa_scope(isa);
+            #pragma omp for schedule(static)
+            for(std::size_t r=0;r<rows;++r)fn(r);
+        }
         return;
     }
 #else
@@ -326,11 +343,37 @@ const char* isaName(Isa isa) {
         case Isa::AVX:return "avx256";case Isa::AVX2:return "avx2";case Isa::AVX512:return "avx512f";}
     return "unknown";
 }
+namespace {
+struct Environment {Isa isa;bool fixed;};
+const Environment& environment() {
+    static const Environment value=[] {
+        const char* setting=std::getenv("MIMIR_CPU_ISA");
+        return Environment{environmentSelection(),setting && *setting && std::strcmp(setting,"auto")!=0};
+    }();return value;
+}
+}
 Isa selectedIsa() {
     const int explicitIsa=requested.load(std::memory_order_relaxed);
     if(explicitIsa>=0)return Isa(explicitIsa);
-    static const Isa environment=environmentSelection();
-    return environment;
+    const auto& setting=environment();
+    if(setting.fixed)return setting.isa;
+    return scoped_isa>=0?Isa(scoped_isa):setting.isa;
+}
+IsaScope::IsaScope(Isa isa):previous_(scoped_isa) {
+    if(!supported(isa))throw std::invalid_argument("Unsupported scoped CPU ISA");
+    scoped_isa=int(isa);
+}
+IsaScope::~IsaScope(){scoped_isa=previous_;}
+bool selectionIsFixed(){return requested.load(std::memory_order_relaxed)>=0 || environment().fixed || scoped_isa>=0;}
+std::vector<Isa> calibrationCandidates(){
+    const auto selected=selectedIsa();
+    if(selectionIsFixed())return {selected};
+    std::vector<Isa> choices{selected};
+    if(supported(Isa::AVX512) && supported(Isa::AVX2) && selected!=Isa::AVX2)choices.push_back(Isa::AVX2);
+    // A narrow-vector baseline is useful for small memory/pointwise kernels;
+    // precision remains unchanged and every candidate must pass exact parity.
+    if(supported(Isa::SSE2) && selected!=Isa::SSE2)choices.push_back(Isa::SSE2);
+    return choices;
 }
 bool requestIsa(Isa isa) {if(!supported(isa))return false;requested.store(int(isa),std::memory_order_relaxed);return true;}
 void clearIsaRequest(){requested.store(-1,std::memory_order_relaxed);}
@@ -405,7 +448,7 @@ void mul(float* c,const float* a,const float* b,std::size_t n) {
 #endif
     if(n)fn(c,a,b,n);
 }
-void axpy(float* c,const float* a,float scale,std::size_t n,bool fused) {
+AxpyKernel preparedAxpy(bool fused) {
     Axpy fn=fused?axpyScalar<true>:axpyScalar<false>;
 #ifdef MIMIR_SIMD_MULTIVERSION
     const Isa isa=selectedIsa();
@@ -416,14 +459,32 @@ void axpy(float* c,const float* a,float scale,std::size_t n,bool fused) {
         switch(isa){case Isa::AVX512:fn=axpyAvx512;break;case Isa::AVX:case Isa::AVX2:fn=axpyAvx;break;case Isa::SSE2:fn=axpySse;break;default:break;}
     }
 #endif
-    if(n)fn(c,a,scale,n);
+    return fn;
+}
+void axpy(float* c,const float* a,float scale,std::size_t n,bool fused) {
+    if(n)preparedAxpy(fused)(c,a,scale,n);
+}
+
+#ifdef MIMIR_SIMD_MULTIVERSION
+MIMIR_SIMD_TARGET("avx,fma")
+static float dotFmaContinue(const float* a,const float* b,size_t n,float result,size_t as,size_t bs) {
+    for(size_t i=0;i<n;++i)result=std::fma(a[i*as],b[i*bs],result);
+    return result;
+}
+#endif
+float dotContinue(const float* a,const float* b,size_t n,float result,size_t as,size_t bs,bool fused) {
+#ifdef MIMIR_SIMD_MULTIVERSION
+    if(fused) {
+        const auto isa=selectedIsa();
+        if((isa==Isa::AVX || isa==Isa::AVX2 || isa==Isa::AVX512) && features().fma)
+            return dotFmaContinue(a,b,n,result,as,bs);
+    }
+#endif
+    for(size_t i=0;i<n;++i){if(fused)result=std::fma(a[i*as],b[i*bs],result);else result+=a[i*as]*b[i*bs];}
+    return result;
 }
 float dot(const float* a,const float* b,std::size_t n,bool fused) {
-    float result=0;
-    // An independent-output SIMD transform is not available for a single dot;
-    // preserve the reduction order rather than changing the numerical result.
-    for(std::size_t i=0;i<n;++i){if(fused)result=std::fma(a[i],b[i],result);else result+=a[i]*b[i];}
-    return result;
+    return dotContinue(a,b,n,0.f,1,1,fused);
 }
 
 namespace {

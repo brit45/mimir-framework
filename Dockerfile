@@ -12,6 +12,7 @@ RUN apk add --no-cache \
         ninja-is-really-ninja \
         pkgconf \
         lua5.3-dev \
+        sqlite-dev \
         lz4-dev \
         ffmpeg-dev
 
@@ -54,6 +55,7 @@ RUN apk add --no-cache \
         libgomp \
         libstdc++ \
         lua5.3-libs \
+        sqlite-libs \
         lz4-libs \
     && addgroup -S -g 10001 mimir \
     && adduser -S -D -H -u 10001 -G mimir mimir

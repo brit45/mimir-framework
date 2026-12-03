@@ -8,6 +8,15 @@ Cette page contient une étude matérielle et des propositions d'accélération,
 buffering de dataset, les conversions F32/F16/BF16 et le contrôleur de
 checkpoints (CRC32 et nombre d'octets). `MIMIR_DISABLE_FPGA=1` désactive cette
 session ; `MIMIR_FPGA_IO=0` permet de laisser les transferts I/O à l'hôte.
+Le script Lua peut commander la LED RGB intégrée avec
+`Mimir.FPGA.set_rgb_led(color, lease_seconds)` lorsque
+`MIMIR_FPGA_ALLOW_RGB_LED=1`. Les seules couleurs sont une liste fixe et chaque
+activation expire après cinq secondes au plus. La carte d'extension officielle
+P1–P6 est maintenant prise en charge pour les entrées numériques et les sorties
+LVCMOS33 bornées via `Mimir.FPGA.read_gpio`, `set_gpio_input` et `write_gpio`.
+Les sorties exigent `MIMIR_FPGA_ALLOW_GPIO=1`, sont coupées après cinq secondes
+et reviennent en haute impédance. Le brochage officiel ne présente pas de GPIO
+sur P1; les rails d'alimentation ne sont pas exposés comme broches.
 
 Le FPGA n'est pas enregistré comme candidat neuronal dans `RuntimeRouter` :
 `linearForward`, `forwardLayer` et les votes de types retournent `false`.

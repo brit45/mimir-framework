@@ -1,0 +1,8 @@
+add_executable(mimir_arcade main.cpp)
+target_compile_features(mimir_arcade PRIVATE cxx_std_17)
+target_link_libraries(mimir_arcade PRIVATE mimir_core SFML::Graphics SFML::Window SFML::System)
+if(WIN32)
+    target_link_libraries(mimir_arcade PRIVATE ws2_32)
+endif()
+target_compile_definitions(mimir_arcade PRIVATE MIMIR_ARCADE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+set_target_properties(mimir_arcade PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

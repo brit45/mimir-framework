@@ -1,3 +1,4 @@
+#include "runtimes/cuda/CudaHybridAttentionOps.cuh"
 #include "runtimes/GpuPointwiseFusion.hpp"
 #include "runtimes/optimizers/RocmOptimizer.hpp"
 #include "runtimes/rocm/RocmRuntime.hpp"
@@ -464,6 +465,14 @@ bool RocmRuntime::supportsBackwardLayerType(const LayerType type) const {
 }
 
 RuntimeCapabilityLevel RocmRuntime::queryForwardCapability(const LayerType type) const {
+    if(RuntimeHybridAttention::supported(type)){
+#if defined(ENABLE_ROCM) && defined(__HIPCC__)
+        return config_.disabled?RuntimeCapabilityLevel::Unsupported:RuntimeCapabilityLevel::Native;
+#else
+        return RuntimeCapabilityLevel::Unsupported;
+#endif
+    }
+
     if (!supportsForwardLayerType(type)) return RuntimeCapabilityLevel::Unsupported;
 #if defined(ENABLE_ROCM) && defined(__HIPCC__)
     if(CudaOperationGeometry::convolutionNDType(type))return RuntimeCapabilityLevel::Native;
@@ -478,6 +487,14 @@ RuntimeCapabilityLevel RocmRuntime::queryForwardCapability(const LayerType type)
 }
 
 RuntimeCapabilityLevel RocmRuntime::queryBackwardCapability(const LayerType type) const {
+    if(RuntimeHybridAttention::supported(type)){
+#if defined(ENABLE_ROCM) && defined(__HIPCC__)
+        return config_.disabled?RuntimeCapabilityLevel::Unsupported:RuntimeCapabilityLevel::Native;
+#else
+        return RuntimeCapabilityLevel::Unsupported;
+#endif
+    }
+
     if (!supportsBackwardLayerType(type)) return RuntimeCapabilityLevel::Unsupported;
 #if defined(ENABLE_ROCM) && defined(__HIPCC__)
     if(CudaOperationGeometry::convolutionNDType(type))return RuntimeCapabilityLevel::Native;
@@ -493,6 +510,10 @@ RuntimeCapabilityLevel RocmRuntime::queryForwardOperationCapability(
     const std::vector<const std::vector<float>*>& inputs,
     bool training
 ) const {
+    if(RuntimeHybridAttention::supported(layer.type_enum))return !config_.disabled && config_.attention_enabled &&
+        runtimeCapabilityIsNative(queryForwardCapability(layer.type_enum)) && RuntimeHybridGpu::fits(layer,inputs,false)
+        ?RuntimeCapabilityLevel::Native:RuntimeCapabilityLevel::Unsupported;
+
     if(CudaOperationGeometry::convolutionNDType(layer.type_enum)){
         CudaOperationGeometry::ConvND g;
         return !config_.disabled && inputs.size()==1 && inputs[0] && config_.conv_enabled &&
@@ -507,6 +528,10 @@ RuntimeCapabilityLevel RocmRuntime::queryForwardOperationCapability(
 RuntimeCapabilityLevel RocmRuntime::queryBackwardOperationCapability(
     const Layer& layer,const std::vector<const std::vector<float>*>& inputs,
     const std::vector<const std::vector<float>*>& grad_outputs,bool training) const {
+    if(RuntimeHybridAttention::supported(layer.type_enum))return grad_outputs.size()==1 && grad_outputs[0] &&
+        runtimeCapabilityIsNative(queryForwardOperationCapability(layer,inputs,training)) && RuntimeHybridGpu::fits(layer,inputs,true) &&
+        grad_outputs[0]->size()==inputs[0]->size()?RuntimeCapabilityLevel::Native:RuntimeCapabilityLevel::Unsupported;
+
     if(CudaOperationGeometry::convolutionNDType(layer.type_enum)){
         CudaOperationGeometry::ConvND g;
         return grad_outputs.size()==1 && grad_outputs[0] &&
@@ -627,6 +652,14 @@ bool RocmRuntime::forwardLayer(
     if (!isInitialized()) return false;
     if (config_.disabled) return false;
     if (!supportsForwardLayerType(layer.type_enum)) return false;
+#if defined(ENABLE_ROCM) && defined(__HIPCC__)
+    if(RuntimeHybridAttention::supported(layer.type_enum)){
+        if(!runtimeCapabilityIsNative(queryForwardOperationCapability(layer,inputs,training)))return false;
+        RuntimeHybridGpu::HipDriver driver(config_.device_index);std::vector<float> y;
+        if(!RuntimeHybridGpu::execute(driver,layer,*inputs[0],y))return false;
+        outputs={std::move(y)};return true;
+    }
+#endif
 
     if(!runtimeCapabilityIsNative(queryForwardOperationCapability(layer,inputs,training)))return false;
 #if defined(ENABLE_ROCM) && defined(__HIPCC__)
@@ -1083,7 +1116,7 @@ bool RocmRuntime::forwardLayer(
                 if (layer.causal) {
                     for (int i = 0; i < seq; ++i) {
                         float* row = &sc_h[i * seq];
-                        for (int j = i+1; j < seq; ++j) row[j] = -1e9f;
+                        for (int j = i+1; j < seq; ++j) row[j] = -INFINITY;
                     }
                 }
                 softmax_rows(sc_h.data(), seq, seq);
@@ -1294,6 +1327,15 @@ bool RocmRuntime::backwardLayer(
     if (!isInitialized()) return false;
     if (config_.disabled) return false;
     if (!supportsBackwardLayerType(layer.type_enum)) return false;
+#if defined(ENABLE_ROCM) && defined(__HIPCC__)
+    if(RuntimeHybridAttention::supported(layer.type_enum)){
+        if(!runtimeCapabilityIsNative(queryBackwardOperationCapability(layer,inputs,grad_outputs,training)))return false;
+        RuntimeHybridGpu::HipDriver driver(config_.device_index);std::vector<float> y,dx,dw;
+        if(!RuntimeHybridGpu::execute(driver,layer,*inputs[0],y,grad_outputs[0],&dx,&dw) ||
+           !RuntimeGradientCommit::parameters(layer,dw,{}))return false;
+        grad_inputs={std::move(dx)};return true;
+    }
+#endif
 
     if(!runtimeCapabilityIsNative(queryBackwardOperationCapability(layer,inputs,grad_outputs,training)))return false;
 #if defined(ENABLE_ROCM) && defined(__HIPCC__)

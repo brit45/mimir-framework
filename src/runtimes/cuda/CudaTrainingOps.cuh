@@ -81,8 +81,11 @@ inline bool reparameterize(const std::vector<const std::vector<float>*>& in,std:
     if(dy){if(!grad.alloc(n) || !grad.upload(dy->data(),n) || !b.alloc(n))return false;
         if(in.size()>2 && in[2] && in[2]->size()==n && (!noise.alloc(n) || !noise.upload(in[2]->data(),n)))return false;
     }else if(training){
-        // Same independent, fixed-seed stream as the existing CPU contract.
-        static thread_local std::mt19937 rng(1337);std::normal_distribution<float> normal(0.f,1.f);
+        // Honor an explicit Mimir seed, retaining the historical stream when
+        // no seed was requested, exactly like the CPU reparameterization.
+        static thread_local std::mt19937 legacy_rng(1337);
+        auto& rng=MimirRng::hasSeed()?MimirRng::generator():legacy_rng;
+        std::normal_distribution<float> normal(0.f,1.f);
         std::vector<float> epsilon(n);for(float& v:epsilon)v=normal(rng);
         if(!noise.alloc(n) || !noise.upload(epsilon.data(),n))return false;
     }
@@ -95,7 +98,7 @@ inline bool reparameterize(const std::vector<const std::vector<float>*>& in,std:
 __global__ void batch_norm_kernel(const float* x,const float* w,const float* running,const float* dy,
     float* y,float* dw,CudaOperationGeometry::BatchNorm g,float eps,bool training){
     __shared__ float scratch[threads];const int c=blockIdx.x,N=g.batch*g.spatial;float sum=0;
-    const bool estimate=dy || training || !g.running;
+    const bool estimate=training || !g.running;
     if(estimate)for(int j=threadIdx.x;j<N;j+=threads)sum+=x[(j/g.spatial*g.channels+c)*g.spatial+j%g.spatial];
     const float mean=estimate?reduce_sum(sum,scratch)/N:running[c];float variance=0;
     if(estimate)for(int j=threadIdx.x;j<N;j+=threads){const float d=x[(j/g.spatial*g.channels+c)*g.spatial+j%g.spatial]-mean;variance+=d*d;}
@@ -106,7 +109,7 @@ __global__ void batch_norm_kernel(const float* x,const float* w,const float* run
     for(int j=threadIdx.x;j<N;j+=threads){const int i=(j/g.spatial*g.channels+c)*g.spatial+j%g.spatial;s1+=dy[i];s2+=dy[i]*(x[i]-mean)*inv;}
     s1=reduce_sum(s1,scratch);s2=reduce_sum(s2,scratch);
     if(threadIdx.x==0 && g.affine){dw[c]=s2;if(g.bias)dw[g.channels+c]=s1;}
-    for(int j=threadIdx.x;j<N;j+=threads){const int i=(j/g.spatial*g.channels+c)*g.spatial+j%g.spatial;const float xhat=(x[i]-mean)*inv;y[i]=inv*gamma*(dy[i]-s1/N-xhat*s2/N);}
+    for(int j=threadIdx.x;j<N;j+=threads){const int i=(j/g.spatial*g.channels+c)*g.spatial+j%g.spatial;const float xhat=(x[i]-mean)*inv;y[i]=estimate?inv*gamma*(dy[i]-s1/N-xhat*s2/N):inv*gamma*dy[i];}
 }
 inline bool batch_norm(const std::vector<float>& x,std::vector<float>& y,const Layer& l,const CudaOperationGeometry::BatchNorm& g,bool training,const std::vector<float>* dy=nullptr,std::vector<float>* dw=nullptr){
     Buffer bx,bw,br,bg,by,bdw;

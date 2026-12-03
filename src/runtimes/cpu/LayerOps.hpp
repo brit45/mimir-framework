@@ -1,4 +1,5 @@
 #pragma once
+#include <limits>
 
 #include <vector>
 #include <cmath>
@@ -618,26 +619,34 @@ inline std::vector<float> groupnorm_forward(
     const int width = layer.input_width > 0 ? layer.input_width : 32;
     const float eps = layer.eps;
     
-    if (channels % num_groups != 0) {
+    if (num_groups <= 0 || channels % num_groups != 0) {
         throw std::runtime_error("GroupNorm: channels must be divisible by num_groups");
     }
     
+    if (eps < 0.0f || !std::isfinite(eps)) throw std::invalid_argument("GroupNorm: invalid epsilon");
+    const size_t sample_size = static_cast<size_t>(channels) * height * width;
+    if (input.size() % sample_size != 0) throw std::invalid_argument("GroupNorm: input size mismatch");
+    const int batch = static_cast<int>(input.size() / sample_size);
+    if (layer.affine && layer.getWeights() && layer.getWeightsSize() < static_cast<size_t>(channels) * (layer.use_bias ? 2ULL : 1ULL))
+        throw std::invalid_argument("GroupNorm: affine parameter size mismatch");
     const int channels_per_group = channels / num_groups;
     const int group_size = channels_per_group * height * width;
     
     std::vector<float> output(input.size());
     const float* weights = layer.affine ? layer.getWeights() : nullptr;
-    const float* bias = (layer.affine && layer.use_bias) ? 
+    const float* bias = (weights && layer.use_bias) ?
                         (weights + channels) : nullptr;
     
-    const int workers=HardwareOpt::matmul_workers(num_groups,group_size,4);
+    const int workers=HardwareOpt::matmul_workers(batch*num_groups,group_size,4);
     #pragma omp parallel for if(workers>1) num_threads(workers) schedule(static)
-    for (int g = 0; g < num_groups; ++g) {
+    for (int ng = 0; ng < batch * num_groups; ++ng) {
+        const int g = ng % num_groups;
+        const size_t sample_offset = static_cast<size_t>(ng / num_groups) * sample_size;
         // Compute mean for this group
         float mean = 0.0f;
         #pragma omp simd reduction(+:mean)
         for (int i = 0; i < group_size; ++i) {
-            int idx = g * group_size + i;
+            const size_t idx = sample_offset + static_cast<size_t>(g) * group_size + i;
             mean += input[idx];
         }
         mean /= group_size;
@@ -646,7 +655,7 @@ inline std::vector<float> groupnorm_forward(
         float var = 0.0f;
         #pragma omp simd reduction(+:var)
         for (int i = 0; i < group_size; ++i) {
-            int idx = g * group_size + i;
+            const size_t idx = sample_offset + static_cast<size_t>(g) * group_size + i;
             float diff = input[idx] - mean;
             var += diff * diff;
         }
@@ -658,7 +667,8 @@ inline std::vector<float> groupnorm_forward(
         // indexing instead of integer division/modulo for every spatial value.
         const int spatial=height*width;
         for(int c=0;c<channels_per_group;++c){
-            const int channel=g*channels_per_group+c,base=channel*spatial;
+            const int channel=g*channels_per_group+c;
+            const size_t base=sample_offset+static_cast<size_t>(channel)*spatial;
             const float gamma=weights?weights[channel]:1.f;
             const float beta=bias?bias[channel]:0.f;
             #pragma omp simd
@@ -1228,7 +1238,7 @@ inline std::vector<float> self_attention_forward(
                 for (int i = 0; i < rows; ++i) {
                     float* row = &scores[static_cast<size_t>(i) * static_cast<size_t>(seq_len)];
                     for (int j = query_begin + i + 1; j < seq_len; ++j) {
-                        row[j] = -1e9f;
+                        row[j] = -std::numeric_limits<float>::infinity();
                     }
                 }
             }
@@ -1415,7 +1425,7 @@ inline std::vector<float> cross_attention_forward(
                 for (int i = 0; i < diag; ++i) {
                     float* row = &scores[static_cast<size_t>(i) * static_cast<size_t>(kv_len)];
                     for (int j = query_begin + i + 1; j < kv_len; ++j) {
-                        row[j] = -1e9f;
+                        row[j] = -std::numeric_limits<float>::infinity();
                     }
                 }
             }

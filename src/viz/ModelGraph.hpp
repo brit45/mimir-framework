@@ -77,7 +77,8 @@ inline nlohmann::json modelGraphSnapshot(const std::vector<Layer>& layers,
                 Json candidates=Json::array();
                 for(const auto& choice:choices->second)candidates.push_back({
                     {"runtime",choice.runtime->name()},{"seconds",choice.seconds},{"cpu_workers",choice.cpu_workers},
-                    {"cpu_algorithm",choice.cpu_algorithm==Policy::CpuAlgorithm::Reference?"reference":"pointwise_convolution"}});
+                    {"cpu_algorithm",choice.cpu_algorithm==Policy::CpuAlgorithm::Reference?"reference":"pointwise_convolution"},
+                    {"cpu_isa",RuntimeSimd::isaName(choice.cpu_isa)}});
                 node[backward?"backward_execution_choices":"forward_execution_choices"]=std::move(candidates);
             }
             if(const auto* decision=Planning::FusionCalibration::profile(&layer,backward)) {

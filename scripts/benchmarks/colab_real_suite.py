@@ -1,9 +1,11 @@
 """Constrained, reproducible whole-model benchmark used by the Colab notebook."""
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
 import random
+import re
 import signal
 import subprocess
 import time
@@ -14,6 +16,47 @@ MNIST_SHA256='731c5ac602752760c8e48fbffcf8c3b850d9dc2a2aedcf2cc48468fc17b673d1'
 
 
 def sha256(path):return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+_GPU_POLICY_FILE = Path(__file__).with_name('colab_gpu_policy.py')
+_gpu_policy_spec = importlib.util.spec_from_file_location('mimir_real_gpu_policy', _GPU_POLICY_FILE)
+_GPU_POLICY = importlib.util.module_from_spec(_gpu_policy_spec)
+_gpu_policy_spec.loader.exec_module(_GPU_POLICY)
+
+
+def execution_environment(environment):
+    """Capture benchmark controls, never unrelated credentials/session state."""
+    shared = {
+        'OMP_NUM_THREADS', 'OMP_THREAD_LIMIT', 'OMP_PROC_BIND', 'OMP_PLACES',
+        'OMP_WAIT_POLICY', 'OMP_DYNAMIC', 'OMP_MAX_ACTIVE_LEVELS',
+        'GOMP_CPU_AFFINITY', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS',
+        'TF_NUM_INTRAOP_THREADS', 'TF_NUM_INTEROP_THREADS', 'JAX_PLATFORMS',
+        'PJRT_DEVICE', 'CUDA_VISIBLE_DEVICES', 'MIMIR_TPU', 'MIMIR_TPU_TARGET',
+        'MIMIR_RUNTIME_AUTOTUNE',
+    }
+    prefixes = ('MIMIR_CPU_', 'MIMIR_GPU_', 'MIMIR_DISABLE_',
+                'MIMIR_PLANNER_', 'MIMIR_ENABLE_')
+    return {str(key): str(value) for key, value in sorted(environment.items())
+            if key != 'MIMIR_PLANNER_JSON' and
+            (key in shared or key.startswith(prefixes))}
+
+
+def _observed_routes(result, requested_backend):
+    """Only counter/trace evidence counts; target names alone prove no route."""
+    backends = set()
+    for key in ('optimizer_runtime_counts', 'reconstruction_loss_runtime_counts'):
+        counts=result.get(key,{})
+        if not isinstance(counts,dict):continue
+        for backend, count in counts.items():
+            if isinstance(count, (int, float)) and count > 0:
+                backends.add(str(backend).upper())
+    for line in (result.get('runtime_audit') or '').splitlines():
+        if 'dispatchForwardLayer' in line:
+            backends.update(value.upper() for value in re.findall(r'backend=([^\s]+)', line)
+                            if value != 'FUSED_SKIP')
+    return dict(backends=sorted(backends),
+                cpu_fallback_observed=(requested_backend != 'cpu' and 'CPU' in backends)
+                    if backends else None,
+                scope='runtime counters and separate diagnostic dispatch trace; not inferred from requested backend')
 
 
 def prepare_data(directory,hidden_sizes,seed,quick=False,archive=None):
@@ -166,11 +209,31 @@ def run_suite(directory,configs,frameworks,pythons,binary,worker,environment,aff
     for config in configs:
         (directory/(config['case']+'.config.json')).write_text(json.dumps(config,indent=2,allow_nan=False))
     jobs=[(f,c,t) for t in range(trials) for c in configs for f in frameworks];random.Random(seed).shuffle(jobs)
+    launcher=Path(__file__).resolve().parents[2]/'run_mimir.sh'
+    execution_files={str(Path(source).resolve()):sha256(source) if Path(source).is_file() else None
+                     for source in (binary,worker,launcher,Path(__file__),_GPU_POLICY_FILE) if source is not None}
     for i,(framework,config,trial) in enumerate(jobs,1):
         stem=f'{config["case"]}.{framework}.{trial}';path=directory/(stem+'.json');log=directory/(stem+'.log')
         config_sha256=hashlib.sha256(json.dumps(config,sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest()
+        job_environment=dict(environment)
+        if framework=='mimir':
+            job_environment['MIMIR_EXECUTABLE']=str(Path(binary).resolve())
+            job_environment['GOMP_CPU_AFFINITY']=' '.join(map(str,affinity))
+            job_environment.update(config.get('mimir_environment',{}))
+            if 'MIMIR_PLANNER_JSON' in job_environment:
+                job_environment['MIMIR_PLANNER_JSON']=str(
+                    directory/'planner-dumps'/(stem+'.json'))
+            job_environment=_GPU_POLICY.environment(job_environment)
+        launch_environment=execution_environment(job_environment)
+        execution_identity=dict(environment=launch_environment,affinity=list(affinity),
+                                sources=execution_files,
+                                interpreter=str(pythons.get(framework,'')))
+        execution_sha256=hashlib.sha256(json.dumps(execution_identity,sort_keys=True,
+            separators=(',',':'),allow_nan=False).encode()).hexdigest()
         row=dict(framework=framework,backend=config['backend'],case=config['case'],trial=trial,
-                 configuration_sha256=config_sha256,configuration_id=config.get('configuration_id'),status='error')
+                 configuration_sha256=config_sha256,configuration_id=config.get('configuration_id'),
+                 execution_fingerprint=execution_sha256,execution_environment=launch_environment,
+                 cpu_affinity=list(affinity),status='error')
         print(f'Usage reel [{i}/{len(jobs)}] {stem}',flush=True)
         try:
             if resume and path.is_file():
@@ -180,6 +243,7 @@ def run_suite(directory,configs,frameworks,pythons,binary,worker,environment,aff
                     print(' -> résultat antérieur illisible, nouvel essai:',error,flush=True)
                 else:
                     if (cached.get('configuration_sha256')==config_sha256 and
+                        cached.get('execution_fingerprint')==execution_sha256 and
                         cached.get('framework')==framework and cached.get('backend')==config['backend'] and
                         cached.get('case')==config['case'] and cached.get('trial')==trial and cached.get('status')=='ok'):
                         validate_result(cached,config,references[config['case']],min_accuracy)
@@ -193,14 +257,6 @@ def run_suite(directory,configs,frameworks,pythons,binary,worker,environment,aff
             command=([ 'bash',Path(__file__).resolve().parents[2]/'run_mimir.sh',config['backend'],directory/(config['case']+'.config.json'),path] if framework=='mimir' else
                      [pythons[framework],worker,framework,config['backend'],directory/(config['case']+'.config.json'),path])
             command=['taskset','-c',','.join(map(str,affinity)),*command]
-            job_environment=dict(environment)
-            if framework=='mimir':
-                job_environment['MIMIR_EXECUTABLE']=str(Path(binary).resolve())
-                job_environment['GOMP_CPU_AFFINITY']=' '.join(map(str,affinity))
-                job_environment.update(config.get('mimir_environment',{}))
-                if 'MIMIR_PLANNER_JSON' in job_environment:
-                    job_environment['MIMIR_PLANNER_JSON']=str(
-                        directory/'planner-dumps'/(stem+'.json'))
             budget=constrained_run(command,job_environment,log,timeout_s,memory_mib)
             row.update(budget)
             if budget['budget_status']!='completed':
@@ -219,7 +275,10 @@ def run_suite(directory,configs,frameworks,pythons,binary,worker,environment,aff
                 try:row['partial_progress']=json.loads(progress.read_text())
                 except (ValueError,OSError):pass
         row.update(trial=trial,case=config['case'],framework=framework,backend=config['backend'],
-                   configuration_sha256=config_sha256,configuration_id=config.get('configuration_id'))
+                   configuration_sha256=config_sha256,configuration_id=config.get('configuration_id'),
+                   execution_fingerprint=execution_sha256,execution_environment=launch_environment,
+                   cpu_affinity=list(affinity))
+        if framework=='mimir':row['observed_routes']=_observed_routes(row,config['backend'])
         path.write_text(json.dumps(row,indent=2,allow_nan=False));records.append(row)
         (directory/'records.json').write_text(json.dumps(records,indent=2,allow_nan=False))
         print(' ->',row['status'],row.get('error',''),flush=True)
@@ -258,7 +317,6 @@ def summarize(records,configs,frameworks,trials):
                     if len(values)==trials:row[metric]=float(np.median(values))
                 row['allocation_probe_device']=group[0].get('allocation_probe_device','unknown')
             if good and f=='mimir':
-                import re
                 inference=group[0].get('inference_plan',{})
                 training=group[0].get('training_plan',{})
                 row['mimir_planner_mode']=inference.get('mode','unknown')
@@ -269,6 +327,11 @@ def summarize(records,configs,frameworks,trials):
                 row['mimir_inference_kernel_fused_layers']=sum(n.get('kernel_fused',False) for n in inference.get('nodes',[]))
                 row['mimir_observed_forward_backends']=' / '.join(sorted(set(
                     backend for r in group for line in r.get('runtime_audit','').splitlines() if 'dispatchForwardLayer' in line for backend in re.findall(r'backend=([^\s]+)',line) if backend!='FUSED_SKIP')))
+                observations=[_observed_routes(r,config.get('backend','cpu')) for r in group]
+                observed={backend for observation in observations for backend in observation['backends']}
+                row['mimir_observed_backends']=' / '.join(sorted(observed))
+                row['mimir_cpu_fallback_observed']=any(
+                    observation['cpu_fallback_observed'] for observation in observations) if observed else None
             if not good:row['error']=' | '.join(sorted(set(r.get('error','missing trial') for r in group if r['status']!='ok'))) or 'missing trial'
             rows.append(row)
     eligible=[f for f in frameworks if sum(r['framework']==f and r['status']=='ok' for r in rows)==len(configs)]

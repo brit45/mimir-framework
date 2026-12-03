@@ -4,6 +4,10 @@
 #include <algorithm>
 #include <limits>
 #include "Sha256.hpp"
+#include "Sha256Acceleration.hpp"
+#include "runtimes/cpu/Sha256Kernels.hpp"
+#include <cstdlib>
+#include <stdexcept>
  
 const unsigned int SHA256::sha256_k[64] = //UL = uint32
             {0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5,
@@ -23,16 +27,42 @@ const unsigned int SHA256::sha256_k[64] = //UL = uint32
              0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
              0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
  
+namespace Mimir::Sha256Acceleration {
+bool available() {
+    static const bool supported=detail::hardwareAvailable();
+    return supported;
+}
+const char* selectedBackend() {
+    const char* requested=std::getenv("MIMIR_CPU_SHA");
+    if(!requested || std::strcmp(requested,"auto")==0)return available()?"sha":"scalar";
+    if(std::strcmp(requested,"scalar")==0)return "scalar";
+    if(std::strcmp(requested,"sha")==0) {
+        if(!available())throw std::invalid_argument("MIMIR_CPU_SHA=sha is unsupported on this architecture/build");
+        return "sha";
+    }
+    throw std::invalid_argument("MIMIR_CPU_SHA must be auto, scalar, or sha");
+}
+}
+
 void SHA256::transform(const unsigned char *message, unsigned int block_nb)
 {
+    if(block_nb==0)return;
+#if MIMIR_SHA_NATIVE_KERNEL
+    if(std::strcmp(Mimir::Sha256Acceleration::selectedBackend(),"sha")==0) {
+        Mimir::Sha256Acceleration::detail::transform(m_h,message,block_nb,sha256_k);
+        return;
+    }
+#else
+    (void)Mimir::Sha256Acceleration::selectedBackend();
+#endif
     uint32 w[64];
     uint32 wv[8];
     uint32 t1, t2;
     const unsigned char *sub_block;
-    int i;
+    unsigned int i;
     int j;
-    for (i = 0; i < (int) block_nb; i++) {
-        sub_block = message + (i << 6);
+    for (i = 0; i < block_nb; i++) {
+        sub_block = message + static_cast<std::size_t>(i) * 64;
         for (j = 0; j < 16; j++) {
             SHA2_PACK32(&sub_block[j << 2], &w[j]);
         }
@@ -63,6 +93,7 @@ void SHA256::transform(const unsigned char *message, unsigned int block_nb)
  
 void SHA256::init()
 {
+    (void)Mimir::Sha256Acceleration::selectedBackend();
     m_h[0] = 0x6a09e667;
     m_h[1] = 0xbb67ae85;
     m_h[2] = 0x3c6ef372;
@@ -77,13 +108,16 @@ void SHA256::init()
  
 void SHA256::update(const unsigned char *message, unsigned int len)
 {
+    if(len==0)return;
     unsigned int block_nb;
     unsigned int new_len, rem_len, tmp_len;
     const unsigned char *shifted_message;
     tmp_len = SHA224_256_BLOCK_SIZE - m_len;
     rem_len = len < tmp_len ? len : tmp_len;
     memcpy(&m_block[m_len], message, rem_len);
-    if (m_len + len < SHA224_256_BLOCK_SIZE) {
+    // m_len is always below one block. Compare the remaining capacity rather
+    // than adding two unsigned lengths: len may legally equal UINT_MAX.
+    if (len < tmp_len) {
         m_len += len;
         return;
     }
@@ -93,9 +127,9 @@ void SHA256::update(const unsigned char *message, unsigned int len)
     transform(m_block, 1);
     transform(shifted_message, block_nb);
     rem_len = new_len % SHA224_256_BLOCK_SIZE;
-    memcpy(m_block, &shifted_message[block_nb << 6], rem_len);
+    memcpy(m_block, shifted_message + static_cast<std::size_t>(block_nb) * SHA224_256_BLOCK_SIZE, rem_len);
     m_len = rem_len;
-    m_tot_len += static_cast<uint64>(block_nb + 1) << 6;
+    m_tot_len += (static_cast<uint64>(block_nb) + 1) * SHA224_256_BLOCK_SIZE;
 }
  
 void SHA256::final(unsigned char *digest)

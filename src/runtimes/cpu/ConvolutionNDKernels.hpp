@@ -50,6 +50,26 @@ inline Slice rowSlice(const Geometry& g, size_t output_row, size_t kernel_index)
     return slice;
 }
 
+// Immutable geometry shared by all channels/batches of this invocation. Bound
+// the optional table by the actual CPU cache and available guarded memory.
+class RowSlices {
+    const Geometry& geometry_;
+    std::vector<Slice> cached_;
+public:
+    RowSlices(const Geometry& geometry,size_t rows):geometry_(geometry) {
+        size_t budget=Mimir::Planning::ExecutionPolicy::cacheBytes();
+        const auto& guard=MemoryGuard::instance();
+        if(guard.getLimit())budget=std::min(budget,guard.getLimit()-std::min(guard.getLimit(),guard.getCurrentBytes()));
+        if(!rows || geometry.kernel_spatial>budget/sizeof(Slice)/rows)return;
+        cached_.resize(rows*geometry.kernel_spatial);
+        for(size_t row=0;row<rows;++row)for(size_t kernel=0;kernel<geometry.kernel_spatial;++kernel)
+            cached_[row*geometry.kernel_spatial+kernel]=rowSlice(geometry,row,kernel);
+    }
+    Slice get(size_t row,size_t kernel)const {
+        return cached_.empty()?rowSlice(geometry_,row,kernel):cached_[row*geometry_.kernel_spatial+kernel];
+    }
+};
+
 inline void validateWeights(const Layer& layer, const Geometry& g) {
     if (!layer.getWeights() || layer.getWeightsSize() < g.parameter_size)
         throw std::invalid_argument("ConvND: missing or undersized packed weights/bias");
@@ -77,12 +97,13 @@ inline void forward(const std::vector<float>& input, std::vector<float>& output,
     const int last = g.rank - 1;
     const size_t row_length = static_cast<size_t>(g.output[last]);
     const size_t rows = g.output_spatial / row_length;
+    const RowSlices slice_table(g,rows);
     const size_t tasks = RuntimeConvolutionND::checkedProduct(
         RuntimeConvolutionND::checkedProduct(g.batch, g.out_channels), rows);
     const size_t reduction = RuntimeConvolutionND::checkedProduct(g.in_per_group, g.kernel_spatial);
     // Parallelism and SIMD cover independent outputs; channel/kernel reductions
     // keep a fixed order in every ISA, with no reduced precision intermediates.
-    RuntimeParallel::forEach(tasks, RuntimeParallel::workers(
+    RuntimeParallel::forEach(tasks, Mimir::Planning::ExecutionPolicy::vaeConvolutionWorkers(tasks,
         RuntimeConvolutionND::checkedProduct(g.output_size, reduction)), [&](size_t task) {
         const size_t row = task % rows;
         const int oc = static_cast<int>(task / rows % g.out_channels);
@@ -94,7 +115,7 @@ inline void forward(const std::vector<float>& input, std::vector<float>& output,
                 (batch * g.in_channels + first_channel + channel) * g.input_spatial;
             const size_t weight_base = (static_cast<size_t>(oc) * g.in_per_group + channel) * g.kernel_spatial;
             for (size_t kernel = 0; kernel < g.kernel_spatial; ++kernel) {
-                const Slice slice = rowSlice(g, row, kernel);
+                const Slice slice = slice_table.get(row,kernel);
                 if (!slice.count) continue;
                 const float weight = weights[weight_base + kernel];
                 if (g.stride[last] == 1) {
@@ -140,32 +161,64 @@ inline void backward(const std::vector<float>& input, const std::vector<float>& 
     const int last = g.rank - 1;
     const size_t row_length = static_cast<size_t>(g.output[last]);
     const size_t rows = g.output_spatial / row_length;
+    const RowSlices slice_table(g,rows);
     const size_t work = RuntimeConvolutionND::checkedProduct(g.output_size,
         RuntimeConvolutionND::checkedProduct(g.in_per_group, g.kernel_spatial));
 
     // Each output channel owns its full parameter slice, so accumulated gradients
     // require neither atomics nor thread-local copies of the parameter tensor.
-    RuntimeParallel::forEach(g.out_channels, RuntimeParallel::workers(work), [&](size_t oc) {
+    RuntimeParallel::forEach(g.out_channels, Mimir::Planning::ExecutionPolicy::vaeConvolutionWorkers(g.out_channels,work), [&](size_t oc) {
         const int first_channel = (static_cast<int>(oc) / g.out_per_group) * g.in_per_group;
-        for (int channel = 0; channel < g.in_per_group; ++channel) {
-            const size_t weight_base = (oc * g.in_per_group + channel) * g.kernel_spatial;
-            for (size_t kernel = 0; kernel < g.kernel_spatial; ++kernel) {
-                float accumulated = staged_weights[weight_base + kernel];
-                for (int batch = 0; batch < g.batch; ++batch) {
-                    const float* source = input.data() +
-                        (static_cast<size_t>(batch) * g.in_channels + first_channel + channel) * g.input_spatial;
-                    const float* gradient = grad_output.data() +
-                        (static_cast<size_t>(batch) * g.out_channels + oc) * g.output_spatial;
-                    for (size_t row = 0; row < rows; ++row) {
-                        const Slice slice = rowSlice(g, row, kernel);
-                        size_t source_index = slice.input_offset;
-                        const size_t output_index = row * row_length + slice.output_offset;
-                        for (size_t i = 0; i < slice.count; ++i, source_index += g.stride[last])
-                            accumulated = std::fma(source[source_index], gradient[output_index + i], accumulated);
+        // Independent SIMD weight reductions share one traversal. Each lane
+        // continues its original batch/row/column FMA order; invalid padding
+        // positions are skipped rather than multiplied by zero.
+        constexpr size_t lanes_max=16,tile=64;
+        const auto isa=RuntimeSimd::selectedIsa();
+        const size_t width=isa==RuntimeSimd::Isa::AVX512?16:8;
+        const bool panel_simd=isa==RuntimeSimd::Isa::AVX512 ||
+            ((isa==RuntimeSimd::Isa::AVX || isa==RuntimeSimd::Isa::AVX2) && RuntimeSimd::features().fma);
+        const size_t parameters=size_t(g.in_per_group)*g.kernel_spatial;
+        for(size_t first=0;first<parameters;first+=width) {
+            const size_t lanes=std::min(width,parameters-first);
+            float sums[lanes_max];
+            for(size_t lane=0;lane<lanes;++lane)sums[lane]=staged_weights[oc*parameters+first+lane];
+            for(int batch=0;batch<g.batch;++batch) {
+                const float* gradient=grad_output.data()+(size_t(batch)*g.out_channels+oc)*g.output_spatial;
+                for(size_t row=0;row<rows;++row) {
+                    Slice slices[lanes_max];const float* sources[lanes_max];
+                    size_t begin=0,end=row_length;
+                    for(size_t lane=0;lane<lanes;++lane) {
+                        const size_t index=first+lane;
+                        slices[lane]=slice_table.get(row,index%g.kernel_spatial);
+                        sources[lane]=input.data()+(size_t(batch)*g.in_channels+first_channel+index/g.kernel_spatial)*g.input_spatial+slices[lane].input_offset;
+                        begin=std::max(begin,slices[lane].output_offset);
+                        end=std::min(end,slices[lane].output_offset+slices[lane].count);
+                    }
+                    if(begin>=end || row_length<16 || !panel_simd || lanes<width) {
+                        for(size_t lane=0;lane<lanes;++lane)
+                            sums[lane]=RuntimeSimd::dotContinue(sources[lane],gradient+row*row_length+slices[lane].output_offset,
+                                slices[lane].count,sums[lane],g.stride[last],1,true);
+                        continue;
+                    }
+                    for(size_t lane=0;lane<lanes;++lane)
+                        sums[lane]=RuntimeSimd::dotContinue(sources[lane],gradient+row*row_length+slices[lane].output_offset,
+                            begin-slices[lane].output_offset,sums[lane],g.stride[last],1,true);
+                    float panel[tile*lanes_max];
+                    for(size_t column=begin;column<end;column+=tile) {
+                        const size_t count=std::min(tile,end-column);
+                        for(size_t i=0;i<count;++i)for(size_t lane=0;lane<lanes;++lane)
+                            panel[i*lanes+lane]=sources[lane][(column+i-slices[lane].output_offset)*g.stride[last]];
+                        RuntimeSimd::matmulStridedContinue(sums,gradient+row*row_length+column,panel,
+                            1,lanes,count,count,1,lanes,1,lanes,true,1);
+                    }
+                    for(size_t lane=0;lane<lanes;++lane) {
+                        const size_t count=slices[lane].output_offset+slices[lane].count-end;
+                        if(count)sums[lane]=RuntimeSimd::dotContinue(sources[lane]+(end-slices[lane].output_offset)*g.stride[last],
+                            gradient+row*row_length+end,count,sums[lane],g.stride[last],1,true);
                     }
                 }
-                staged_weights[weight_base + kernel] = accumulated;
             }
+            for(size_t lane=0;lane<lanes;++lane)staged_weights[oc*parameters+first+lane]=sums[lane];
         }
         if (layer.use_bias) {
             float gradient = 0.0f;
@@ -182,7 +235,7 @@ inline void backward(const std::vector<float>& input, const std::vector<float>& 
     // Each batch/input channel owns an entire input plane. Its scatter is local,
     // preserving a deterministic reduction order without overlapping writes.
     const size_t input_tasks = RuntimeConvolutionND::checkedProduct(g.batch, g.in_channels);
-    RuntimeParallel::forEach(input_tasks, RuntimeParallel::workers(work), [&](size_t task) {
+    RuntimeParallel::forEach(input_tasks, Mimir::Planning::ExecutionPolicy::vaeConvolutionWorkers(input_tasks,work), [&](size_t task) {
         const size_t batch = task / g.in_channels;
         const int ic = static_cast<int>(task % g.in_channels);
         const int group = ic / g.in_per_group;
@@ -194,7 +247,7 @@ inline void backward(const std::vector<float>& input, const std::vector<float>& 
             const size_t weight_base = (static_cast<size_t>(oc) * g.in_per_group + local_channel) * g.kernel_spatial;
             for (size_t row = 0; row < rows; ++row) {
                 for (size_t kernel = 0; kernel < g.kernel_spatial; ++kernel) {
-                    const Slice slice = rowSlice(g, row, kernel);
+                    const Slice slice = slice_table.get(row,kernel);
                     if (!slice.count) continue;
                     const float weight = weights[weight_base + kernel];
                     const float* source = gradient + row * row_length + slice.output_offset;

@@ -110,7 +110,7 @@ inline void binaryBackward(const TypedTensor& a, const TypedTensor& b,
             case BinaryOp::Divide:
                 if (b.get(i) == 0.0) throw std::domain_error("typed divide backward by zero");
                 grad_a.set(i, g / b.get(i));
-                grad_b.set(i, -g * a.get(i) / (b.get(i) * b.get(i)));
+                grad_b.set(i, -(g * (a.get(i) / b.get(i))) / b.get(i));
                 break;
         }
     }

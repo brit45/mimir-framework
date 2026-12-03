@@ -1,8 +1,10 @@
 #include "runtimes/fpga/FpgaIo.hpp"
 #include "SafeTensorsReader.hpp"
 #include "LayerMetadata.hpp"
+#include "ExternalArchitecture.hpp"
 #include "../Model.hpp"
 #include "CheckpointState.hpp"
+#include "CheckpointLoadTransaction.hpp"
 #include "../Encoder.hpp"
 #include "HardwareOpt.hpp"
 #include "../Sha256.hpp"
@@ -24,6 +26,16 @@ SafeTensorsReader::~SafeTensorsReader() {
 }
 
 bool SafeTensorsReader::load(
+    Model& model,const std::string& path,const LoadOptions& options,std::string* error
+) {
+    try {
+        CheckpointLoadTransaction transaction(model,options);
+        if(load_unchecked(model,path,options,error)){transaction.commit();return true;}
+        transaction.rollback(error);return false;
+    }catch(const std::exception& failure){if(error)*error=std::string("SafeTensors load error: ")+failure.what();return false;}
+}
+
+bool SafeTensorsReader::load_unchecked(
     Model& model,
     const std::string& path,
     const LoadOptions& requested_options,
@@ -55,6 +67,33 @@ bool SafeTensorsReader::load(
             return false;
         }
         
+        if (!header.contains("model/architecture_json") && !options.mapping_json.empty() && model.getLayers().empty()) {
+            if (error) *error="External mapping_json maps weights into a prebuilt model; no executable architecture was provided";
+            return false;
+        }
+
+        // Preserve explicit prebuilt tensor imports (including external_safetensors_base)
+        // and user mappings. Other foreign files reconstruct an executable graph.
+        if (!header.contains("model/architecture_json") && options.mapping_json.empty() &&
+            (options.load_layer_metadata || model.getLayers().empty()) &&
+            (options.strict_mode || model.getLayers().empty())) {
+            bool packed_prebuilt = !model.getLayers().empty();
+            bool has_parameters = false;
+            for (const auto& layer : model.getLayers()) {
+                if (!layer.params_count) continue;
+                has_parameters = true;
+                const std::string source = header.contains(layer.name+"/weights") ? layer.name+"/weights" : layer.name;
+                if (!header.contains(source)) packed_prebuilt = false;
+                else {
+                    size_t count = 1;
+                    for (size_t dimension : header.at(source).at("shape").get<std::vector<size_t>>()) count *= dimension;
+                    if (count != layer.params_count) packed_prebuilt = false;
+                }
+            }
+            if (!(packed_prebuilt && has_parameters))
+                return load_external(model, path, header, tensors, data_offset, options, error);
+        }
+
         if (header.contains("__metadata__") && header["__metadata__"].contains("components")) {
             const auto components = json::parse(header["__metadata__"]["components"].get<std::string>());
             if (!components.value("encoder", true) && options.load_encoder) {
@@ -74,6 +113,91 @@ bool SafeTensorsReader::load(
         if (error) {
             *error = std::string("SafeTensors load error: ") + e.what();
         }
+        return false;
+    }
+}
+
+bool SafeTensorsReader::load_external(
+    Model& model, const std::string& path, const json& header,
+    const std::vector<ParsedTensor>& tensors, size_t data_offset,
+    const LoadOptions& options, std::string* error
+) {
+    try {
+        if (options.load_optimizer) throw std::runtime_error("External SafeTensors contains no native optimizer state");
+        auto plan = ExternalArchitecture::make(header, path);
+        std::unordered_map<std::string, const ParsedTensor*> sources;
+        for (const auto& tensor : tensors) sources.emplace(tensor.name, &tensor);
+        auto read_float = [&](const std::string& name, std::vector<float>& values) {
+            const auto& tensor = *sources.at(name);
+            size_t count = 1; for (size_t d : tensor.shape) count *= d;
+            values.resize(count);
+            if (tensor.dtype == DType::Float32)
+                return load_tensor_data(path, data_offset, tensor, values.data(), count*sizeof(float), error);
+            if (tensor.dtype == DType::Float64) {
+                std::vector<double> data(count);
+                if (!load_tensor_data(path, data_offset, tensor, data.data(), count*sizeof(double), error)) return false;
+                for (size_t i=0;i<count;++i) values[i]=static_cast<float>(data[i]);
+                return true;
+            }
+            if (tensor.dtype == DType::Float16 || tensor.dtype == DType::BFloat16) {
+                std::vector<uint16_t> data(count);
+                if (!load_tensor_data(path, data_offset, tensor, data.data(), count*sizeof(uint16_t), error)) return false;
+                const bool bf16 = tensor.dtype == DType::BFloat16;
+                if (!Mimir::fpgaDecode16(values.data(), data.data(), count, bf16)) {
+                    if (bf16) HardwareOpt::bf16_to_fp32(values.data(), data.data(), count);
+                    else HardwareOpt::fp16_to_fp32_f16c(values.data(), data.data(), count);
+                }
+                return true;
+            }
+            if (error) *error="Unsupported external parameter dtype: "+name;
+            return false;
+        };
+        std::vector<std::vector<float>> packed(plan.layers.size());
+        if (!options.metadata_only) {
+            for (size_t i=0;i<plan.layers.size();++i) {
+                const auto& binding = plan.bindings[i];
+                if (binding.weight.empty()) continue;
+                auto& values = packed[i];
+                if (!read_float(binding.weight, values)) return false;
+                if (binding.transpose) {
+                    const auto& layer = plan.layers[i];
+                    auto transposed = values;
+                    for (int out=0;out<layer.out_features;++out) for (int in=0;in<layer.in_features;++in)
+                        transposed[size_t(out)*layer.in_features+in]=values[size_t(in)*layer.out_features+out];
+                    values.swap(transposed);
+                }
+                if (!binding.bias.empty()) {
+                    std::vector<float> bias;
+                    if (!read_float(binding.bias, bias)) return false;
+                    values.insert(values.end(),bias.begin(),bias.end());
+                }
+                if (values.size()!=plan.layers[i].params_count) throw std::runtime_error("External parameter packing mismatch");
+            }
+        }
+        // All graph/shape and file checks happen before the destination is replaced.
+        CheckpointLoadTransaction::replaceTopology(model, std::move(plan.layers));
+        if (!options.metadata_only) {
+            model.allocateParams();
+            for (size_t i=0;i<packed.size();++i) {
+                auto& layer = model.getMutableLayers()[i];
+                if (!packed[i].empty()) std::copy(packed[i].begin(),packed[i].end(),layer.getWeights());
+            }
+        }
+        if (options.apply_model_name) model.setModelName(plan.name);
+        if (options.apply_model_config) {
+            plan.config["dtype"] = "float32";
+            model.modelConfig=std::move(plan.config);
+            model.setDefaultDType("float32");
+        }
+        // Output routing belongs to the rebuilt graph, even when unrelated
+        // caller configuration fields are intentionally retained.
+        model.modelConfig["forward_output_tensor"] = "x";
+        model.modelConfig["inference_output_tensor"] = "x";
+        if (options.load_tokenizer) model.setHasTokenizer(false);
+        if (options.load_encoder) model.setHasEncoder(false);
+        return true;
+    } catch (const std::exception& failure) {
+        if (error) *error=failure.what();
         return false;
     }
 }
@@ -520,7 +644,15 @@ bool SafeTensorsReader::apply_tensors_to_model(
                         if (!options.metadata_only && arch.contains("layers")) {
                             nd_architecture = LayerMetadata::requiresCompleteArchitecture(arch["layers"]);
                             const bool complete = LayerMetadata::completeArchitecture(arch);
-                            if (model.getLayers().empty() && nd_architecture) {
+                            if (model.getLayers().empty() && arch["layers"].empty()) {
+                                if (error) *error="Native architecture contains no executable layers";
+                                return false;
+                            }
+                            if (model.getLayers().empty() && !complete) {
+                                if (error) *error="Incomplete native layer metadata for automatic graph reconstruction; provide a prebuilt architecture";
+                                return false;
+                            }
+                            if (model.getLayers().empty() && (nd_architecture || complete)) {
                                 // Partial legacy metadata must never silently
                                 // reconstruct a different mixed ND function.
                                 if (!complete) {
@@ -535,7 +667,7 @@ bool SafeTensorsReader::apply_tensors_to_model(
                                     LayerMetadata::readCommon(layer, entry);
                                     restored.push_back(std::move(layer));
                                 }
-                                model.getMutableLayers() = std::move(restored);
+                                CheckpointLoadTransaction::replaceTopology(model, std::move(restored));
                                 model.allocateParams();
                             }
                             if (options.load_layer_metadata) {

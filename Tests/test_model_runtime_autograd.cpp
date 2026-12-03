@@ -1,5 +1,6 @@
 #include "test_utils.hpp"
 #include "Model.hpp"
+#include <stdexcept>
 #include <vector>
 
 int main() {
@@ -24,6 +25,45 @@ int main() {
     TASSERT_TRUE(model.getLastInputGradient()==std::vector<float>({0,3}));
     TASSERT_TRUE(layers[2].grad_weights==std::vector<float>({0,2,0,2,1,1}));
     TASSERT_TRUE(model.getGradients().param_grads.size()==6);
+
+    // A diffusion loss differentiates its latent head, while a decoded image
+    // with a different shape remains the public output of the same forward.
+    {
+        Model heads;
+        heads.push("noise_head","Linear",6);
+        heads.push("decoder","Linear",9);
+        auto& ls=heads.getMutableLayers();
+        ls[0].inputs={"__input__"};ls[0].output="epsilon";
+        ls[0].in_features=2;ls[0].out_features=2;ls[0].use_bias=true;
+        ls[1].inputs={"epsilon"};ls[1].output="z";
+        ls[1].in_features=2;ls[1].out_features=3;ls[1].use_bias=true;
+        heads.modelConfig["forward_output_tensor"]="z";
+        heads.allocateParams();
+        const std::vector<float> noise_weights={2,0,0,3,0,0};
+        const std::vector<float> decoder_weights={1,1,2,1,1,-1,0,0,0};
+        std::copy(noise_weights.begin(),noise_weights.end(),ls[0].getWeights());
+        std::copy(decoder_weights.begin(),decoder_weights.end(),ls[1].getWeights());
+        const auto image=heads.forwardPass(std::vector<float>{-1,2},true);
+        TASSERT_TRUE(image==std::vector<float>({4,2,-8}));
+        heads.backwardPassFromTensor({1,2},"epsilon");
+        TASSERT_TRUE(heads.getLastInputGradient()==std::vector<float>({2,6}));
+        TASSERT_TRUE(ls[0].grad_weights==std::vector<float>({-1,2,-2,4,1,2}));
+        for(float gradient:ls[1].grad_weights)TASSERT_TRUE(gradient==0.f);
+        TASSERT_TRUE(heads.modelConfig["forward_output_tensor"]=="z");
+        TASSERT_TRUE(heads.getTensor("z")==image);
+        // Existing callers still differentiate the public output by default.
+        heads.zeroGradients();
+        heads.forwardPass(std::vector<float>{-1,2},true);
+        heads.backwardPass({1,1,1});
+        TASSERT_TRUE(heads.getLastInputGradient()==std::vector<float>({8,3}));
+        TASSERT_TRUE(ls[1].grad_weights==std::vector<float>({-2,6,-2,6,-2,6,1,1,1}));
+        bool bad_root=false,bad_shape=false;
+        try{heads.backwardPassFromTensor({1,2},"missing");}
+        catch(const std::invalid_argument&){bad_root=true;}
+        try{heads.backwardPassFromTensor({1},"epsilon");}
+        catch(const std::invalid_argument&){bad_shape=true;}
+        TASSERT_TRUE(bad_root && bad_shape);
+    }
 
     // A Split may receive gradients only through a secondary named output.
     for(int variant : {0, 1, 2}) {

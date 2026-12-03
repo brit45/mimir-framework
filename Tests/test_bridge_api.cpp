@@ -396,9 +396,54 @@ static int testJsBridge() {
         for (size_t i = 0; i < actual.size(); ++i)
             MIMIR_ASSERT(std::abs(actual[i] - reference[i]) < 1e-6f, "JS/native floating input mismatch");
     }
-    MIMIR_ASSERT(lua_ctx.currentModel == saved_lua_model, "Lua state changed by JS");
-    MIMIR_ASSERT(ctx.currentTokenizer != nullptr, "JS tokenizer state lost");
+    MIMIR_ASSERT(ctx.currentTokenizer != nullptr, "JS tokenizer state lost before model replacement");
     MIMIR_ASSERT(js.executeScript("if (Tokenizer.vocab_size() <= 0) throw new Error('lost state');"), "JS state persistence");
+    MIMIR_ASSERT(js.executeScript(R"JS(
+      import fs from 'node:fs';
+      Model.create_empty('js_onnx', {dtype: 'float32'});
+      Model.push_layer('projection', 'Linear', 8, {in_features: 3, out_features: 2, use_bias: true});
+      Model.push_layer('activation', 'ReLU', 0);
+      Model.allocate_params();
+      Model.init_weights('xavier', 42);
+      const input = new Float32Array([1, 2, 3, 3, 2, 1]);
+      const expected = Model.forward(input, false);
+      const path = CONF.artifacts + '/model.onnx';
+      Serialization.save(path, 'onnx');
+      if (Serialization.detect_format(path) !== 'ONNX') throw new Error('ONNX format detection');
+      const preserved = fs.readFileSync(path);
+      const rejected = Serialization.save.results(path, 'onnx', {save_optimizer: true});
+      if (rejected[0] !== false || !rejected[1].includes('optimizer'))
+        throw new Error('ONNX optimizer rejection must retain native results');
+      let failed = false;
+      try { Serialization.save(path, 'onnx', {save_optimizer: true}); }
+      catch (error) { failed = error.message.includes('optimizer'); }
+      if (!failed) throw new Error('ONNX optimizer rejection must throw');
+      Model.push_layer('unsupported', 'Identity', 0);
+      failed = false;
+      try { Serialization.save(path, 'onnx'); }
+      catch (error) { failed = error.message.includes('unsupported layer'); }
+      if (!failed || !preserved.equals(fs.readFileSync(path)))
+        throw new Error('unsupported ONNX export must preserve existing file');
+      Model.create_empty('js_onnx_restored');
+      Serialization.load(path);
+      const actual = Model.forward(input, false);
+      if (actual.length !== expected.length || actual.some((x, i) => Math.abs(x - expected[i]) > 1e-6))
+        throw new Error('ONNX predictions changed after load');
+      write_json(CONF.artifacts + '/onnx.json', {expected, actual});
+      console.log('[PASS] JS ONNX native round trip and errors');
+    )JS"), "JS ONNX round trip failed");
+    {
+        std::ifstream file(artifacts / "onnx.json");
+        json stored;
+        file >> stored;
+        const auto reference = ctx.currentModel->forwardPass(std::vector<float>{1, 2, 3, 3, 2, 1}, false);
+        const auto actual = stored.at("actual").get<std::vector<float>>();
+        MIMIR_ASSERT(actual.size() == reference.size(), "JS ONNX/native shape mismatch");
+        for (size_t i = 0; i < actual.size(); ++i)
+            MIMIR_ASSERT(std::abs(actual[i] - reference[i]) < 1e-6f, "JS ONNX/native prediction mismatch");
+    }
+    MIMIR_ASSERT(lua_ctx.currentModel == saved_lua_model, "Lua state changed by JS");
+    MIMIR_ASSERT(ctx.currentTokenizer == nullptr, "ONNX retained a tokenizer absent from the imported graph");
     MIMIR_ASSERT(!js.executeScript("throw new Error('intentional JS failure');"), "uncaught JS error accepted");
     MIMIR_ASSERT(js.executeScript("if (Model.total_params() <= 0) throw new Error('lost model');"), "recovery after failure");
     lua_ctx.currentModel = original_lua_model;
@@ -417,14 +462,13 @@ static int testCSharpBridge() {
     std::cerr << "[SKIP] BridgeTest.CSharp: bridge C# désactivé à la compilation\n";
     return 0;
 #else
-    const bool has_cs = commandAvailable("dotnet-script") || commandAvailable("csi");
-    if (!has_cs || !dotnetRuntimeAvailable()) {
-        std::cerr << "[SKIP] BridgeTest.CSharp: dotnet-script/csi absent du PATH\n";
+    if (!commandAvailable("dotnet")) {
+        std::cerr << "[SKIP] BridgeTest.CSharp: SDK .NET absent du PATH\n";
         return 0;
     }
 
     const auto script = writeTempScript("csx",
-        "Model.create(\"basic_mlp\", \"\");\n"
+        "Model.create(\"basic_mlp\");\n"
         "Model.allocate_params();\n"
         "Model.init_weights(\"he\", 0);\n"
         "long p = (long)Model.total_params();\n"

@@ -21,6 +21,10 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKER = Path(__file__).with_name('colab_architecture_worker.py')
+_GPU_POLICY_FILE = Path(__file__).with_name('colab_gpu_policy.py')
+_gpu_policy_spec = importlib.util.spec_from_file_location('mimir_architecture_gpu_policy', _GPU_POLICY_FILE)
+_GPU_POLICY = importlib.util.module_from_spec(_gpu_policy_spec)
+_gpu_policy_spec.loader.exec_module(_GPU_POLICY)
 _worker_spec = importlib.util.spec_from_file_location('colab_architecture_worker', WORKER)
 _worker_module = importlib.util.module_from_spec(_worker_spec)
 _worker_spec.loader.exec_module(_worker_module)
@@ -169,6 +173,7 @@ def _file_sha256(path):
 def _host_metadata(base_environment, cpu_affinity):
     environment = dict(os.environ)
     environment.update({str(key): str(value) for key, value in base_environment.items()})
+    environment = _GPU_POLICY.environment(environment)
     cpu_model = platform.processor()
     if cpu_model.lower() in ('', 'unknown', 'inconnu') and Path('/proc/cpuinfo').is_file():
         for line in Path('/proc/cpuinfo').read_text(errors='replace').splitlines():
@@ -180,12 +185,14 @@ def _host_metadata(base_environment, cpu_affinity):
     except (AttributeError, OSError, ValueError):
         memory_bytes = None
     environment_keys = (
-        'OMP_NUM_THREADS', 'OMP_WAIT_POLICY', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS',
+        'OMP_NUM_THREADS', 'OMP_THREAD_LIMIT', 'OMP_PROC_BIND', 'OMP_PLACES',
+        'OMP_WAIT_POLICY', 'OMP_DYNAMIC', 'OMP_MAX_ACTIVE_LEVELS', 'GOMP_CPU_AFFINITY',
+        'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS', 'MIMIR_RUNTIME_AUTOTUNE',
         'TF_NUM_INTRAOP_THREADS', 'TF_NUM_INTEROP_THREADS', 'JAX_PLATFORMS', 'PJRT_DEVICE',
         'CUDA_VISIBLE_DEVICES', 'MIMIR_TPU', 'MIMIR_TPU_TARGET',
     )
     mimir_environment_keys = {key for key in environment
-        if (key.startswith(('MIMIR_GPU_', 'MIMIR_DISABLE_', 'MIMIR_PLANNER_', 'MIMIR_ENABLE_'))
+        if (key.startswith(('MIMIR_CPU_', 'MIMIR_GPU_', 'MIMIR_DISABLE_', 'MIMIR_PLANNER_', 'MIMIR_ENABLE_'))
             and key != 'MIMIR_PLANNER_JSON')}
     effective_environment = {key: environment[key] for key in
         set(environment_keys) | mimir_environment_keys if key in environment}
@@ -252,7 +259,7 @@ def _execution_metadata(frameworks, mimir_executable, python_executables,
     native_source = ROOT / 'scripts/benchmarks/colab_real_model.cpp'
     model_source = ROOT / 'src/Model.cpp'
     sources = {path.name: _file_sha256(path) for path in
-               (Path(__file__), WORKER, native_source, model_source)}
+               (Path(__file__), WORKER, native_source, model_source, _GPU_POLICY_FILE)}
     version_path = ROOT / 'VERSION'
     mimir_version = version_path.read_text().strip() if version_path.is_file() else None
     return dict(host=host, executables=executables, sources=sources,
@@ -428,6 +435,9 @@ def _planning_diagnostics(result):
             name = str(node.get(key, 'unknown'))
             output[name] = output.get(name, 0) + 1
         return dict(sorted(output.items()))
+    observed={backend for line in result.get('runtime_audit','').splitlines()
+              if 'dispatchForwardLayer' in line
+              for backend in re.findall(r'backend=([^\s]+)',line) if backend!='FUSED_SKIP'}
     return dict(case=result.get('case'), configuration_id=result.get('configuration_id'),
                 trial=result.get('trial'), status=result.get('status'),
                 planned=plan.get('planned') if isinstance(plan, dict) else None,
@@ -441,6 +451,10 @@ def _planning_diagnostics(result):
                 planned_tensor_bytes=sum(int(node.get('bytes', 0) or 0) for node in active),
                 layer_profile=result.get('layer_profile', []),
                 layer_profile_scope=result.get('layer_profile_scope'),
+                diagnostic_forward_backends=sorted(observed),
+                diagnostic_cpu_fallback_observed=(result.get('backend') not in (None,'cpu') and 'CPU' in observed)
+                    if observed else None,
+                runtime_trace_scope=result.get('layer_profile_scope','separate diagnostic forward'),
                 runtime_trace=result.get('runtime_audit', ''))
 
 
@@ -509,6 +523,15 @@ def _summary(records, workloads, frameworks, backends, trials):
                        peak_process_rss_plus_swap_mib=stats['peak_process_rss_plus_swap_mib'],
                        speedup_vs_fastest=speedup, trials_ok=len(stats['trial_medians_ms']),
                        trials_requested=trials, status='measured' if elapsed is not None else 'incomplete')
+            if framework=='mimir':
+                observations=[_planning_diagnostics(record)
+                              for record in framework_times[framework]]
+                observed={route for observation in observations
+                          for route in observation['diagnostic_forward_backends']}
+                row['mimir_diagnostic_forward_backends']=' / '.join(sorted(observed))
+                row['mimir_diagnostic_cpu_fallback_observed']=any(
+                    observation['diagnostic_cpu_fallback_observed']
+                    for observation in observations) if observed else None
             detail.append(row)
             if speedup is not None:
                 score_values[framework].append(speedup)
@@ -604,6 +627,7 @@ def run_suite(output_dir, mimir_executable, frameworks=DEFAULT_FRAMEWORKS,
                 MIMIR_DISABLE_CPU='0' if job['backend'] == 'cpu' or options.get('allow_cpu_fallback', False) else '1',
                 MIMIR_PLANNER_JSON=str(result_path.with_suffix('.planner.json')),
             )
+            environment = _GPU_POLICY.environment(environment)
         budget = runner(command, environment, result_path.with_suffix('.log'),
                         timeout_s, memory_mib, cwd=ROOT)
         try:
@@ -615,6 +639,10 @@ def run_suite(output_dir, mimir_executable, frameworks=DEFAULT_FRAMEWORKS,
                       configuration_id=config['configuration_id'], trial=job['trial'],
                       seed=config['seed'], execution_fingerprint=execution_fingerprint,
                       process_budget=budget, claim='fixed-input forward inference only')
+        if job['framework']=='mimir':
+            result['gpu_environment']={key: environment[key] for key in
+                ('MIMIR_GPU_CUDA','MIMIR_DISABLE_CUDA',
+                 'MIMIR_GPU_VULKAN','MIMIR_DISABLE_VULKAN') if key in environment}
         if budget['budget_status'] != 'completed':
             result['status'] = budget['budget_status']
             result.setdefault('error', budget['budget_status'])
@@ -666,6 +694,7 @@ def run_suite(output_dir, mimir_executable, frameworks=DEFAULT_FRAMEWORKS,
         ('case', 'backend', 'configuration_id', 'framework', 'status', 'trials_ok',
          'trials_requested', 'parameter_count', 'forward_median_ms', 'forward_p95_ms',
          'parameter_count_ratio', 'comparison_status', 'min_ms', 'max_ms', 'trial_cv', 'variability',
+         'mimir_diagnostic_forward_backends', 'mimir_diagnostic_cpu_fallback_observed',
          'peak_process_rss_mib', 'peak_process_rss_plus_swap_mib',
          'speedup_vs_fastest'))
     _write_csv(output_dir / 'architecture-trials.csv', _trial_metrics(records),

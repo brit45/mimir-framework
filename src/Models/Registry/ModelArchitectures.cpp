@@ -8,6 +8,7 @@
 #include "Models/NLP/T5Model.hpp"
 #include "Models/NLP/VAETextModel.hpp"
 #include "Models/External/ExternalSafeTensorsModel.hpp"
+#include "Models/ScriptedGraphModel.hpp"
 #include "Models/Vision/HFVaeDecoderModel.hpp"
 #include "Models/Vision/ViTModel.hpp"
 #include "Models/Vision/VAEModel.hpp"
@@ -276,9 +277,19 @@ static CausalLMModel::Config causalLMCfgFromJson(const json& cfg) {
     out.num_kv_heads = jget<int>(cfg, "num_kv_heads", out.num_kv_heads);
     out.mlp_hidden = jget<int>(cfg, "mlp_hidden", out.mlp_hidden);
     out.causal_arch_version = jget<int>(cfg, "causal_arch_version", out.causal_arch_version);
+    out.full_attention_interval = jget<int>(cfg, "full_attention_interval", out.full_attention_interval);
+    out.attention_head_dim = jget<int>(cfg, "attention_head_dim", out.attention_head_dim);
+    out.linear_num_key_heads = jget<int>(cfg, "linear_num_key_heads", out.linear_num_key_heads);
+    out.linear_num_value_heads = jget<int>(cfg, "linear_num_value_heads", out.linear_num_value_heads);
+    out.linear_key_head_dim = jget<int>(cfg, "linear_key_head_dim", out.linear_key_head_dim);
+    out.linear_value_head_dim = jget<int>(cfg, "linear_value_head_dim", out.linear_value_head_dim);
+    out.linear_conv_kernel = jget<int>(cfg, "linear_conv_kernel", out.linear_conv_kernel);
+    out.partial_rotary_factor = jget<float>(cfg, "partial_rotary_factor", out.partial_rotary_factor);
+    out.reflection_steps = jget<int>(cfg, "reflection_steps", out.reflection_steps);
     out.local_conv_kernel = jget<int>(cfg, "local_conv_kernel", out.local_conv_kernel);
     out.local_conv_dilation = jget<int>(cfg, "local_conv_dilation", out.local_conv_dilation);
     out.fused_swiglu = jget<bool>(cfg, "fused_swiglu", out.fused_swiglu);
+    out.tie_word_embeddings = jget<bool>(cfg, "tie_word_embeddings", out.tie_word_embeddings);
     out.latent_dim = jget<int>(cfg, "latent_dim", out.latent_dim);
     out.padding_idx = jget<int>(cfg, "padding_idx", out.padding_idx);
     out.norm_eps = jget<float>(cfg, "norm_eps", out.norm_eps);
@@ -296,9 +307,20 @@ static json causalLMDefaultConfigJson() {
                 {"num_kv_heads", d.num_kv_heads},
                 {"mlp_hidden", d.mlp_hidden},
                 {"causal_arch_version", d.causal_arch_version},
+                {"full_attention_interval", d.full_attention_interval},
+                {"attention_head_dim", d.attention_head_dim},
+                {"linear_num_key_heads", d.linear_num_key_heads},
+                {"linear_num_value_heads", d.linear_num_value_heads},
+                {"linear_key_head_dim", d.linear_key_head_dim},
+                {"linear_value_head_dim", d.linear_value_head_dim},
+                {"linear_conv_kernel", d.linear_conv_kernel},
+                {"partial_rotary_factor", d.partial_rotary_factor},
+                {"reflection_steps", d.reflection_steps},
+                {"latent_dim", d.latent_dim},
                 {"local_conv_kernel", d.local_conv_kernel},
                 {"local_conv_dilation", d.local_conv_dilation},
                 {"fused_swiglu", d.fused_swiglu},
+                {"tie_word_embeddings", d.tie_word_embeddings},
                 {"viz_registered_tips_only", true},
                 {"viz_taps_max_frames", 64},
                 {"viz_taps_max_side", 64},
@@ -318,6 +340,7 @@ static VAETextModel::Config vaeTextCfgFromJson(const json& cfg) {
     out.mlp_hidden = jget<int>(cfg, "mlp_hidden", out.mlp_hidden);
     out.latent_tokens = jget<int>(cfg, "latent_tokens", out.latent_tokens);
     out.proj_dim = jget<int>(cfg, "proj_dim", out.proj_dim);
+    out.text_context_version = jget<int>(cfg, "text_context_version", out.text_context_version);
     out.decoder_causal = jget<bool>(cfg, "decoder_causal", out.decoder_causal);
     out.contextual_encoding = jget<bool>(cfg, "contextual_encoding", out.contextual_encoding);
     out.encoder_causal = jget<bool>(cfg, "encoder_causal", out.encoder_causal);
@@ -353,8 +376,10 @@ static json vaeTextDefaultConfigJson() {
         {"proj_dim", d.proj_dim},
         {"decoder_causal", d.decoder_causal},
         {"contextual_encoding", true}, {"encoder_causal", false},
-        {"text_context_version", 2}, {"content_dim", d.vocab_size},
+        {"text_context_version", d.text_context_version}, {"content_dim", d.vocab_size},
         {"content_weight", 0.1}, {"text_mask_ratio", 0.15},
+        {"text_mask_warmup_steps", 1000}, {"posterior_warmup_steps", 3000},
+        {"posterior_noise_warmup_steps", 1000},
         {"tokenizer_integrated", d.tokenizer_integrated},
         {"enable_conditional_encoder", d.enable_conditional_encoder},
         {"enable_context_heads", d.enable_context_heads},
@@ -372,8 +397,8 @@ static json vaeTextDefaultConfigJson() {
         {"context_semantic_weight", 0.08},
         {"context_thematic_weight", 0.05},
         {"context_dialog_weight", 0.10},
-        {"kl_beta", 0.01},
-        {"kl_warmup_steps", 0},
+        {"kl_beta", 0.001},
+        {"kl_warmup_steps", 1000},
         {"recon_loss", "ce"},
         {"logvar_clip_min", -6.0},
         {"logvar_clip_max", 2.0},
@@ -395,6 +420,8 @@ static json vaeTextDecodeDefaultConfigJson() {
         {"latent_tokens", d.latent_tokens},
         {"latent_dim", latent_dim},
         {"proj_dim", d.proj_dim},
+        {"text_context_version", d.text_context_version},
+        {"contextual_encoding", d.contextual_encoding},
         {"decoder_causal", d.decoder_causal},
         {"tokenizer_integrated", d.tokenizer_integrated},
         {"enable_conditional_encoder", d.enable_conditional_encoder},
@@ -1017,12 +1044,33 @@ std::shared_ptr<Model> Registry::create(const std::string& name, const json& con
         if (!config.contains("fused_swiglu")) cfg["fused_swiglu"] = false;
     }
 
+    if(key=="causal_lm" && config.is_object() && config.value("type",std::string())=="causal_lm" &&
+       cfg.value("causal_arch_version",1)<3) {
+        if(!config.contains("latent_dim"))cfg["latent_dim"]=-1;
+        if(!config.contains("norm_eps"))cfg["norm_eps"]=1e-5f;
+        if(!config.contains("rope_theta"))cfg["rope_theta"]=10000.f;
+    }
+
     // A serialized legacy VAEText must keep its original topology.
     if (key == "vae_text" && config.is_object() && config.value("type", std::string()) == "vae_text" &&
         !config.contains("text_context_version")) {
         cfg["contextual_encoding"] = false;
+        cfg["text_context_version"] = 1;
         cfg["text_mask_ratio"] = 0.0;
         cfg["content_weight"] = 0.0;
+    }
+    if (key == "vae_text_decode" && config.is_object() &&
+        config.value("type",std::string())=="vae_text_decode" && !config.contains("text_context_version"))
+        cfg["text_context_version"]=2;
+    if ((key=="vae_text" || key=="vae_text_decode") && cfg.value("text_context_version",3)<3) {
+        if (!config.contains("decoder_causal")) cfg["decoder_causal"]=true;
+        if (!config.contains("enable_context_heads")) cfg["enable_context_heads"]=true;
+        if (!config.contains("enable_conditional_encoder")) cfg["enable_conditional_encoder"]=true;
+        if (!config.contains("text_mask_warmup_steps")) cfg["text_mask_warmup_steps"]=0;
+        if (!config.contains("posterior_warmup_steps")) cfg["posterior_warmup_steps"]=0;
+        if (!config.contains("posterior_noise_warmup_steps")) cfg["posterior_noise_warmup_steps"]=0;
+        if (!config.contains("kl_warmup_steps")) cfg["kl_warmup_steps"]=0;
+        if (!config.contains("kl_beta")) cfg["kl_beta"]=0.01;
     }
 
     // Standardize metadata for serialization/rebuild.
@@ -1057,6 +1105,11 @@ std::shared_ptr<Model> Registry::create(const std::string& name, const json& con
 
 void Registry::ensureBuiltinsRegistered() const {
     std::call_once(builtins_once_, [&]() {
+        entries_.emplace("custom_graph", Entry{
+            "custom_graph", "Native graph composed by scripting modules or restored from MPK",
+            json::object(), [](const json& cfg) -> std::shared_ptr<Model> {
+                return std::make_shared<ScriptedGraphModel>(cfg);
+            }});
         entries_.emplace(
             "basic_mlp",
             Entry{
@@ -1094,7 +1147,7 @@ void Registry::ensureBuiltinsRegistered() const {
             "causal_lm",
             Entry{
                 "causal_lm",
-                "Decoder-only causal language model with a learned contextual latent bottleneck enabled by default (native Mimir layers)",
+                "Native hybrid causal text decoder: Gated DeltaNet / gated GQA (v3), with legacy v1/v2 checkpoint compatibility",
                 causalLMDefaultConfigJson(),
                 [](const json& cfg) -> std::shared_ptr<Model> {
                     auto m = std::make_shared<CausalLMModel>();

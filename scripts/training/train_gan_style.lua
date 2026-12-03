@@ -13,6 +13,8 @@ for _,a in ipairs(arg or {}) do
   if a=='--help' or a=='-h' then
     print([[GAN image -> image Mímir
 Entraînement: --source-root DIR --style-root DIR [--epochs 20] [--size 64]
+  Index: --source-index FILE|DIR --source-profile NAME --style-index FILE|DIR --style-profile NAME
+  --dataset-index / --dataset-profile désignent aussi le domaine source (split train).
   --channels 16 --d-channels 16 --lr 0.0002 --d-lr 0.001
   --dtype float32|float16|bfloat16 --content-weight 10 --seed 42 --out-dir checkpoint/gan_style --cpu
   --steps-per-epoch N : limite optionnelle (défaut: max des tailles des datasets)
@@ -26,6 +28,7 @@ Les sorties sont redimensionnées à la résolution d'entraînement et écrites 
   end
 end
 local opts = dofile(root..'/scripts/modules/args.lua').parse(arg)
+local TrainingDataset = dofile((ROOTWORK or ".").."/scripts/modules/training_dataset.lua")
 local FS = dofile(root..'/scripts/modules/fs.lua')
 local PPM = dofile(root..'/scripts/modules/image_ppm.lua')
 local function num(k, d, lo, integer)
@@ -57,7 +60,14 @@ local function read(path)
   local item, err = Mimir.IO.readImageRGBU8(path, side, side)
   assert(item, err); return chw(item.image, side)
 end
-if not inference then assert(opts['source-root'] and opts['style-root'], '--source-root et --style-root requis') end
+local source_selection,style_selection
+if not inference then
+  source_selection=TrainingDataset.resolve(opts,{index_key='source-index',index_aliases={'dataset-index'},
+    aliases={'source-root','dataset-root'},profile_key='source-profile',profile_aliases={'dataset-profile'},
+    split_key='dataset-split',formats={'annotated_images_v1'}})
+  style_selection=TrainingDataset.resolve(opts,{index_key='style-index',aliases={'style-root'},
+    profile_key='style-profile',split_key='style-split',formats={'annotated_images_v1'}})
+end
 local epochs = num('epochs',20,1,true)
 local steps = opts['steps-per-epoch'] and num('steps-per-epoch',1,1,true)
 local lr = num('lr',0.0002,1e-12)
@@ -68,8 +78,13 @@ local hidden = num('d-channels',16,1,true)
 local outdir = opts['out-dir'] or 'checkpoint/gan_style'
 if not inference then assert(FS.mkdir_p(outdir)) end
 -- Retenir seulement les chemins: le dataset global peut ensuite être remplacé.
-local function paths(dir)
-  local ok,n = Mimir.Dataset.load(dir,side,side,1,false,'',256,true)
+local function paths(selection)
+  -- Folder inference historically shares this image enumerator.
+  if type(selection)=='string' then
+    selection=TrainingDataset.resolve({['dataset-root']=selection},{formats={'annotated_images_v1'}})
+  end
+  local dir=selection.source
+  local ok,n = TrainingDataset.load(selection,side,side,1,false,'',256,true)
   assert(ok,n)
   local result={}
   for i=1,n do local item=assert(Mimir.Dataset.get(i,false)); if item.image_file and item.image_file~='' then result[#result+1]=item.image_file end end
@@ -91,7 +106,7 @@ if checkpoint then
   assert(#values==0, 'état GAN incompatible')
 end
 if not inference then
-  sources,styles=paths(opts['source-root']),paths(opts['style-root'])
+  sources,styles=paths(source_selection),paths(style_selection)
   steps=steps or math.max(#sources,#styles)
   assert(epochs>completed,'--epochs doit dépasser la dernière époque sauvegardée')
 end

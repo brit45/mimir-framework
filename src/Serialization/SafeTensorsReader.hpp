@@ -32,6 +32,7 @@ public:
     );
     
 private:
+    bool load_unchecked(Model& model,const std::string& path,const LoadOptions& options,std::string* error);
     CheckpointHashTree hash_tree_;
     struct ParsedTensor {
         std::string name;
@@ -41,6 +42,10 @@ private:
         size_t data_end;
     };
     
+    bool load_external(Model& model, const std::string& path, const json& header,
+                       const std::vector<ParsedTensor>& tensors, size_t data_offset,
+                       const LoadOptions& options, std::string* error);
+
     /**
      * Parse SafeTensors file header.
      */

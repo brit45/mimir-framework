@@ -63,8 +63,8 @@ local source = assert(PPM.read(input))
 local normalized = {}
 for index,value in ipairs(source.pixels) do normalized[index] = value/127.5-1 end
 
-local infer_script = "scripts/inferences/infer_vae_conv.lua"
-local edit_script = "scripts/inferences/edit_vae_conv.lua"
+local infer_script = "scripts/inferences/infer_vae_conv_generate.lua"
+local edit_script = "scripts/inferences/generate_edit_vae_conv.lua"
 local function roundtrip(checkpoint, name, expected, config)
   local raw = FS.join(directory, name..".raw")
   local decoded = FS.join(directory, name.."_decoded.ppm")
@@ -233,6 +233,7 @@ for _,mode in ipairs({"2d", "4d"}) do
         table.remove(manifest.tensor_index, index)
       end
     end
+    manifest.components.tensors = #manifest.tensor_index
     assert(write_json(manifest_path, manifest))
   end
   assert(write_json(path, architecture))
@@ -272,6 +273,7 @@ for index,entry in ipairs(assert(manifest.tensor_index)) do
   end
 end
 assert(removed, "The 4D fixture must contain detail reconstruction weights")
+manifest.components.tensors = #manifest.tensor_index
 assert(write_json(manifest_path, manifest))
 local missing_output = FS.join(directory, "missing_weights.ppm")
 run(edit_script, "missing_weights", {

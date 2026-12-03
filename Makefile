@@ -65,6 +65,16 @@ CMAKE_BINARY_DIR = /home/brito/Documents/lab/tensor-2
 #=============================================================================
 # Targets provided globally by CMake.
 
+# Special rule for the target test
+test:
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --cyan "Running tests..."
+	/usr/bin/ctest $(ARGS)
+.PHONY : test
+
+# Special rule for the target test
+test/fast: test
+.PHONY : test/fast
+
 # Special rule for the target edit_cache
 edit_cache:
 	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --cyan "No interactive CMake dialog available..."
@@ -188,6 +198,45 @@ mimir_core/fast:
 .PHONY : mimir_core/fast
 
 #=============================================================================
+# Target rules for targets named mimir_viz_smoke
+
+# Build rule for target.
+mimir_viz_smoke: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 mimir_viz_smoke
+.PHONY : mimir_viz_smoke
+
+# fast build rule for target.
+mimir_viz_smoke/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_viz_smoke.dir/build.make CMakeFiles/mimir_viz_smoke.dir/build
+.PHONY : mimir_viz_smoke/fast
+
+#=============================================================================
+# Target rules for targets named mimir_viz_script_smoke
+
+# Build rule for target.
+mimir_viz_script_smoke: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 mimir_viz_script_smoke
+.PHONY : mimir_viz_script_smoke
+
+# fast build rule for target.
+mimir_viz_script_smoke/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_viz_script_smoke.dir/build.make CMakeFiles/mimir_viz_script_smoke.dir/build
+.PHONY : mimir_viz_script_smoke/fast
+
+#=============================================================================
+# Target rules for targets named mimir_viz_scene_smoke
+
+# Build rule for target.
+mimir_viz_scene_smoke: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 mimir_viz_scene_smoke
+.PHONY : mimir_viz_scene_smoke
+
+# fast build rule for target.
+mimir_viz_scene_smoke/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_viz_scene_smoke.dir/build.make CMakeFiles/mimir_viz_scene_smoke.dir/build
+.PHONY : mimir_viz_scene_smoke/fast
+
+#=============================================================================
 # Target rules for targets named mimir
 
 # Build rule for target.
@@ -201,6 +250,370 @@ mimir/fast:
 .PHONY : mimir/fast
 
 #=============================================================================
+# Target rules for targets named Experimental
+
+# Build rule for target.
+Experimental: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 Experimental
+.PHONY : Experimental
+
+# fast build rule for target.
+Experimental/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Experimental.dir/build.make CMakeFiles/Experimental.dir/build
+.PHONY : Experimental/fast
+
+#=============================================================================
+# Target rules for targets named Nightly
+
+# Build rule for target.
+Nightly: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 Nightly
+.PHONY : Nightly
+
+# fast build rule for target.
+Nightly/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Nightly.dir/build.make CMakeFiles/Nightly.dir/build
+.PHONY : Nightly/fast
+
+#=============================================================================
+# Target rules for targets named Continuous
+
+# Build rule for target.
+Continuous: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 Continuous
+.PHONY : Continuous
+
+# fast build rule for target.
+Continuous/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Continuous.dir/build.make CMakeFiles/Continuous.dir/build
+.PHONY : Continuous/fast
+
+#=============================================================================
+# Target rules for targets named NightlyMemoryCheck
+
+# Build rule for target.
+NightlyMemoryCheck: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 NightlyMemoryCheck
+.PHONY : NightlyMemoryCheck
+
+# fast build rule for target.
+NightlyMemoryCheck/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/NightlyMemoryCheck.dir/build.make CMakeFiles/NightlyMemoryCheck.dir/build
+.PHONY : NightlyMemoryCheck/fast
+
+#=============================================================================
+# Target rules for targets named NightlyStart
+
+# Build rule for target.
+NightlyStart: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 NightlyStart
+.PHONY : NightlyStart
+
+# fast build rule for target.
+NightlyStart/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/NightlyStart.dir/build.make CMakeFiles/NightlyStart.dir/build
+.PHONY : NightlyStart/fast
+
+#=============================================================================
+# Target rules for targets named NightlyUpdate
+
+# Build rule for target.
+NightlyUpdate: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 NightlyUpdate
+.PHONY : NightlyUpdate
+
+# fast build rule for target.
+NightlyUpdate/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/NightlyUpdate.dir/build.make CMakeFiles/NightlyUpdate.dir/build
+.PHONY : NightlyUpdate/fast
+
+#=============================================================================
+# Target rules for targets named NightlyConfigure
+
+# Build rule for target.
+NightlyConfigure: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 NightlyConfigure
+.PHONY : NightlyConfigure
+
+# fast build rule for target.
+NightlyConfigure/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/NightlyConfigure.dir/build.make CMakeFiles/NightlyConfigure.dir/build
+.PHONY : NightlyConfigure/fast
+
+#=============================================================================
+# Target rules for targets named NightlyBuild
+
+# Build rule for target.
+NightlyBuild: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 NightlyBuild
+.PHONY : NightlyBuild
+
+# fast build rule for target.
+NightlyBuild/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/NightlyBuild.dir/build.make CMakeFiles/NightlyBuild.dir/build
+.PHONY : NightlyBuild/fast
+
+#=============================================================================
+# Target rules for targets named NightlyTest
+
+# Build rule for target.
+NightlyTest: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 NightlyTest
+.PHONY : NightlyTest
+
+# fast build rule for target.
+NightlyTest/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/NightlyTest.dir/build.make CMakeFiles/NightlyTest.dir/build
+.PHONY : NightlyTest/fast
+
+#=============================================================================
+# Target rules for targets named NightlyCoverage
+
+# Build rule for target.
+NightlyCoverage: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 NightlyCoverage
+.PHONY : NightlyCoverage
+
+# fast build rule for target.
+NightlyCoverage/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/NightlyCoverage.dir/build.make CMakeFiles/NightlyCoverage.dir/build
+.PHONY : NightlyCoverage/fast
+
+#=============================================================================
+# Target rules for targets named NightlyMemCheck
+
+# Build rule for target.
+NightlyMemCheck: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 NightlyMemCheck
+.PHONY : NightlyMemCheck
+
+# fast build rule for target.
+NightlyMemCheck/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/NightlyMemCheck.dir/build.make CMakeFiles/NightlyMemCheck.dir/build
+.PHONY : NightlyMemCheck/fast
+
+#=============================================================================
+# Target rules for targets named NightlySubmit
+
+# Build rule for target.
+NightlySubmit: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 NightlySubmit
+.PHONY : NightlySubmit
+
+# fast build rule for target.
+NightlySubmit/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/NightlySubmit.dir/build.make CMakeFiles/NightlySubmit.dir/build
+.PHONY : NightlySubmit/fast
+
+#=============================================================================
+# Target rules for targets named ExperimentalStart
+
+# Build rule for target.
+ExperimentalStart: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ExperimentalStart
+.PHONY : ExperimentalStart
+
+# fast build rule for target.
+ExperimentalStart/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/ExperimentalStart.dir/build.make CMakeFiles/ExperimentalStart.dir/build
+.PHONY : ExperimentalStart/fast
+
+#=============================================================================
+# Target rules for targets named ExperimentalUpdate
+
+# Build rule for target.
+ExperimentalUpdate: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ExperimentalUpdate
+.PHONY : ExperimentalUpdate
+
+# fast build rule for target.
+ExperimentalUpdate/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/ExperimentalUpdate.dir/build.make CMakeFiles/ExperimentalUpdate.dir/build
+.PHONY : ExperimentalUpdate/fast
+
+#=============================================================================
+# Target rules for targets named ExperimentalConfigure
+
+# Build rule for target.
+ExperimentalConfigure: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ExperimentalConfigure
+.PHONY : ExperimentalConfigure
+
+# fast build rule for target.
+ExperimentalConfigure/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/ExperimentalConfigure.dir/build.make CMakeFiles/ExperimentalConfigure.dir/build
+.PHONY : ExperimentalConfigure/fast
+
+#=============================================================================
+# Target rules for targets named ExperimentalBuild
+
+# Build rule for target.
+ExperimentalBuild: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ExperimentalBuild
+.PHONY : ExperimentalBuild
+
+# fast build rule for target.
+ExperimentalBuild/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/ExperimentalBuild.dir/build.make CMakeFiles/ExperimentalBuild.dir/build
+.PHONY : ExperimentalBuild/fast
+
+#=============================================================================
+# Target rules for targets named ExperimentalTest
+
+# Build rule for target.
+ExperimentalTest: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ExperimentalTest
+.PHONY : ExperimentalTest
+
+# fast build rule for target.
+ExperimentalTest/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/ExperimentalTest.dir/build.make CMakeFiles/ExperimentalTest.dir/build
+.PHONY : ExperimentalTest/fast
+
+#=============================================================================
+# Target rules for targets named ExperimentalCoverage
+
+# Build rule for target.
+ExperimentalCoverage: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ExperimentalCoverage
+.PHONY : ExperimentalCoverage
+
+# fast build rule for target.
+ExperimentalCoverage/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/ExperimentalCoverage.dir/build.make CMakeFiles/ExperimentalCoverage.dir/build
+.PHONY : ExperimentalCoverage/fast
+
+#=============================================================================
+# Target rules for targets named ExperimentalMemCheck
+
+# Build rule for target.
+ExperimentalMemCheck: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ExperimentalMemCheck
+.PHONY : ExperimentalMemCheck
+
+# fast build rule for target.
+ExperimentalMemCheck/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/ExperimentalMemCheck.dir/build.make CMakeFiles/ExperimentalMemCheck.dir/build
+.PHONY : ExperimentalMemCheck/fast
+
+#=============================================================================
+# Target rules for targets named ExperimentalSubmit
+
+# Build rule for target.
+ExperimentalSubmit: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ExperimentalSubmit
+.PHONY : ExperimentalSubmit
+
+# fast build rule for target.
+ExperimentalSubmit/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/ExperimentalSubmit.dir/build.make CMakeFiles/ExperimentalSubmit.dir/build
+.PHONY : ExperimentalSubmit/fast
+
+#=============================================================================
+# Target rules for targets named ContinuousStart
+
+# Build rule for target.
+ContinuousStart: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ContinuousStart
+.PHONY : ContinuousStart
+
+# fast build rule for target.
+ContinuousStart/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/ContinuousStart.dir/build.make CMakeFiles/ContinuousStart.dir/build
+.PHONY : ContinuousStart/fast
+
+#=============================================================================
+# Target rules for targets named ContinuousUpdate
+
+# Build rule for target.
+ContinuousUpdate: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ContinuousUpdate
+.PHONY : ContinuousUpdate
+
+# fast build rule for target.
+ContinuousUpdate/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/ContinuousUpdate.dir/build.make CMakeFiles/ContinuousUpdate.dir/build
+.PHONY : ContinuousUpdate/fast
+
+#=============================================================================
+# Target rules for targets named ContinuousConfigure
+
+# Build rule for target.
+ContinuousConfigure: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ContinuousConfigure
+.PHONY : ContinuousConfigure
+
+# fast build rule for target.
+ContinuousConfigure/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/ContinuousConfigure.dir/build.make CMakeFiles/ContinuousConfigure.dir/build
+.PHONY : ContinuousConfigure/fast
+
+#=============================================================================
+# Target rules for targets named ContinuousBuild
+
+# Build rule for target.
+ContinuousBuild: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ContinuousBuild
+.PHONY : ContinuousBuild
+
+# fast build rule for target.
+ContinuousBuild/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/ContinuousBuild.dir/build.make CMakeFiles/ContinuousBuild.dir/build
+.PHONY : ContinuousBuild/fast
+
+#=============================================================================
+# Target rules for targets named ContinuousTest
+
+# Build rule for target.
+ContinuousTest: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ContinuousTest
+.PHONY : ContinuousTest
+
+# fast build rule for target.
+ContinuousTest/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/ContinuousTest.dir/build.make CMakeFiles/ContinuousTest.dir/build
+.PHONY : ContinuousTest/fast
+
+#=============================================================================
+# Target rules for targets named ContinuousCoverage
+
+# Build rule for target.
+ContinuousCoverage: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ContinuousCoverage
+.PHONY : ContinuousCoverage
+
+# fast build rule for target.
+ContinuousCoverage/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/ContinuousCoverage.dir/build.make CMakeFiles/ContinuousCoverage.dir/build
+.PHONY : ContinuousCoverage/fast
+
+#=============================================================================
+# Target rules for targets named ContinuousMemCheck
+
+# Build rule for target.
+ContinuousMemCheck: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ContinuousMemCheck
+.PHONY : ContinuousMemCheck
+
+# fast build rule for target.
+ContinuousMemCheck/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/ContinuousMemCheck.dir/build.make CMakeFiles/ContinuousMemCheck.dir/build
+.PHONY : ContinuousMemCheck/fast
+
+#=============================================================================
+# Target rules for targets named ContinuousSubmit
+
+# Build rule for target.
+ContinuousSubmit: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ContinuousSubmit
+.PHONY : ContinuousSubmit
+
+# fast build rule for target.
+ContinuousSubmit/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/ContinuousSubmit.dir/build.make CMakeFiles/ContinuousSubmit.dir/build
+.PHONY : ContinuousSubmit/fast
+
+#=============================================================================
 # Target rules for targets named appimage
 
 # Build rule for target.
@@ -212,6 +625,2172 @@ appimage: cmake_check_build_system
 appimage/fast:
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/appimage.dir/build.make CMakeFiles/appimage.dir/build
 .PHONY : appimage/fast
+
+#=============================================================================
+# Target rules for targets named CompileTest.HeadlessVisualizer
+
+# Build rule for target.
+CompileTest.HeadlessVisualizer: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 CompileTest.HeadlessVisualizer
+.PHONY : CompileTest.HeadlessVisualizer
+
+# fast build rule for target.
+CompileTest.HeadlessVisualizer/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/CompileTest.HeadlessVisualizer.dir/build.make Tests/CMakeFiles/CompileTest.HeadlessVisualizer.dir/build
+.PHONY : CompileTest.HeadlessVisualizer/fast
+
+#=============================================================================
+# Target rules for targets named CompileTest.OptimizerAVX2
+
+# Build rule for target.
+CompileTest.OptimizerAVX2: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 CompileTest.OptimizerAVX2
+.PHONY : CompileTest.OptimizerAVX2
+
+# fast build rule for target.
+CompileTest.OptimizerAVX2/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/CompileTest.OptimizerAVX2.dir/build.make Tests/CMakeFiles/CompileTest.OptimizerAVX2.dir/build
+.PHONY : CompileTest.OptimizerAVX2/fast
+
+#=============================================================================
+# Target rules for targets named CompileTest.OptimizerPortable
+
+# Build rule for target.
+CompileTest.OptimizerPortable: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 CompileTest.OptimizerPortable
+.PHONY : CompileTest.OptimizerPortable
+
+# fast build rule for target.
+CompileTest.OptimizerPortable/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/CompileTest.OptimizerPortable.dir/build.make Tests/CMakeFiles/CompileTest.OptimizerPortable.dir/build
+.PHONY : CompileTest.OptimizerPortable/fast
+
+#=============================================================================
+# Target rules for targets named LRDecayTest.Warmup
+
+# Build rule for target.
+LRDecayTest.Warmup: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 LRDecayTest.Warmup
+.PHONY : LRDecayTest.Warmup
+
+# fast build rule for target.
+LRDecayTest.Warmup/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/LRDecayTest.Warmup.dir/build.make Tests/CMakeFiles/LRDecayTest.Warmup.dir/build
+.PHONY : LRDecayTest.Warmup/fast
+
+#=============================================================================
+# Target rules for targets named LRDecayTest.Boundaries
+
+# Build rule for target.
+LRDecayTest.Boundaries: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 LRDecayTest.Boundaries
+.PHONY : LRDecayTest.Boundaries
+
+# fast build rule for target.
+LRDecayTest.Boundaries/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/LRDecayTest.Boundaries.dir/build.make Tests/CMakeFiles/LRDecayTest.Boundaries.dir/build
+.PHONY : LRDecayTest.Boundaries/fast
+
+#=============================================================================
+# Target rules for targets named SerializationTest.RoundTrip
+
+# Build rule for target.
+SerializationTest.RoundTrip: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 SerializationTest.RoundTrip
+.PHONY : SerializationTest.RoundTrip
+
+# fast build rule for target.
+SerializationTest.RoundTrip/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/SerializationTest.RoundTrip.dir/build.make Tests/CMakeFiles/SerializationTest.RoundTrip.dir/build
+.PHONY : SerializationTest.RoundTrip/fast
+
+#=============================================================================
+# Target rules for targets named SerializationTest.Deterministic
+
+# Build rule for target.
+SerializationTest.Deterministic: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 SerializationTest.Deterministic
+.PHONY : SerializationTest.Deterministic
+
+# fast build rule for target.
+SerializationTest.Deterministic/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/SerializationTest.Deterministic.dir/build.make Tests/CMakeFiles/SerializationTest.Deterministic.dir/build
+.PHONY : SerializationTest.Deterministic/fast
+
+#=============================================================================
+# Target rules for targets named SerializationTest.CorruptedInput
+
+# Build rule for target.
+SerializationTest.CorruptedInput: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 SerializationTest.CorruptedInput
+.PHONY : SerializationTest.CorruptedInput
+
+# fast build rule for target.
+SerializationTest.CorruptedInput/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/SerializationTest.CorruptedInput.dir/build.make Tests/CMakeFiles/SerializationTest.CorruptedInput.dir/build
+.PHONY : SerializationTest.CorruptedInput/fast
+
+#=============================================================================
+# Target rules for targets named RegistryTest.CfgFromConfig
+
+# Build rule for target.
+RegistryTest.CfgFromConfig: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RegistryTest.CfgFromConfig
+.PHONY : RegistryTest.CfgFromConfig
+
+# fast build rule for target.
+RegistryTest.CfgFromConfig/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RegistryTest.CfgFromConfig.dir/build.make Tests/CMakeFiles/RegistryTest.CfgFromConfig.dir/build
+.PHONY : RegistryTest.CfgFromConfig/fast
+
+#=============================================================================
+# Target rules for targets named RegistryTest.CreateFromConfig
+
+# Build rule for target.
+RegistryTest.CreateFromConfig: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RegistryTest.CreateFromConfig
+.PHONY : RegistryTest.CreateFromConfig
+
+# fast build rule for target.
+RegistryTest.CreateFromConfig/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RegistryTest.CreateFromConfig.dir/build.make Tests/CMakeFiles/RegistryTest.CreateFromConfig.dir/build
+.PHONY : RegistryTest.CreateFromConfig/fast
+
+#=============================================================================
+# Target rules for targets named LuaTest.CreateFromConfig
+
+# Build rule for target.
+LuaTest.CreateFromConfig: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 LuaTest.CreateFromConfig
+.PHONY : LuaTest.CreateFromConfig
+
+# fast build rule for target.
+LuaTest.CreateFromConfig/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/LuaTest.CreateFromConfig.dir/build.make Tests/CMakeFiles/LuaTest.CreateFromConfig.dir/build
+.PHONY : LuaTest.CreateFromConfig/fast
+
+#=============================================================================
+# Target rules for targets named FrameworkTest.TokenizerBasics
+
+# Build rule for target.
+FrameworkTest.TokenizerBasics: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 FrameworkTest.TokenizerBasics
+.PHONY : FrameworkTest.TokenizerBasics
+
+# fast build rule for target.
+FrameworkTest.TokenizerBasics/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/FrameworkTest.TokenizerBasics.dir/build.make Tests/CMakeFiles/FrameworkTest.TokenizerBasics.dir/build
+.PHONY : FrameworkTest.TokenizerBasics/fast
+
+#=============================================================================
+# Target rules for targets named FrameworkTest.TokenizerBPE
+
+# Build rule for target.
+FrameworkTest.TokenizerBPE: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 FrameworkTest.TokenizerBPE
+.PHONY : FrameworkTest.TokenizerBPE
+
+# fast build rule for target.
+FrameworkTest.TokenizerBPE/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/FrameworkTest.TokenizerBPE.dir/build.make Tests/CMakeFiles/FrameworkTest.TokenizerBPE.dir/build
+.PHONY : FrameworkTest.TokenizerBPE/fast
+
+#=============================================================================
+# Target rules for targets named FrameworkTest.EncoderBasics
+
+# Build rule for target.
+FrameworkTest.EncoderBasics: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 FrameworkTest.EncoderBasics
+.PHONY : FrameworkTest.EncoderBasics
+
+# fast build rule for target.
+FrameworkTest.EncoderBasics/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/FrameworkTest.EncoderBasics.dir/build.make Tests/CMakeFiles/FrameworkTest.EncoderBasics.dir/build
+.PHONY : FrameworkTest.EncoderBasics/fast
+
+#=============================================================================
+# Target rules for targets named FrameworkTest.MemoryGuard
+
+# Build rule for target.
+FrameworkTest.MemoryGuard: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 FrameworkTest.MemoryGuard
+.PHONY : FrameworkTest.MemoryGuard
+
+# fast build rule for target.
+FrameworkTest.MemoryGuard/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/FrameworkTest.MemoryGuard.dir/build.make Tests/CMakeFiles/FrameworkTest.MemoryGuard.dir/build
+.PHONY : FrameworkTest.MemoryGuard/fast
+
+#=============================================================================
+# Target rules for targets named FrameworkTest.OverrideParsing
+
+# Build rule for target.
+FrameworkTest.OverrideParsing: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 FrameworkTest.OverrideParsing
+.PHONY : FrameworkTest.OverrideParsing
+
+# fast build rule for target.
+FrameworkTest.OverrideParsing/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/FrameworkTest.OverrideParsing.dir/build.make Tests/CMakeFiles/FrameworkTest.OverrideParsing.dir/build
+.PHONY : FrameworkTest.OverrideParsing/fast
+
+#=============================================================================
+# Target rules for targets named RegistryTest.Aliases
+
+# Build rule for target.
+RegistryTest.Aliases: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RegistryTest.Aliases
+.PHONY : RegistryTest.Aliases
+
+# fast build rule for target.
+RegistryTest.Aliases/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RegistryTest.Aliases.dir/build.make Tests/CMakeFiles/RegistryTest.Aliases.dir/build
+.PHONY : RegistryTest.Aliases/fast
+
+#=============================================================================
+# Target rules for targets named LuaTest.ApiBasics
+
+# Build rule for target.
+LuaTest.ApiBasics: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 LuaTest.ApiBasics
+.PHONY : LuaTest.ApiBasics
+
+# fast build rule for target.
+LuaTest.ApiBasics/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/LuaTest.ApiBasics.dir/build.make Tests/CMakeFiles/LuaTest.ApiBasics.dir/build
+.PHONY : LuaTest.ApiBasics/fast
+
+#=============================================================================
+# Target rules for targets named LuaTest.Gradients
+
+# Build rule for target.
+LuaTest.Gradients: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 LuaTest.Gradients
+.PHONY : LuaTest.Gradients
+
+# fast build rule for target.
+LuaTest.Gradients/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/LuaTest.Gradients.dir/build.make Tests/CMakeFiles/LuaTest.Gradients.dir/build
+.PHONY : LuaTest.Gradients/fast
+
+#=============================================================================
+# Target rules for targets named LuaTest.ModelDType
+
+# Build rule for target.
+LuaTest.ModelDType: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 LuaTest.ModelDType
+.PHONY : LuaTest.ModelDType
+
+# fast build rule for target.
+LuaTest.ModelDType/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/LuaTest.ModelDType.dir/build.make Tests/CMakeFiles/LuaTest.ModelDType.dir/build
+.PHONY : LuaTest.ModelDType/fast
+
+#=============================================================================
+# Target rules for targets named LuaTest.CreateFromConfigErrors
+
+# Build rule for target.
+LuaTest.CreateFromConfigErrors: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 LuaTest.CreateFromConfigErrors
+.PHONY : LuaTest.CreateFromConfigErrors
+
+# fast build rule for target.
+LuaTest.CreateFromConfigErrors/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/LuaTest.CreateFromConfigErrors.dir/build.make Tests/CMakeFiles/LuaTest.CreateFromConfigErrors.dir/build
+.PHONY : LuaTest.CreateFromConfigErrors/fast
+
+#=============================================================================
+# Target rules for targets named SerializationTest.SafeTensorsModel
+
+# Build rule for target.
+SerializationTest.SafeTensorsModel: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 SerializationTest.SafeTensorsModel
+.PHONY : SerializationTest.SafeTensorsModel
+
+# fast build rule for target.
+SerializationTest.SafeTensorsModel/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/SerializationTest.SafeTensorsModel.dir/build.make Tests/CMakeFiles/SerializationTest.SafeTensorsModel.dir/build
+.PHONY : SerializationTest.SafeTensorsModel/fast
+
+#=============================================================================
+# Target rules for targets named SerializationTest.SafeTensorsCompliance
+
+# Build rule for target.
+SerializationTest.SafeTensorsCompliance: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 SerializationTest.SafeTensorsCompliance
+.PHONY : SerializationTest.SafeTensorsCompliance
+
+# fast build rule for target.
+SerializationTest.SafeTensorsCompliance/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/SerializationTest.SafeTensorsCompliance.dir/build.make Tests/CMakeFiles/SerializationTest.SafeTensorsCompliance.dir/build
+.PHONY : SerializationTest.SafeTensorsCompliance/fast
+
+#=============================================================================
+# Target rules for targets named SerializationTest.RawFolderModel
+
+# Build rule for target.
+SerializationTest.RawFolderModel: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 SerializationTest.RawFolderModel
+.PHONY : SerializationTest.RawFolderModel
+
+# fast build rule for target.
+SerializationTest.RawFolderModel/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/SerializationTest.RawFolderModel.dir/build.make Tests/CMakeFiles/SerializationTest.RawFolderModel.dir/build
+.PHONY : SerializationTest.RawFolderModel/fast
+
+#=============================================================================
+# Target rules for targets named SerializationTest.DebugJsonModel
+
+# Build rule for target.
+SerializationTest.DebugJsonModel: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 SerializationTest.DebugJsonModel
+.PHONY : SerializationTest.DebugJsonModel
+
+# fast build rule for target.
+SerializationTest.DebugJsonModel/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/SerializationTest.DebugJsonModel.dir/build.make Tests/CMakeFiles/SerializationTest.DebugJsonModel.dir/build
+.PHONY : SerializationTest.DebugJsonModel/fast
+
+#=============================================================================
+# Target rules for targets named SerializationTest.StrictMissingAssets
+
+# Build rule for target.
+SerializationTest.StrictMissingAssets: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 SerializationTest.StrictMissingAssets
+.PHONY : SerializationTest.StrictMissingAssets
+
+# fast build rule for target.
+SerializationTest.StrictMissingAssets/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/SerializationTest.StrictMissingAssets.dir/build.make Tests/CMakeFiles/SerializationTest.StrictMissingAssets.dir/build
+.PHONY : SerializationTest.StrictMissingAssets/fast
+
+#=============================================================================
+# Target rules for targets named BridgeTest.RustParity
+
+# Build rule for target.
+BridgeTest.RustParity: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 BridgeTest.RustParity
+.PHONY : BridgeTest.RustParity
+
+# fast build rule for target.
+BridgeTest.RustParity/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/BridgeTest.RustParity.dir/build.make Tests/CMakeFiles/BridgeTest.RustParity.dir/build
+.PHONY : BridgeTest.RustParity/fast
+
+#=============================================================================
+# Target rules for targets named BridgeTest.API
+
+# Build rule for target.
+BridgeTest.API: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 BridgeTest.API
+.PHONY : BridgeTest.API
+
+# fast build rule for target.
+BridgeTest.API/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/BridgeTest.API.dir/build.make Tests/CMakeFiles/BridgeTest.API.dir/build
+.PHONY : BridgeTest.API/fast
+
+#=============================================================================
+# Target rules for targets named FrameworkTest.TokenizerJsonControlChars
+
+# Build rule for target.
+FrameworkTest.TokenizerJsonControlChars: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 FrameworkTest.TokenizerJsonControlChars
+.PHONY : FrameworkTest.TokenizerJsonControlChars
+
+# fast build rule for target.
+FrameworkTest.TokenizerJsonControlChars/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/FrameworkTest.TokenizerJsonControlChars.dir/build.make Tests/CMakeFiles/FrameworkTest.TokenizerJsonControlChars.dir/build
+.PHONY : FrameworkTest.TokenizerJsonControlChars/fast
+
+#=============================================================================
+# Target rules for targets named FrameworkTest.OverrideErrors
+
+# Build rule for target.
+FrameworkTest.OverrideErrors: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 FrameworkTest.OverrideErrors
+.PHONY : FrameworkTest.OverrideErrors
+
+# fast build rule for target.
+FrameworkTest.OverrideErrors/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/FrameworkTest.OverrideErrors.dir/build.make Tests/CMakeFiles/FrameworkTest.OverrideErrors.dir/build
+.PHONY : FrameworkTest.OverrideErrors/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.NamedRouting
+
+# Build rule for target.
+RuntimeTest.NamedRouting: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.NamedRouting
+.PHONY : RuntimeTest.NamedRouting
+
+# fast build rule for target.
+RuntimeTest.NamedRouting/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.NamedRouting.dir/build.make Tests/CMakeFiles/RuntimeTest.NamedRouting.dir/build
+.PHONY : RuntimeTest.NamedRouting/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.EmbeddingIntInputs
+
+# Build rule for target.
+RuntimeTest.EmbeddingIntInputs: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.EmbeddingIntInputs
+.PHONY : RuntimeTest.EmbeddingIntInputs
+
+# fast build rule for target.
+RuntimeTest.EmbeddingIntInputs/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.EmbeddingIntInputs.dir/build.make Tests/CMakeFiles/RuntimeTest.EmbeddingIntInputs.dir/build
+.PHONY : RuntimeTest.EmbeddingIntInputs/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.ResidualMerge
+
+# Build rule for target.
+RuntimeTest.ResidualMerge: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.ResidualMerge
+.PHONY : RuntimeTest.ResidualMerge
+
+# fast build rule for target.
+RuntimeTest.ResidualMerge/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.ResidualMerge.dir/build.make Tests/CMakeFiles/RuntimeTest.ResidualMerge.dir/build
+.PHONY : RuntimeTest.ResidualMerge/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.AllLayerTypes
+
+# Build rule for target.
+RuntimeTest.AllLayerTypes: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.AllLayerTypes
+.PHONY : RuntimeTest.AllLayerTypes
+
+# fast build rule for target.
+RuntimeTest.AllLayerTypes/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.AllLayerTypes.dir/build.make Tests/CMakeFiles/RuntimeTest.AllLayerTypes.dir/build
+.PHONY : RuntimeTest.AllLayerTypes/fast
+
+#=============================================================================
+# Target rules for targets named ModelTest.WeightBlocks
+
+# Build rule for target.
+ModelTest.WeightBlocks: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ModelTest.WeightBlocks
+.PHONY : ModelTest.WeightBlocks
+
+# fast build rule for target.
+ModelTest.WeightBlocks/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/ModelTest.WeightBlocks.dir/build.make Tests/CMakeFiles/ModelTest.WeightBlocks.dir/build
+.PHONY : ModelTest.WeightBlocks/fast
+
+#=============================================================================
+# Target rules for targets named ModelTest.TrainStepFreeze
+
+# Build rule for target.
+ModelTest.TrainStepFreeze: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ModelTest.TrainStepFreeze
+.PHONY : ModelTest.TrainStepFreeze
+
+# fast build rule for target.
+ModelTest.TrainStepFreeze/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/ModelTest.TrainStepFreeze.dir/build.make Tests/CMakeFiles/ModelTest.TrainStepFreeze.dir/build
+.PHONY : ModelTest.TrainStepFreeze/fast
+
+#=============================================================================
+# Target rules for targets named ModelTest.TrainStepDispatch
+
+# Build rule for target.
+ModelTest.TrainStepDispatch: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ModelTest.TrainStepDispatch
+.PHONY : ModelTest.TrainStepDispatch
+
+# fast build rule for target.
+ModelTest.TrainStepDispatch/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/ModelTest.TrainStepDispatch.dir/build.make Tests/CMakeFiles/ModelTest.TrainStepDispatch.dir/build
+.PHONY : ModelTest.TrainStepDispatch/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.ReconstructionLoss
+
+# Build rule for target.
+RuntimeTest.ReconstructionLoss: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.ReconstructionLoss
+.PHONY : RuntimeTest.ReconstructionLoss
+
+# fast build rule for target.
+RuntimeTest.ReconstructionLoss/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.ReconstructionLoss.dir/build.make Tests/CMakeFiles/RuntimeTest.ReconstructionLoss.dir/build
+.PHONY : RuntimeTest.ReconstructionLoss/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.OptimizerDispatch
+
+# Build rule for target.
+RuntimeTest.OptimizerDispatch: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.OptimizerDispatch
+.PHONY : RuntimeTest.OptimizerDispatch
+
+# fast build rule for target.
+RuntimeTest.OptimizerDispatch/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.OptimizerDispatch.dir/build.make Tests/CMakeFiles/RuntimeTest.OptimizerDispatch.dir/build
+.PHONY : RuntimeTest.OptimizerDispatch/fast
+
+#=============================================================================
+# Target rules for targets named ModelTest.ExtendedOptimizers
+
+# Build rule for target.
+ModelTest.ExtendedOptimizers: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ModelTest.ExtendedOptimizers
+.PHONY : ModelTest.ExtendedOptimizers
+
+# fast build rule for target.
+ModelTest.ExtendedOptimizers/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/ModelTest.ExtendedOptimizers.dir/build.make Tests/CMakeFiles/ModelTest.ExtendedOptimizers.dir/build
+.PHONY : ModelTest.ExtendedOptimizers/fast
+
+#=============================================================================
+# Target rules for targets named FrameworkTest.DType
+
+# Build rule for target.
+FrameworkTest.DType: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 FrameworkTest.DType
+.PHONY : FrameworkTest.DType
+
+# fast build rule for target.
+FrameworkTest.DType/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/FrameworkTest.DType.dir/build.make Tests/CMakeFiles/FrameworkTest.DType.dir/build
+.PHONY : FrameworkTest.DType/fast
+
+#=============================================================================
+# Target rules for targets named FrameworkTest.PlannerLifetimes
+
+# Build rule for target.
+FrameworkTest.PlannerLifetimes: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 FrameworkTest.PlannerLifetimes
+.PHONY : FrameworkTest.PlannerLifetimes
+
+# fast build rule for target.
+FrameworkTest.PlannerLifetimes/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/FrameworkTest.PlannerLifetimes.dir/build.make Tests/CMakeFiles/FrameworkTest.PlannerLifetimes.dir/build
+.PHONY : FrameworkTest.PlannerLifetimes/fast
+
+#=============================================================================
+# Target rules for targets named FrameworkTest.PlannerFusionAndScratch
+
+# Build rule for target.
+FrameworkTest.PlannerFusionAndScratch: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 FrameworkTest.PlannerFusionAndScratch
+.PHONY : FrameworkTest.PlannerFusionAndScratch
+
+# fast build rule for target.
+FrameworkTest.PlannerFusionAndScratch/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/FrameworkTest.PlannerFusionAndScratch.dir/build.make Tests/CMakeFiles/FrameworkTest.PlannerFusionAndScratch.dir/build
+.PHONY : FrameworkTest.PlannerFusionAndScratch/fast
+
+#=============================================================================
+# Target rules for targets named FrameworkTest.RuntimeCapabilities
+
+# Build rule for target.
+FrameworkTest.RuntimeCapabilities: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 FrameworkTest.RuntimeCapabilities
+.PHONY : FrameworkTest.RuntimeCapabilities
+
+# fast build rule for target.
+FrameworkTest.RuntimeCapabilities/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/FrameworkTest.RuntimeCapabilities.dir/build.make Tests/CMakeFiles/FrameworkTest.RuntimeCapabilities.dir/build
+.PHONY : FrameworkTest.RuntimeCapabilities/fast
+
+#=============================================================================
+# Target rules for targets named FrameworkTest.ExecutionPlan
+
+# Build rule for target.
+FrameworkTest.ExecutionPlan: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 FrameworkTest.ExecutionPlan
+.PHONY : FrameworkTest.ExecutionPlan
+
+# fast build rule for target.
+FrameworkTest.ExecutionPlan/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/FrameworkTest.ExecutionPlan.dir/build.make Tests/CMakeFiles/FrameworkTest.ExecutionPlan.dir/build
+.PHONY : FrameworkTest.ExecutionPlan/fast
+
+#=============================================================================
+# Target rules for targets named FrameworkTest.ExecutionCalibration
+
+# Build rule for target.
+FrameworkTest.ExecutionCalibration: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 FrameworkTest.ExecutionCalibration
+.PHONY : FrameworkTest.ExecutionCalibration
+
+# fast build rule for target.
+FrameworkTest.ExecutionCalibration/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/FrameworkTest.ExecutionCalibration.dir/build.make Tests/CMakeFiles/FrameworkTest.ExecutionCalibration.dir/build
+.PHONY : FrameworkTest.ExecutionCalibration/fast
+
+#=============================================================================
+# Target rules for targets named FrameworkTest.AttentionCalibration
+
+# Build rule for target.
+FrameworkTest.AttentionCalibration: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 FrameworkTest.AttentionCalibration
+.PHONY : FrameworkTest.AttentionCalibration
+
+# fast build rule for target.
+FrameworkTest.AttentionCalibration/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/FrameworkTest.AttentionCalibration.dir/build.make Tests/CMakeFiles/FrameworkTest.AttentionCalibration.dir/build
+.PHONY : FrameworkTest.AttentionCalibration/fast
+
+#=============================================================================
+# Target rules for targets named FrameworkTest.PlannerEquivalence
+
+# Build rule for target.
+FrameworkTest.PlannerEquivalence: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 FrameworkTest.PlannerEquivalence
+.PHONY : FrameworkTest.PlannerEquivalence
+
+# fast build rule for target.
+FrameworkTest.PlannerEquivalence/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/FrameworkTest.PlannerEquivalence.dir/build.make Tests/CMakeFiles/FrameworkTest.PlannerEquivalence.dir/build
+.PHONY : FrameworkTest.PlannerEquivalence/fast
+
+#=============================================================================
+# Target rules for targets named ModelTest.VAEValidationFeedback
+
+# Build rule for target.
+ModelTest.VAEValidationFeedback: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ModelTest.VAEValidationFeedback
+.PHONY : ModelTest.VAEValidationFeedback
+
+# fast build rule for target.
+ModelTest.VAEValidationFeedback/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/ModelTest.VAEValidationFeedback.dir/build.make Tests/CMakeFiles/ModelTest.VAEValidationFeedback.dir/build
+.PHONY : ModelTest.VAEValidationFeedback/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.MathLinear
+
+# Build rule for target.
+RuntimeTest.MathLinear: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.MathLinear
+.PHONY : RuntimeTest.MathLinear
+
+# fast build rule for target.
+RuntimeTest.MathLinear/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.MathLinear.dir/build.make Tests/CMakeFiles/RuntimeTest.MathLinear.dir/build
+.PHONY : RuntimeTest.MathLinear/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.MathConv2d
+
+# Build rule for target.
+RuntimeTest.MathConv2d: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.MathConv2d
+.PHONY : RuntimeTest.MathConv2d
+
+# fast build rule for target.
+RuntimeTest.MathConv2d/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.MathConv2d.dir/build.make Tests/CMakeFiles/RuntimeTest.MathConv2d.dir/build
+.PHONY : RuntimeTest.MathConv2d/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.MathNorms
+
+# Build rule for target.
+RuntimeTest.MathNorms: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.MathNorms
+.PHONY : RuntimeTest.MathNorms
+
+# fast build rule for target.
+RuntimeTest.MathNorms/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.MathNorms.dir/build.make Tests/CMakeFiles/RuntimeTest.MathNorms.dir/build
+.PHONY : RuntimeTest.MathNorms/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.MathAttention
+
+# Build rule for target.
+RuntimeTest.MathAttention: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.MathAttention
+.PHONY : RuntimeTest.MathAttention
+
+# fast build rule for target.
+RuntimeTest.MathAttention/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.MathAttention.dir/build.make Tests/CMakeFiles/RuntimeTest.MathAttention.dir/build
+.PHONY : RuntimeTest.MathAttention/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.LayerOps
+
+# Build rule for target.
+RuntimeTest.LayerOps: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.LayerOps
+.PHONY : RuntimeTest.LayerOps
+
+# fast build rule for target.
+RuntimeTest.LayerOps/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.LayerOps.dir/build.make Tests/CMakeFiles/RuntimeTest.LayerOps.dir/build
+.PHONY : RuntimeTest.LayerOps/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.PixelShuffle
+
+# Build rule for target.
+RuntimeTest.PixelShuffle: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.PixelShuffle
+.PHONY : RuntimeTest.PixelShuffle
+
+# fast build rule for target.
+RuntimeTest.PixelShuffle/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.PixelShuffle.dir/build.make Tests/CMakeFiles/RuntimeTest.PixelShuffle.dir/build
+.PHONY : RuntimeTest.PixelShuffle/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.NMS
+
+# Build rule for target.
+RuntimeTest.NMS: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.NMS
+.PHONY : RuntimeTest.NMS
+
+# fast build rule for target.
+RuntimeTest.NMS/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.NMS.dir/build.make Tests/CMakeFiles/RuntimeTest.NMS.dir/build
+.PHONY : RuntimeTest.NMS/fast
+
+#=============================================================================
+# Target rules for targets named AutogradTest.Numerical
+
+# Build rule for target.
+AutogradTest.Numerical: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 AutogradTest.Numerical
+.PHONY : AutogradTest.Numerical
+
+# fast build rule for target.
+AutogradTest.Numerical/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/AutogradTest.Numerical.dir/build.make Tests/CMakeFiles/AutogradTest.Numerical.dir/build
+.PHONY : AutogradTest.Numerical/fast
+
+#=============================================================================
+# Target rules for targets named AutogradTest.RuntimeDispatch
+
+# Build rule for target.
+AutogradTest.RuntimeDispatch: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 AutogradTest.RuntimeDispatch
+.PHONY : AutogradTest.RuntimeDispatch
+
+# fast build rule for target.
+AutogradTest.RuntimeDispatch/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/AutogradTest.RuntimeDispatch.dir/build.make Tests/CMakeFiles/AutogradTest.RuntimeDispatch.dir/build
+.PHONY : AutogradTest.RuntimeDispatch/fast
+
+#=============================================================================
+# Target rules for targets named ModelTest.ReconLosses
+
+# Build rule for target.
+ModelTest.ReconLosses: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ModelTest.ReconLosses
+.PHONY : ModelTest.ReconLosses
+
+# fast build rule for target.
+ModelTest.ReconLosses/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/ModelTest.ReconLosses.dir/build.make Tests/CMakeFiles/ModelTest.ReconLosses.dir/build
+.PHONY : ModelTest.ReconLosses/fast
+
+#=============================================================================
+# Target rules for targets named ModelTest.VAEConvContract
+
+# Build rule for target.
+ModelTest.VAEConvContract: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ModelTest.VAEConvContract
+.PHONY : ModelTest.VAEConvContract
+
+# fast build rule for target.
+ModelTest.VAEConvContract/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/ModelTest.VAEConvContract.dir/build.make Tests/CMakeFiles/ModelTest.VAEConvContract.dir/build
+.PHONY : ModelTest.VAEConvContract/fast
+
+#=============================================================================
+# Target rules for targets named ModelTest.VAEKLControls
+
+# Build rule for target.
+ModelTest.VAEKLControls: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ModelTest.VAEKLControls
+.PHONY : ModelTest.VAEKLControls
+
+# fast build rule for target.
+ModelTest.VAEKLControls/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/ModelTest.VAEKLControls.dir/build.make Tests/CMakeFiles/ModelTest.VAEKLControls.dir/build
+.PHONY : ModelTest.VAEKLControls/fast
+
+#=============================================================================
+# Target rules for targets named ModelTest.VAEConvLogvar
+
+# Build rule for target.
+ModelTest.VAEConvLogvar: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ModelTest.VAEConvLogvar
+.PHONY : ModelTest.VAEConvLogvar
+
+# fast build rule for target.
+ModelTest.VAEConvLogvar/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/ModelTest.VAEConvLogvar.dir/build.make Tests/CMakeFiles/ModelTest.VAEConvLogvar.dir/build
+.PHONY : ModelTest.VAEConvLogvar/fast
+
+#=============================================================================
+# Target rules for targets named ModelTest.VAETextContext
+
+# Build rule for target.
+ModelTest.VAETextContext: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ModelTest.VAETextContext
+.PHONY : ModelTest.VAETextContext
+
+# fast build rule for target.
+ModelTest.VAETextContext/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/ModelTest.VAETextContext.dir/build.make Tests/CMakeFiles/ModelTest.VAETextContext.dir/build
+.PHONY : ModelTest.VAETextContext/fast
+
+#=============================================================================
+# Target rules for targets named ModelTest.VAEConvLatentContext
+
+# Build rule for target.
+ModelTest.VAEConvLatentContext: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ModelTest.VAEConvLatentContext
+.PHONY : ModelTest.VAEConvLatentContext
+
+# fast build rule for target.
+ModelTest.VAEConvLatentContext/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/ModelTest.VAEConvLatentContext.dir/build.make Tests/CMakeFiles/ModelTest.VAEConvLatentContext.dir/build
+.PHONY : ModelTest.VAEConvLatentContext/fast
+
+#=============================================================================
+# Target rules for targets named ModelTest.LumenDiffusionStructure
+
+# Build rule for target.
+ModelTest.LumenDiffusionStructure: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ModelTest.LumenDiffusionStructure
+.PHONY : ModelTest.LumenDiffusionStructure
+
+# fast build rule for target.
+ModelTest.LumenDiffusionStructure/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/ModelTest.LumenDiffusionStructure.dir/build.make Tests/CMakeFiles/ModelTest.LumenDiffusionStructure.dir/build
+.PHONY : ModelTest.LumenDiffusionStructure/fast
+
+#=============================================================================
+# Target rules for targets named VizTest.TextPayload
+
+# Build rule for target.
+VizTest.TextPayload: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 VizTest.TextPayload
+.PHONY : VizTest.TextPayload
+
+# fast build rule for target.
+VizTest.TextPayload/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/VizTest.TextPayload.dir/build.make Tests/CMakeFiles/VizTest.TextPayload.dir/build
+.PHONY : VizTest.TextPayload/fast
+
+#=============================================================================
+# Target rules for targets named MetricsTest.AsyncHistory
+
+# Build rule for target.
+MetricsTest.AsyncHistory: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 MetricsTest.AsyncHistory
+.PHONY : MetricsTest.AsyncHistory
+
+# fast build rule for target.
+MetricsTest.AsyncHistory/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/MetricsTest.AsyncHistory.dir/build.make Tests/CMakeFiles/MetricsTest.AsyncHistory.dir/build
+.PHONY : MetricsTest.AsyncHistory/fast
+
+#=============================================================================
+# Target rules for targets named LuaTest.VAETextVizBridge
+
+# Build rule for target.
+LuaTest.VAETextVizBridge: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 LuaTest.VAETextVizBridge
+.PHONY : LuaTest.VAETextVizBridge
+
+# fast build rule for target.
+LuaTest.VAETextVizBridge/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/LuaTest.VAETextVizBridge.dir/build.make Tests/CMakeFiles/LuaTest.VAETextVizBridge.dir/build
+.PHONY : LuaTest.VAETextVizBridge/fast
+
+#=============================================================================
+# Target rules for targets named MetricsTest.GradientDiagnostics
+
+# Build rule for target.
+MetricsTest.GradientDiagnostics: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 MetricsTest.GradientDiagnostics
+.PHONY : MetricsTest.GradientDiagnostics
+
+# fast build rule for target.
+MetricsTest.GradientDiagnostics/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/MetricsTest.GradientDiagnostics.dir/build.make Tests/CMakeFiles/MetricsTest.GradientDiagnostics.dir/build
+.PHONY : MetricsTest.GradientDiagnostics/fast
+
+#=============================================================================
+# Target rules for targets named MetricsTest.HtopCsv
+
+# Build rule for target.
+MetricsTest.HtopCsv: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 MetricsTest.HtopCsv
+.PHONY : MetricsTest.HtopCsv
+
+# fast build rule for target.
+MetricsTest.HtopCsv/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/MetricsTest.HtopCsv.dir/build.make Tests/CMakeFiles/MetricsTest.HtopCsv.dir/build
+.PHONY : MetricsTest.HtopCsv/fast
+
+#=============================================================================
+# Target rules for targets named VizTest.MetricsCsv
+
+# Build rule for target.
+VizTest.MetricsCsv: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 VizTest.MetricsCsv
+.PHONY : VizTest.MetricsCsv
+
+# fast build rule for target.
+VizTest.MetricsCsv/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/VizTest.MetricsCsv.dir/build.make Tests/CMakeFiles/VizTest.MetricsCsv.dir/build
+.PHONY : VizTest.MetricsCsv/fast
+
+#=============================================================================
+# Target rules for targets named ModelTest.VGG16FeatEncNorm
+
+# Build rule for target.
+ModelTest.VGG16FeatEncNorm: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ModelTest.VGG16FeatEncNorm
+.PHONY : ModelTest.VGG16FeatEncNorm
+
+# fast build rule for target.
+ModelTest.VGG16FeatEncNorm/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/ModelTest.VGG16FeatEncNorm.dir/build.make Tests/CMakeFiles/ModelTest.VGG16FeatEncNorm.dir/build
+.PHONY : ModelTest.VGG16FeatEncNorm/fast
+
+#=============================================================================
+# Target rules for targets named VizTest.AnnotationFeatureBounds
+
+# Build rule for target.
+VizTest.AnnotationFeatureBounds: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 VizTest.AnnotationFeatureBounds
+.PHONY : VizTest.AnnotationFeatureBounds
+
+# fast build rule for target.
+VizTest.AnnotationFeatureBounds/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/VizTest.AnnotationFeatureBounds.dir/build.make Tests/CMakeFiles/VizTest.AnnotationFeatureBounds.dir/build
+.PHONY : VizTest.AnnotationFeatureBounds/fast
+
+#=============================================================================
+# Target rules for targets named ModelTest.MedicalDetector
+
+# Build rule for target.
+ModelTest.MedicalDetector: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ModelTest.MedicalDetector
+.PHONY : ModelTest.MedicalDetector
+
+# fast build rule for target.
+ModelTest.MedicalDetector/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/ModelTest.MedicalDetector.dir/build.make Tests/CMakeFiles/ModelTest.MedicalDetector.dir/build
+.PHONY : ModelTest.MedicalDetector/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.FpgaDetection
+
+# Build rule for target.
+RuntimeTest.FpgaDetection: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.FpgaDetection
+.PHONY : RuntimeTest.FpgaDetection
+
+# fast build rule for target.
+RuntimeTest.FpgaDetection/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.FpgaDetection.dir/build.make Tests/CMakeFiles/RuntimeTest.FpgaDetection.dir/build
+.PHONY : RuntimeTest.FpgaDetection/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.FpgaValidationRunner
+
+# Build rule for target.
+RuntimeTest.FpgaValidationRunner: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.FpgaValidationRunner
+.PHONY : RuntimeTest.FpgaValidationRunner
+
+# fast build rule for target.
+RuntimeTest.FpgaValidationRunner/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.FpgaValidationRunner.dir/build.make Tests/CMakeFiles/RuntimeTest.FpgaValidationRunner.dir/build
+.PHONY : RuntimeTest.FpgaValidationRunner/fast
+
+#=============================================================================
+# Target rules for targets named VizTest.HostEnvironment
+
+# Build rule for target.
+VizTest.HostEnvironment: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 VizTest.HostEnvironment
+.PHONY : VizTest.HostEnvironment
+
+# fast build rule for target.
+VizTest.HostEnvironment/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/VizTest.HostEnvironment.dir/build.make Tests/CMakeFiles/VizTest.HostEnvironment.dir/build
+.PHONY : VizTest.HostEnvironment/fast
+
+#=============================================================================
+# Target rules for targets named GpuBackwardParity
+
+# Build rule for target.
+GpuBackwardParity: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 GpuBackwardParity
+.PHONY : GpuBackwardParity
+
+# fast build rule for target.
+GpuBackwardParity/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/GpuBackwardParity.dir/build.make Tests/CMakeFiles/GpuBackwardParity.dir/build
+.PHONY : GpuBackwardParity/fast
+
+#=============================================================================
+# Target rules for targets named AutogradTest.ModelRuntime
+
+# Build rule for target.
+AutogradTest.ModelRuntime: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 AutogradTest.ModelRuntime
+.PHONY : AutogradTest.ModelRuntime
+
+# fast build rule for target.
+AutogradTest.ModelRuntime/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/AutogradTest.ModelRuntime.dir/build.make Tests/CMakeFiles/AutogradTest.ModelRuntime.dir/build
+.PHONY : AutogradTest.ModelRuntime/fast
+
+#=============================================================================
+# Target rules for targets named AutogradTest.Convolution
+
+# Build rule for target.
+AutogradTest.Convolution: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 AutogradTest.Convolution
+.PHONY : AutogradTest.Convolution
+
+# fast build rule for target.
+AutogradTest.Convolution/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/AutogradTest.Convolution.dir/build.make Tests/CMakeFiles/AutogradTest.Convolution.dir/build
+.PHONY : AutogradTest.Convolution/fast
+
+#=============================================================================
+# Target rules for targets named FrameworkTest.DatasetRGB
+
+# Build rule for target.
+FrameworkTest.DatasetRGB: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 FrameworkTest.DatasetRGB
+.PHONY : FrameworkTest.DatasetRGB
+
+# fast build rule for target.
+FrameworkTest.DatasetRGB/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/FrameworkTest.DatasetRGB.dir/build.make Tests/CMakeFiles/FrameworkTest.DatasetRGB.dir/build
+.PHONY : FrameworkTest.DatasetRGB/fast
+
+#=============================================================================
+# Target rules for targets named FrameworkTest.DatasetPrefetch
+
+# Build rule for target.
+FrameworkTest.DatasetPrefetch: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 FrameworkTest.DatasetPrefetch
+.PHONY : FrameworkTest.DatasetPrefetch
+
+# fast build rule for target.
+FrameworkTest.DatasetPrefetch/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/FrameworkTest.DatasetPrefetch.dir/build.make Tests/CMakeFiles/FrameworkTest.DatasetPrefetch.dir/build
+.PHONY : FrameworkTest.DatasetPrefetch/fast
+
+#=============================================================================
+# Target rules for targets named FrameworkTest.DatasetSymlinks
+
+# Build rule for target.
+FrameworkTest.DatasetSymlinks: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 FrameworkTest.DatasetSymlinks
+.PHONY : FrameworkTest.DatasetSymlinks
+
+# fast build rule for target.
+FrameworkTest.DatasetSymlinks/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/FrameworkTest.DatasetSymlinks.dir/build.make Tests/CMakeFiles/FrameworkTest.DatasetSymlinks.dir/build
+.PHONY : FrameworkTest.DatasetSymlinks/fast
+
+#=============================================================================
+# Target rules for targets named FrameworkTest.GifDisposal
+
+# Build rule for target.
+FrameworkTest.GifDisposal: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 FrameworkTest.GifDisposal
+.PHONY : FrameworkTest.GifDisposal
+
+# fast build rule for target.
+FrameworkTest.GifDisposal/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/FrameworkTest.GifDisposal.dir/build.make Tests/CMakeFiles/FrameworkTest.GifDisposal.dir/build
+.PHONY : FrameworkTest.GifDisposal/fast
+
+#=============================================================================
+# Target rules for targets named FrameworkTest.DatasetAnnotations
+
+# Build rule for target.
+FrameworkTest.DatasetAnnotations: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 FrameworkTest.DatasetAnnotations
+.PHONY : FrameworkTest.DatasetAnnotations
+
+# fast build rule for target.
+FrameworkTest.DatasetAnnotations/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/FrameworkTest.DatasetAnnotations.dir/build.make Tests/CMakeFiles/FrameworkTest.DatasetAnnotations.dir/build
+.PHONY : FrameworkTest.DatasetAnnotations/fast
+
+#=============================================================================
+# Target rules for targets named SerializationTest.ActiveState
+
+# Build rule for target.
+SerializationTest.ActiveState: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 SerializationTest.ActiveState
+.PHONY : SerializationTest.ActiveState
+
+# fast build rule for target.
+SerializationTest.ActiveState/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/SerializationTest.ActiveState.dir/build.make Tests/CMakeFiles/SerializationTest.ActiveState.dir/build
+.PHONY : SerializationTest.ActiveState/fast
+
+#=============================================================================
+# Target rules for targets named ModelTest.SkipConnections
+
+# Build rule for target.
+ModelTest.SkipConnections: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ModelTest.SkipConnections
+.PHONY : ModelTest.SkipConnections
+
+# fast build rule for target.
+ModelTest.SkipConnections/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/ModelTest.SkipConnections.dir/build.make Tests/CMakeFiles/ModelTest.SkipConnections.dir/build
+.PHONY : ModelTest.SkipConnections/fast
+
+#=============================================================================
+# Target rules for targets named ModelTest.LiveConfiguration
+
+# Build rule for target.
+ModelTest.LiveConfiguration: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ModelTest.LiveConfiguration
+.PHONY : ModelTest.LiveConfiguration
+
+# fast build rule for target.
+ModelTest.LiveConfiguration/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/ModelTest.LiveConfiguration.dir/build.make Tests/CMakeFiles/ModelTest.LiveConfiguration.dir/build
+.PHONY : ModelTest.LiveConfiguration/fast
+
+#=============================================================================
+# Target rules for targets named VizTest.ModelGraphSnapshot
+
+# Build rule for target.
+VizTest.ModelGraphSnapshot: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 VizTest.ModelGraphSnapshot
+.PHONY : VizTest.ModelGraphSnapshot
+
+# fast build rule for target.
+VizTest.ModelGraphSnapshot/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/VizTest.ModelGraphSnapshot.dir/build.make Tests/CMakeFiles/VizTest.ModelGraphSnapshot.dir/build
+.PHONY : VizTest.ModelGraphSnapshot/fast
+
+#=============================================================================
+# Target rules for targets named VizTest.HtopModelGraph
+
+# Build rule for target.
+VizTest.HtopModelGraph: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 VizTest.HtopModelGraph
+.PHONY : VizTest.HtopModelGraph
+
+# fast build rule for target.
+VizTest.HtopModelGraph/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/VizTest.HtopModelGraph.dir/build.make Tests/CMakeFiles/VizTest.HtopModelGraph.dir/build
+.PHONY : VizTest.HtopModelGraph/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.CudaLinearCapability
+
+# Build rule for target.
+RuntimeTest.CudaLinearCapability: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.CudaLinearCapability
+.PHONY : RuntimeTest.CudaLinearCapability
+
+# fast build rule for target.
+RuntimeTest.CudaLinearCapability/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.CudaLinearCapability.dir/build.make Tests/CMakeFiles/RuntimeTest.CudaLinearCapability.dir/build
+.PHONY : RuntimeTest.CudaLinearCapability/fast
+
+#=============================================================================
+# Target rules for targets named FrameworkTest.BBoxSupervision
+
+# Build rule for target.
+FrameworkTest.BBoxSupervision: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 FrameworkTest.BBoxSupervision
+.PHONY : FrameworkTest.BBoxSupervision
+
+# fast build rule for target.
+FrameworkTest.BBoxSupervision/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/FrameworkTest.BBoxSupervision.dir/build.make Tests/CMakeFiles/FrameworkTest.BBoxSupervision.dir/build
+.PHONY : FrameworkTest.BBoxSupervision/fast
+
+#=============================================================================
+# Target rules for targets named ModelTest.VisionBBox
+
+# Build rule for target.
+ModelTest.VisionBBox: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ModelTest.VisionBBox
+.PHONY : ModelTest.VisionBBox
+
+# fast build rule for target.
+ModelTest.VisionBBox/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/ModelTest.VisionBBox.dir/build.make Tests/CMakeFiles/ModelTest.VisionBBox.dir/build
+.PHONY : ModelTest.VisionBBox/fast
+
+#=============================================================================
+# Target rules for targets named VizTest.ModelGraphLanes
+
+# Build rule for target.
+VizTest.ModelGraphLanes: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 VizTest.ModelGraphLanes
+.PHONY : VizTest.ModelGraphLanes
+
+# fast build rule for target.
+VizTest.ModelGraphLanes/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/VizTest.ModelGraphLanes.dir/build.make Tests/CMakeFiles/VizTest.ModelGraphLanes.dir/build
+.PHONY : VizTest.ModelGraphLanes/fast
+
+#=============================================================================
+# Target rules for targets named VizTest.DatasetBBoxBadge
+
+# Build rule for target.
+VizTest.DatasetBBoxBadge: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 VizTest.DatasetBBoxBadge
+.PHONY : VizTest.DatasetBBoxBadge
+
+# fast build rule for target.
+VizTest.DatasetBBoxBadge/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/VizTest.DatasetBBoxBadge.dir/build.make Tests/CMakeFiles/VizTest.DatasetBBoxBadge.dir/build
+.PHONY : VizTest.DatasetBBoxBadge/fast
+
+#=============================================================================
+# Target rules for targets named VizTest.ButtonEvents
+
+# Build rule for target.
+VizTest.ButtonEvents: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 VizTest.ButtonEvents
+.PHONY : VizTest.ButtonEvents
+
+# fast build rule for target.
+VizTest.ButtonEvents/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/VizTest.ButtonEvents.dir/build.make Tests/CMakeFiles/VizTest.ButtonEvents.dir/build
+.PHONY : VizTest.ButtonEvents/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.GpuParallelMatMul
+
+# Build rule for target.
+RuntimeTest.GpuParallelMatMul: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.GpuParallelMatMul
+.PHONY : RuntimeTest.GpuParallelMatMul
+
+# fast build rule for target.
+RuntimeTest.GpuParallelMatMul/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.GpuParallelMatMul.dir/build.make Tests/CMakeFiles/RuntimeTest.GpuParallelMatMul.dir/build
+.PHONY : RuntimeTest.GpuParallelMatMul/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.PortableWorkBudget
+
+# Build rule for target.
+RuntimeTest.PortableWorkBudget: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.PortableWorkBudget
+.PHONY : RuntimeTest.PortableWorkBudget
+
+# fast build rule for target.
+RuntimeTest.PortableWorkBudget/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.PortableWorkBudget.dir/build.make Tests/CMakeFiles/RuntimeTest.PortableWorkBudget.dir/build
+.PHONY : RuntimeTest.PortableWorkBudget/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.TensorWeights
+
+# Build rule for target.
+RuntimeTest.TensorWeights: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.TensorWeights
+.PHONY : RuntimeTest.TensorWeights
+
+# fast build rule for target.
+RuntimeTest.TensorWeights/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.TensorWeights.dir/build.make Tests/CMakeFiles/RuntimeTest.TensorWeights.dir/build
+.PHONY : RuntimeTest.TensorWeights/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.GradientCommit
+
+# Build rule for target.
+RuntimeTest.GradientCommit: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.GradientCommit
+.PHONY : RuntimeTest.GradientCommit
+
+# fast build rule for target.
+RuntimeTest.GradientCommit/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.GradientCommit.dir/build.make Tests/CMakeFiles/RuntimeTest.GradientCommit.dir/build
+.PHONY : RuntimeTest.GradientCommit/fast
+
+#=============================================================================
+# Target rules for targets named PortableNativeOps
+
+# Build rule for target.
+PortableNativeOps: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 PortableNativeOps
+.PHONY : PortableNativeOps
+
+# fast build rule for target.
+PortableNativeOps/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/PortableNativeOps.dir/build.make Tests/CMakeFiles/PortableNativeOps.dir/build
+.PHONY : PortableNativeOps/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.VulkanShaderPaths
+
+# Build rule for target.
+RuntimeTest.VulkanShaderPaths: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.VulkanShaderPaths
+.PHONY : RuntimeTest.VulkanShaderPaths
+
+# fast build rule for target.
+RuntimeTest.VulkanShaderPaths/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.VulkanShaderPaths.dir/build.make Tests/CMakeFiles/RuntimeTest.VulkanShaderPaths.dir/build
+.PHONY : RuntimeTest.VulkanShaderPaths/fast
+
+#=============================================================================
+# Target rules for targets named ModelTest.GanStyle
+
+# Build rule for target.
+ModelTest.GanStyle: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ModelTest.GanStyle
+.PHONY : ModelTest.GanStyle
+
+# fast build rule for target.
+ModelTest.GanStyle/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/ModelTest.GanStyle.dir/build.make Tests/CMakeFiles/ModelTest.GanStyle.dir/build
+.PHONY : ModelTest.GanStyle/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.TpuCpuFixture
+
+# Build rule for target.
+RuntimeTest.TpuCpuFixture: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.TpuCpuFixture
+.PHONY : RuntimeTest.TpuCpuFixture
+
+# fast build rule for target.
+RuntimeTest.TpuCpuFixture/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.TpuCpuFixture.dir/build.make Tests/CMakeFiles/RuntimeTest.TpuCpuFixture.dir/build
+.PHONY : RuntimeTest.TpuCpuFixture/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.TpuLifecycle
+
+# Build rule for target.
+RuntimeTest.TpuLifecycle: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.TpuLifecycle
+.PHONY : RuntimeTest.TpuLifecycle
+
+# fast build rule for target.
+RuntimeTest.TpuLifecycle/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.TpuLifecycle.dir/build.make Tests/CMakeFiles/RuntimeTest.TpuLifecycle.dir/build
+.PHONY : RuntimeTest.TpuLifecycle/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.TpuModelTrain
+
+# Build rule for target.
+RuntimeTest.TpuModelTrain: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.TpuModelTrain
+.PHONY : RuntimeTest.TpuModelTrain
+
+# fast build rule for target.
+RuntimeTest.TpuModelTrain/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.TpuModelTrain.dir/build.make Tests/CMakeFiles/RuntimeTest.TpuModelTrain.dir/build
+.PHONY : RuntimeTest.TpuModelTrain/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.LinearBackwardTiled
+
+# Build rule for target.
+RuntimeTest.LinearBackwardTiled: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.LinearBackwardTiled
+.PHONY : RuntimeTest.LinearBackwardTiled
+
+# fast build rule for target.
+RuntimeTest.LinearBackwardTiled/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.LinearBackwardTiled.dir/build.make Tests/CMakeFiles/RuntimeTest.LinearBackwardTiled.dir/build
+.PHONY : RuntimeTest.LinearBackwardTiled/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.TypedConversions
+
+# Build rule for target.
+RuntimeTest.TypedConversions: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.TypedConversions
+.PHONY : RuntimeTest.TypedConversions
+
+# fast build rule for target.
+RuntimeTest.TypedConversions/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.TypedConversions.dir/build.make Tests/CMakeFiles/RuntimeTest.TypedConversions.dir/build
+.PHONY : RuntimeTest.TypedConversions/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.ConvolutionScratch
+
+# Build rule for target.
+RuntimeTest.ConvolutionScratch: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.ConvolutionScratch
+.PHONY : RuntimeTest.ConvolutionScratch
+
+# fast build rule for target.
+RuntimeTest.ConvolutionScratch/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.ConvolutionScratch.dir/build.make Tests/CMakeFiles/RuntimeTest.ConvolutionScratch.dir/build
+.PHONY : RuntimeTest.ConvolutionScratch/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.AllocatorScratch
+
+# Build rule for target.
+RuntimeTest.AllocatorScratch: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.AllocatorScratch
+.PHONY : RuntimeTest.AllocatorScratch
+
+# fast build rule for target.
+RuntimeTest.AllocatorScratch/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.AllocatorScratch.dir/build.make Tests/CMakeFiles/RuntimeTest.AllocatorScratch.dir/build
+.PHONY : RuntimeTest.AllocatorScratch/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.MatMulBackward
+
+# Build rule for target.
+RuntimeTest.MatMulBackward: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.MatMulBackward
+.PHONY : RuntimeTest.MatMulBackward
+
+# fast build rule for target.
+RuntimeTest.MatMulBackward/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.MatMulBackward.dir/build.make Tests/CMakeFiles/RuntimeTest.MatMulBackward.dir/build
+.PHONY : RuntimeTest.MatMulBackward/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.FiniteCheck
+
+# Build rule for target.
+RuntimeTest.FiniteCheck: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.FiniteCheck
+.PHONY : RuntimeTest.FiniteCheck
+
+# fast build rule for target.
+RuntimeTest.FiniteCheck/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.FiniteCheck.dir/build.make Tests/CMakeFiles/RuntimeTest.FiniteCheck.dir/build
+.PHONY : RuntimeTest.FiniteCheck/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.RouteRefresh
+
+# Build rule for target.
+RuntimeTest.RouteRefresh: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.RouteRefresh
+.PHONY : RuntimeTest.RouteRefresh
+
+# fast build rule for target.
+RuntimeTest.RouteRefresh/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.RouteRefresh.dir/build.make Tests/CMakeFiles/RuntimeTest.RouteRefresh.dir/build
+.PHONY : RuntimeTest.RouteRefresh/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.BatchMatMulForward
+
+# Build rule for target.
+RuntimeTest.BatchMatMulForward: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.BatchMatMulForward
+.PHONY : RuntimeTest.BatchMatMulForward
+
+# fast build rule for target.
+RuntimeTest.BatchMatMulForward/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.BatchMatMulForward.dir/build.make Tests/CMakeFiles/RuntimeTest.BatchMatMulForward.dir/build
+.PHONY : RuntimeTest.BatchMatMulForward/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.FlatJoin
+
+# Build rule for target.
+RuntimeTest.FlatJoin: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.FlatJoin
+.PHONY : RuntimeTest.FlatJoin
+
+# fast build rule for target.
+RuntimeTest.FlatJoin/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.FlatJoin.dir/build.make Tests/CMakeFiles/RuntimeTest.FlatJoin.dir/build
+.PHONY : RuntimeTest.FlatJoin/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.AttentionTiled
+
+# Build rule for target.
+RuntimeTest.AttentionTiled: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.AttentionTiled
+.PHONY : RuntimeTest.AttentionTiled
+
+# fast build rule for target.
+RuntimeTest.AttentionTiled/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.AttentionTiled.dir/build.make Tests/CMakeFiles/RuntimeTest.AttentionTiled.dir/build
+.PHONY : RuntimeTest.AttentionTiled/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.OptimizerSelection
+
+# Build rule for target.
+RuntimeTest.OptimizerSelection: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.OptimizerSelection
+.PHONY : RuntimeTest.OptimizerSelection
+
+# fast build rule for target.
+RuntimeTest.OptimizerSelection/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.OptimizerSelection.dir/build.make Tests/CMakeFiles/RuntimeTest.OptimizerSelection.dir/build
+.PHONY : RuntimeTest.OptimizerSelection/fast
+
+#=============================================================================
+# Target rules for targets named mimir_bench_whole_model
+
+# Build rule for target.
+mimir_bench_whole_model: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 mimir_bench_whole_model
+.PHONY : mimir_bench_whole_model
+
+# fast build rule for target.
+mimir_bench_whole_model/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/mimir_bench_whole_model.dir/build.make Tests/CMakeFiles/mimir_bench_whole_model.dir/build
+.PHONY : mimir_bench_whole_model/fast
+
+#=============================================================================
+# Target rules for targets named mimir_bench_dataset_prefetch
+
+# Build rule for target.
+mimir_bench_dataset_prefetch: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 mimir_bench_dataset_prefetch
+.PHONY : mimir_bench_dataset_prefetch
+
+# fast build rule for target.
+mimir_bench_dataset_prefetch/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/mimir_bench_dataset_prefetch.dir/build.make Tests/CMakeFiles/mimir_bench_dataset_prefetch.dir/build
+.PHONY : mimir_bench_dataset_prefetch/fast
+
+#=============================================================================
+# Target rules for targets named mimir_bench_layer_dimensions
+
+# Build rule for target.
+mimir_bench_layer_dimensions: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 mimir_bench_layer_dimensions
+.PHONY : mimir_bench_layer_dimensions
+
+# fast build rule for target.
+mimir_bench_layer_dimensions/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/mimir_bench_layer_dimensions.dir/build.make Tests/CMakeFiles/mimir_bench_layer_dimensions.dir/build
+.PHONY : mimir_bench_layer_dimensions/fast
+
+#=============================================================================
+# Target rules for targets named mimir_bench_vgg16_whole_model
+
+# Build rule for target.
+mimir_bench_vgg16_whole_model: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 mimir_bench_vgg16_whole_model
+.PHONY : mimir_bench_vgg16_whole_model
+
+# fast build rule for target.
+mimir_bench_vgg16_whole_model/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/mimir_bench_vgg16_whole_model.dir/build.make Tests/CMakeFiles/mimir_bench_vgg16_whole_model.dir/build
+.PHONY : mimir_bench_vgg16_whole_model/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.OptimizerCompact
+
+# Build rule for target.
+RuntimeTest.OptimizerCompact: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.OptimizerCompact
+.PHONY : RuntimeTest.OptimizerCompact
+
+# fast build rule for target.
+RuntimeTest.OptimizerCompact/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.OptimizerCompact.dir/build.make Tests/CMakeFiles/RuntimeTest.OptimizerCompact.dir/build
+.PHONY : RuntimeTest.OptimizerCompact/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.EmbeddedShaderSource
+
+# Build rule for target.
+RuntimeTest.EmbeddedShaderSource: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.EmbeddedShaderSource
+.PHONY : RuntimeTest.EmbeddedShaderSource
+
+# fast build rule for target.
+RuntimeTest.EmbeddedShaderSource/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.EmbeddedShaderSource.dir/build.make Tests/CMakeFiles/RuntimeTest.EmbeddedShaderSource.dir/build
+.PHONY : RuntimeTest.EmbeddedShaderSource/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.SoftwareFP16
+
+# Build rule for target.
+RuntimeTest.SoftwareFP16: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.SoftwareFP16
+.PHONY : RuntimeTest.SoftwareFP16
+
+# fast build rule for target.
+RuntimeTest.SoftwareFP16/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.SoftwareFP16.dir/build.make Tests/CMakeFiles/RuntimeTest.SoftwareFP16.dir/build
+.PHONY : RuntimeTest.SoftwareFP16/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.Fusion
+
+# Build rule for target.
+RuntimeTest.Fusion: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.Fusion
+.PHONY : RuntimeTest.Fusion
+
+# fast build rule for target.
+RuntimeTest.Fusion/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.Fusion.dir/build.make Tests/CMakeFiles/RuntimeTest.Fusion.dir/build
+.PHONY : RuntimeTest.Fusion/fast
+
+#=============================================================================
+# Target rules for targets named PlannerTest.FusionCalibration
+
+# Build rule for target.
+PlannerTest.FusionCalibration: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 PlannerTest.FusionCalibration
+.PHONY : PlannerTest.FusionCalibration
+
+# fast build rule for target.
+PlannerTest.FusionCalibration/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/PlannerTest.FusionCalibration.dir/build.make Tests/CMakeFiles/PlannerTest.FusionCalibration.dir/build
+.PHONY : PlannerTest.FusionCalibration/fast
+
+#=============================================================================
+# Target rules for targets named PlannerTest.ExecutionPolicy
+
+# Build rule for target.
+PlannerTest.ExecutionPolicy: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 PlannerTest.ExecutionPolicy
+.PHONY : PlannerTest.ExecutionPolicy
+
+# fast build rule for target.
+PlannerTest.ExecutionPolicy/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/PlannerTest.ExecutionPolicy.dir/build.make Tests/CMakeFiles/PlannerTest.ExecutionPolicy.dir/build
+.PHONY : PlannerTest.ExecutionPolicy/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.GpuPointwiseFusion
+
+# Build rule for target.
+RuntimeTest.GpuPointwiseFusion: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.GpuPointwiseFusion
+.PHONY : RuntimeTest.GpuPointwiseFusion
+
+# fast build rule for target.
+RuntimeTest.GpuPointwiseFusion/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.GpuPointwiseFusion.dir/build.make Tests/CMakeFiles/RuntimeTest.GpuPointwiseFusion.dir/build
+.PHONY : RuntimeTest.GpuPointwiseFusion/fast
+
+#=============================================================================
+# Target rules for targets named ModelTest.T5
+
+# Build rule for target.
+ModelTest.T5: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ModelTest.T5
+.PHONY : ModelTest.T5
+
+# fast build rule for target.
+ModelTest.T5/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/ModelTest.T5.dir/build.make Tests/CMakeFiles/ModelTest.T5.dir/build
+.PHONY : ModelTest.T5/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.LayerBoundary
+
+# Build rule for target.
+RuntimeTest.LayerBoundary: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.LayerBoundary
+.PHONY : RuntimeTest.LayerBoundary
+
+# fast build rule for target.
+RuntimeTest.LayerBoundary/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.LayerBoundary.dir/build.make Tests/CMakeFiles/RuntimeTest.LayerBoundary.dir/build
+.PHONY : RuntimeTest.LayerBoundary/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.SimdDispatch
+
+# Build rule for target.
+RuntimeTest.SimdDispatch: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.SimdDispatch
+.PHONY : RuntimeTest.SimdDispatch
+
+# fast build rule for target.
+RuntimeTest.SimdDispatch/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.SimdDispatch.dir/build.make Tests/CMakeFiles/RuntimeTest.SimdDispatch.dir/build
+.PHONY : RuntimeTest.SimdDispatch/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.FiniteDispatch
+
+# Build rule for target.
+RuntimeTest.FiniteDispatch: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.FiniteDispatch
+.PHONY : RuntimeTest.FiniteDispatch
+
+# fast build rule for target.
+RuntimeTest.FiniteDispatch/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.FiniteDispatch.dir/build.make Tests/CMakeFiles/RuntimeTest.FiniteDispatch.dir/build
+.PHONY : RuntimeTest.FiniteDispatch/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.AttentionBackward
+
+# Build rule for target.
+RuntimeTest.AttentionBackward: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.AttentionBackward
+.PHONY : RuntimeTest.AttentionBackward
+
+# fast build rule for target.
+RuntimeTest.AttentionBackward/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.AttentionBackward.dir/build.make Tests/CMakeFiles/RuntimeTest.AttentionBackward.dir/build
+.PHONY : RuntimeTest.AttentionBackward/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.AttentionLayers
+
+# Build rule for target.
+RuntimeTest.AttentionLayers: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.AttentionLayers
+.PHONY : RuntimeTest.AttentionLayers
+
+# fast build rule for target.
+RuntimeTest.AttentionLayers/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.AttentionLayers.dir/build.make Tests/CMakeFiles/RuntimeTest.AttentionLayers.dir/build
+.PHONY : RuntimeTest.AttentionLayers/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.ConvND
+
+# Build rule for target.
+RuntimeTest.ConvND: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.ConvND
+.PHONY : RuntimeTest.ConvND
+
+# fast build rule for target.
+RuntimeTest.ConvND/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.ConvND.dir/build.make Tests/CMakeFiles/RuntimeTest.ConvND.dir/build
+.PHONY : RuntimeTest.ConvND/fast
+
+#=============================================================================
+# Target rules for targets named VizTest.GenericLatentSpace
+
+# Build rule for target.
+VizTest.GenericLatentSpace: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 VizTest.GenericLatentSpace
+.PHONY : VizTest.GenericLatentSpace
+
+# fast build rule for target.
+VizTest.GenericLatentSpace/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/VizTest.GenericLatentSpace.dir/build.make Tests/CMakeFiles/VizTest.GenericLatentSpace.dir/build
+.PHONY : VizTest.GenericLatentSpace/fast
+
+#=============================================================================
+# Target rules for targets named VizTest.GenericLatentControl
+
+# Build rule for target.
+VizTest.GenericLatentControl: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 VizTest.GenericLatentControl
+.PHONY : VizTest.GenericLatentControl
+
+# fast build rule for target.
+VizTest.GenericLatentControl/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/VizTest.GenericLatentControl.dir/build.make Tests/CMakeFiles/VizTest.GenericLatentControl.dir/build
+.PHONY : VizTest.GenericLatentControl/fast
+
+#=============================================================================
+# Target rules for targets named ModelTest.VAEConvModes
+
+# Build rule for target.
+ModelTest.VAEConvModes: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ModelTest.VAEConvModes
+.PHONY : ModelTest.VAEConvModes
+
+# fast build rule for target.
+ModelTest.VAEConvModes/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/ModelTest.VAEConvModes.dir/build.make Tests/CMakeFiles/ModelTest.VAEConvModes.dir/build
+.PHONY : ModelTest.VAEConvModes/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.CausalSequence
+
+# Build rule for target.
+RuntimeTest.CausalSequence: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.CausalSequence
+.PHONY : RuntimeTest.CausalSequence
+
+# fast build rule for target.
+RuntimeTest.CausalSequence/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.CausalSequence.dir/build.make Tests/CMakeFiles/RuntimeTest.CausalSequence.dir/build
+.PHONY : RuntimeTest.CausalSequence/fast
+
+#=============================================================================
+# Target rules for targets named ModelTest.CausalSequenceLayers
+
+# Build rule for target.
+ModelTest.CausalSequenceLayers: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ModelTest.CausalSequenceLayers
+.PHONY : ModelTest.CausalSequenceLayers
+
+# fast build rule for target.
+ModelTest.CausalSequenceLayers/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/ModelTest.CausalSequenceLayers.dir/build.make Tests/CMakeFiles/ModelTest.CausalSequenceLayers.dir/build
+.PHONY : ModelTest.CausalSequenceLayers/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.PrimerOps
+
+# Build rule for target.
+RuntimeTest.PrimerOps: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.PrimerOps
+.PHONY : RuntimeTest.PrimerOps
+
+# fast build rule for target.
+RuntimeTest.PrimerOps/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.PrimerOps.dir/build.make Tests/CMakeFiles/RuntimeTest.PrimerOps.dir/build
+.PHONY : RuntimeTest.PrimerOps/fast
+
+#=============================================================================
+# Target rules for targets named VizTest.LatentCorrelationMath
+
+# Build rule for target.
+VizTest.LatentCorrelationMath: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 VizTest.LatentCorrelationMath
+.PHONY : VizTest.LatentCorrelationMath
+
+# fast build rule for target.
+VizTest.LatentCorrelationMath/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/VizTest.LatentCorrelationMath.dir/build.make Tests/CMakeFiles/VizTest.LatentCorrelationMath.dir/build
+.PHONY : VizTest.LatentCorrelationMath/fast
+
+#=============================================================================
+# Target rules for targets named VizTest.OrganicNetwork
+
+# Build rule for target.
+VizTest.OrganicNetwork: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 VizTest.OrganicNetwork
+.PHONY : VizTest.OrganicNetwork
+
+# fast build rule for target.
+VizTest.OrganicNetwork/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/VizTest.OrganicNetwork.dir/build.make Tests/CMakeFiles/VizTest.OrganicNetwork.dir/build
+.PHONY : VizTest.OrganicNetwork/fast
+
+#=============================================================================
+# Target rules for targets named VizTest.LatentSpaceExport
+
+# Build rule for target.
+VizTest.LatentSpaceExport: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 VizTest.LatentSpaceExport
+.PHONY : VizTest.LatentSpaceExport
+
+# fast build rule for target.
+VizTest.LatentSpaceExport/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/VizTest.LatentSpaceExport.dir/build.make Tests/CMakeFiles/VizTest.LatentSpaceExport.dir/build
+.PHONY : VizTest.LatentSpaceExport/fast
+
+#=============================================================================
+# Target rules for targets named VizTest.LatentCorrelationControl
+
+# Build rule for target.
+VizTest.LatentCorrelationControl: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 VizTest.LatentCorrelationControl
+.PHONY : VizTest.LatentCorrelationControl
+
+# fast build rule for target.
+VizTest.LatentCorrelationControl/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/VizTest.LatentCorrelationControl.dir/build.make Tests/CMakeFiles/VizTest.LatentCorrelationControl.dir/build
+.PHONY : VizTest.LatentCorrelationControl/fast
+
+#=============================================================================
+# Target rules for targets named ModelTest.LatentCorrelations
+
+# Build rule for target.
+ModelTest.LatentCorrelations: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ModelTest.LatentCorrelations
+.PHONY : ModelTest.LatentCorrelations
+
+# fast build rule for target.
+ModelTest.LatentCorrelations/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/ModelTest.LatentCorrelations.dir/build.make Tests/CMakeFiles/ModelTest.LatentCorrelations.dir/build
+.PHONY : ModelTest.LatentCorrelations/fast
+
+#=============================================================================
+# Target rules for targets named ModelTest.NeuronNetwork
+
+# Build rule for target.
+ModelTest.NeuronNetwork: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ModelTest.NeuronNetwork
+.PHONY : ModelTest.NeuronNetwork
+
+# fast build rule for target.
+ModelTest.NeuronNetwork/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/ModelTest.NeuronNetwork.dir/build.make Tests/CMakeFiles/ModelTest.NeuronNetwork.dir/build
+.PHONY : ModelTest.NeuronNetwork/fast
+
+#=============================================================================
+# Target rules for targets named VizTest.NeuronNetworkControl
+
+# Build rule for target.
+VizTest.NeuronNetworkControl: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 VizTest.NeuronNetworkControl
+.PHONY : VizTest.NeuronNetworkControl
+
+# fast build rule for target.
+VizTest.NeuronNetworkControl/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/VizTest.NeuronNetworkControl.dir/build.make Tests/CMakeFiles/VizTest.NeuronNetworkControl.dir/build
+.PHONY : VizTest.NeuronNetworkControl/fast
+
+#=============================================================================
+# Target rules for targets named ModelTest.LiveWeightNetwork
+
+# Build rule for target.
+ModelTest.LiveWeightNetwork: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ModelTest.LiveWeightNetwork
+.PHONY : ModelTest.LiveWeightNetwork
+
+# fast build rule for target.
+ModelTest.LiveWeightNetwork/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/ModelTest.LiveWeightNetwork.dir/build.make Tests/CMakeFiles/ModelTest.LiveWeightNetwork.dir/build
+.PHONY : ModelTest.LiveWeightNetwork/fast
+
+#=============================================================================
+# Target rules for targets named VizTest.LiveWeightControl
+
+# Build rule for target.
+VizTest.LiveWeightControl: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 VizTest.LiveWeightControl
+.PHONY : VizTest.LiveWeightControl
+
+# fast build rule for target.
+VizTest.LiveWeightControl/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/VizTest.LiveWeightControl.dir/build.make Tests/CMakeFiles/VizTest.LiveWeightControl.dir/build
+.PHONY : VizTest.LiveWeightControl/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.ReusableScratch
+
+# Build rule for target.
+RuntimeTest.ReusableScratch: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.ReusableScratch
+.PHONY : RuntimeTest.ReusableScratch
+
+# fast build rule for target.
+RuntimeTest.ReusableScratch/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.ReusableScratch.dir/build.make Tests/CMakeFiles/RuntimeTest.ReusableScratch.dir/build
+.PHONY : RuntimeTest.ReusableScratch/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeBench.Buffers
+
+# Build rule for target.
+RuntimeBench.Buffers: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeBench.Buffers
+.PHONY : RuntimeBench.Buffers
+
+# fast build rule for target.
+RuntimeBench.Buffers/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeBench.Buffers.dir/build.make Tests/CMakeFiles/RuntimeBench.Buffers.dir/build
+.PHONY : RuntimeBench.Buffers/fast
+
+#=============================================================================
+# Target rules for targets named ModelTest.TypedSnapshots
+
+# Build rule for target.
+ModelTest.TypedSnapshots: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 ModelTest.TypedSnapshots
+.PHONY : ModelTest.TypedSnapshots
+
+# fast build rule for target.
+ModelTest.TypedSnapshots/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/ModelTest.TypedSnapshots.dir/build.make Tests/CMakeFiles/ModelTest.TypedSnapshots.dir/build
+.PHONY : ModelTest.TypedSnapshots/fast
+
+#=============================================================================
+# Target rules for targets named FrameworkTest.RuntimeRoute
+
+# Build rule for target.
+FrameworkTest.RuntimeRoute: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 FrameworkTest.RuntimeRoute
+.PHONY : FrameworkTest.RuntimeRoute
+
+# fast build rule for target.
+FrameworkTest.RuntimeRoute/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/FrameworkTest.RuntimeRoute.dir/build.make Tests/CMakeFiles/FrameworkTest.RuntimeRoute.dir/build
+.PHONY : FrameworkTest.RuntimeRoute/fast
+
+#=============================================================================
+# Target rules for targets named MetricsTest.BatchCsv
+
+# Build rule for target.
+MetricsTest.BatchCsv: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 MetricsTest.BatchCsv
+.PHONY : MetricsTest.BatchCsv
+
+# fast build rule for target.
+MetricsTest.BatchCsv/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/MetricsTest.BatchCsv.dir/build.make Tests/CMakeFiles/MetricsTest.BatchCsv.dir/build
+.PHONY : MetricsTest.BatchCsv/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeBench.OpenCLBuffers
+
+# Build rule for target.
+RuntimeBench.OpenCLBuffers: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeBench.OpenCLBuffers
+.PHONY : RuntimeBench.OpenCLBuffers
+
+# fast build rule for target.
+RuntimeBench.OpenCLBuffers/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeBench.OpenCLBuffers.dir/build.make Tests/CMakeFiles/RuntimeBench.OpenCLBuffers.dir/build
+.PHONY : RuntimeBench.OpenCLBuffers/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.OptimizerPortableSimd
+
+# Build rule for target.
+RuntimeTest.OptimizerPortableSimd: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.OptimizerPortableSimd
+.PHONY : RuntimeTest.OptimizerPortableSimd
+
+# fast build rule for target.
+RuntimeTest.OptimizerPortableSimd/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.OptimizerPortableSimd.dir/build.make Tests/CMakeFiles/RuntimeTest.OptimizerPortableSimd.dir/build
+.PHONY : RuntimeTest.OptimizerPortableSimd/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.OpenCLUploadLifetime
+
+# Build rule for target.
+RuntimeTest.OpenCLUploadLifetime: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.OpenCLUploadLifetime
+.PHONY : RuntimeTest.OpenCLUploadLifetime
+
+# fast build rule for target.
+RuntimeTest.OpenCLUploadLifetime/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.OpenCLUploadLifetime.dir/build.make Tests/CMakeFiles/RuntimeTest.OpenCLUploadLifetime.dir/build
+.PHONY : RuntimeTest.OpenCLUploadLifetime/fast
+
+#=============================================================================
+# Target rules for targets named RuntimeTest.OpenCLBufferFailures
+
+# Build rule for target.
+RuntimeTest.OpenCLBufferFailures: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 RuntimeTest.OpenCLBufferFailures
+.PHONY : RuntimeTest.OpenCLBufferFailures
+
+# fast build rule for target.
+RuntimeTest.OpenCLBufferFailures/fast:
+	$(MAKE) $(MAKESILENT) -f Tests/CMakeFiles/RuntimeTest.OpenCLBufferFailures.dir/build.make Tests/CMakeFiles/RuntimeTest.OpenCLBufferFailures.dir/build
+.PHONY : RuntimeTest.OpenCLBufferFailures/fast
+
+Tests/test_log_stub.o: Tests/test_log_stub.cpp.o
+.PHONY : Tests/test_log_stub.o
+
+# target to build an object file
+Tests/test_log_stub.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_viz_script_smoke.dir/build.make CMakeFiles/mimir_viz_script_smoke.dir/Tests/test_log_stub.cpp.o
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_viz_scene_smoke.dir/build.make CMakeFiles/mimir_viz_scene_smoke.dir/Tests/test_log_stub.cpp.o
+.PHONY : Tests/test_log_stub.cpp.o
+
+Tests/test_log_stub.i: Tests/test_log_stub.cpp.i
+.PHONY : Tests/test_log_stub.i
+
+# target to preprocess a source file
+Tests/test_log_stub.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_viz_script_smoke.dir/build.make CMakeFiles/mimir_viz_script_smoke.dir/Tests/test_log_stub.cpp.i
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_viz_scene_smoke.dir/build.make CMakeFiles/mimir_viz_scene_smoke.dir/Tests/test_log_stub.cpp.i
+.PHONY : Tests/test_log_stub.cpp.i
+
+Tests/test_log_stub.s: Tests/test_log_stub.cpp.s
+.PHONY : Tests/test_log_stub.s
+
+# target to generate assembly for a file
+Tests/test_log_stub.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_viz_script_smoke.dir/build.make CMakeFiles/mimir_viz_script_smoke.dir/Tests/test_log_stub.cpp.s
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_viz_scene_smoke.dir/build.make CMakeFiles/mimir_viz_scene_smoke.dir/Tests/test_log_stub.cpp.s
+.PHONY : Tests/test_log_stub.cpp.s
+
+Tests/test_viz_scene.o: Tests/test_viz_scene.cpp.o
+.PHONY : Tests/test_viz_scene.o
+
+# target to build an object file
+Tests/test_viz_scene.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_viz_scene_smoke.dir/build.make CMakeFiles/mimir_viz_scene_smoke.dir/Tests/test_viz_scene.cpp.o
+.PHONY : Tests/test_viz_scene.cpp.o
+
+Tests/test_viz_scene.i: Tests/test_viz_scene.cpp.i
+.PHONY : Tests/test_viz_scene.i
+
+# target to preprocess a source file
+Tests/test_viz_scene.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_viz_scene_smoke.dir/build.make CMakeFiles/mimir_viz_scene_smoke.dir/Tests/test_viz_scene.cpp.i
+.PHONY : Tests/test_viz_scene.cpp.i
+
+Tests/test_viz_scene.s: Tests/test_viz_scene.cpp.s
+.PHONY : Tests/test_viz_scene.s
+
+# target to generate assembly for a file
+Tests/test_viz_scene.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_viz_scene_smoke.dir/build.make CMakeFiles/mimir_viz_scene_smoke.dir/Tests/test_viz_scene.cpp.s
+.PHONY : Tests/test_viz_scene.cpp.s
+
+Tests/test_viz_script.o: Tests/test_viz_script.cpp.o
+.PHONY : Tests/test_viz_script.o
+
+# target to build an object file
+Tests/test_viz_script.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_viz_script_smoke.dir/build.make CMakeFiles/mimir_viz_script_smoke.dir/Tests/test_viz_script.cpp.o
+.PHONY : Tests/test_viz_script.cpp.o
+
+Tests/test_viz_script.i: Tests/test_viz_script.cpp.i
+.PHONY : Tests/test_viz_script.i
+
+# target to preprocess a source file
+Tests/test_viz_script.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_viz_script_smoke.dir/build.make CMakeFiles/mimir_viz_script_smoke.dir/Tests/test_viz_script.cpp.i
+.PHONY : Tests/test_viz_script.cpp.i
+
+Tests/test_viz_script.s: Tests/test_viz_script.cpp.s
+.PHONY : Tests/test_viz_script.s
+
+# target to generate assembly for a file
+Tests/test_viz_script.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_viz_script_smoke.dir/build.make CMakeFiles/mimir_viz_script_smoke.dir/Tests/test_viz_script.cpp.s
+.PHONY : Tests/test_viz_script.cpp.s
+
+Tests/test_viz_window.o: Tests/test_viz_window.cpp.o
+.PHONY : Tests/test_viz_window.o
+
+# target to build an object file
+Tests/test_viz_window.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_viz_smoke.dir/build.make CMakeFiles/mimir_viz_smoke.dir/Tests/test_viz_window.cpp.o
+.PHONY : Tests/test_viz_window.cpp.o
+
+Tests/test_viz_window.i: Tests/test_viz_window.cpp.i
+.PHONY : Tests/test_viz_window.i
+
+# target to preprocess a source file
+Tests/test_viz_window.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_viz_smoke.dir/build.make CMakeFiles/mimir_viz_smoke.dir/Tests/test_viz_window.cpp.i
+.PHONY : Tests/test_viz_window.cpp.i
+
+Tests/test_viz_window.s: Tests/test_viz_window.cpp.s
+.PHONY : Tests/test_viz_window.s
+
+# target to generate assembly for a file
+Tests/test_viz_window.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_viz_smoke.dir/build.make CMakeFiles/mimir_viz_smoke.dir/Tests/test_viz_window.cpp.s
+.PHONY : Tests/test_viz_window.cpp.s
 
 src/ConfigOverrides.o: src/ConfigOverrides.cpp.o
 .PHONY : src/ConfigOverrides.o
@@ -236,6 +2815,30 @@ src/ConfigOverrides.s: src/ConfigOverrides.cpp.s
 src/ConfigOverrides.cpp.s:
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/ConfigOverrides.cpp.s
 .PHONY : src/ConfigOverrides.cpp.s
+
+src/DatasetPrefetcher.o: src/DatasetPrefetcher.cpp.o
+.PHONY : src/DatasetPrefetcher.o
+
+# target to build an object file
+src/DatasetPrefetcher.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/DatasetPrefetcher.cpp.o
+.PHONY : src/DatasetPrefetcher.cpp.o
+
+src/DatasetPrefetcher.i: src/DatasetPrefetcher.cpp.i
+.PHONY : src/DatasetPrefetcher.i
+
+# target to preprocess a source file
+src/DatasetPrefetcher.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/DatasetPrefetcher.cpp.i
+.PHONY : src/DatasetPrefetcher.cpp.i
+
+src/DatasetPrefetcher.s: src/DatasetPrefetcher.cpp.s
+.PHONY : src/DatasetPrefetcher.s
+
+# target to generate assembly for a file
+src/DatasetPrefetcher.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/DatasetPrefetcher.cpp.s
+.PHONY : src/DatasetPrefetcher.cpp.s
 
 src/Encoder.o: src/Encoder.cpp.o
 .PHONY : src/Encoder.o
@@ -308,6 +2911,30 @@ src/Model.s: src/Model.cpp.s
 src/Model.cpp.s:
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/Model.cpp.s
 .PHONY : src/Model.cpp.s
+
+src/ModelRuntimeConfig.o: src/ModelRuntimeConfig.cpp.o
+.PHONY : src/ModelRuntimeConfig.o
+
+# target to build an object file
+src/ModelRuntimeConfig.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/ModelRuntimeConfig.cpp.o
+.PHONY : src/ModelRuntimeConfig.cpp.o
+
+src/ModelRuntimeConfig.i: src/ModelRuntimeConfig.cpp.i
+.PHONY : src/ModelRuntimeConfig.i
+
+# target to preprocess a source file
+src/ModelRuntimeConfig.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/ModelRuntimeConfig.cpp.i
+.PHONY : src/ModelRuntimeConfig.cpp.i
+
+src/ModelRuntimeConfig.s: src/ModelRuntimeConfig.cpp.s
+.PHONY : src/ModelRuntimeConfig.s
+
+# target to generate assembly for a file
+src/ModelRuntimeConfig.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/ModelRuntimeConfig.cpp.s
+.PHONY : src/ModelRuntimeConfig.cpp.s
 
 src/Models/Diffusion/CondDiffusionModel.o: src/Models/Diffusion/CondDiffusionModel.cpp.o
 .PHONY : src/Models/Diffusion/CondDiffusionModel.o
@@ -549,6 +3176,30 @@ src/Models/NLP/HFCLIPTextEncoder2Model.cpp.s:
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/Models/NLP/HFCLIPTextEncoder2Model.cpp.s
 .PHONY : src/Models/NLP/HFCLIPTextEncoder2Model.cpp.s
 
+src/Models/NLP/T5Model.o: src/Models/NLP/T5Model.cpp.o
+.PHONY : src/Models/NLP/T5Model.o
+
+# target to build an object file
+src/Models/NLP/T5Model.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/Models/NLP/T5Model.cpp.o
+.PHONY : src/Models/NLP/T5Model.cpp.o
+
+src/Models/NLP/T5Model.i: src/Models/NLP/T5Model.cpp.i
+.PHONY : src/Models/NLP/T5Model.i
+
+# target to preprocess a source file
+src/Models/NLP/T5Model.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/Models/NLP/T5Model.cpp.i
+.PHONY : src/Models/NLP/T5Model.cpp.i
+
+src/Models/NLP/T5Model.s: src/Models/NLP/T5Model.cpp.s
+.PHONY : src/Models/NLP/T5Model.s
+
+# target to generate assembly for a file
+src/Models/NLP/T5Model.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/Models/NLP/T5Model.cpp.s
+.PHONY : src/Models/NLP/T5Model.cpp.s
+
 src/Models/NLP/TransformerModel.o: src/Models/NLP/TransformerModel.cpp.o
 .PHONY : src/Models/NLP/TransformerModel.o
 
@@ -620,6 +3271,54 @@ src/Models/Registry/ModelArchitectures.s: src/Models/Registry/ModelArchitectures
 src/Models/Registry/ModelArchitectures.cpp.s:
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/Models/Registry/ModelArchitectures.cpp.s
 .PHONY : src/Models/Registry/ModelArchitectures.cpp.s
+
+src/Models/VAETraining.o: src/Models/VAETraining.cpp.o
+.PHONY : src/Models/VAETraining.o
+
+# target to build an object file
+src/Models/VAETraining.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/Models/VAETraining.cpp.o
+.PHONY : src/Models/VAETraining.cpp.o
+
+src/Models/VAETraining.i: src/Models/VAETraining.cpp.i
+.PHONY : src/Models/VAETraining.i
+
+# target to preprocess a source file
+src/Models/VAETraining.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/Models/VAETraining.cpp.i
+.PHONY : src/Models/VAETraining.cpp.i
+
+src/Models/VAETraining.s: src/Models/VAETraining.cpp.s
+.PHONY : src/Models/VAETraining.s
+
+# target to generate assembly for a file
+src/Models/VAETraining.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/Models/VAETraining.cpp.s
+.PHONY : src/Models/VAETraining.cpp.s
+
+src/Models/Vision/CNN/MedicalDetectorModel.o: src/Models/Vision/CNN/MedicalDetectorModel.cpp.o
+.PHONY : src/Models/Vision/CNN/MedicalDetectorModel.o
+
+# target to build an object file
+src/Models/Vision/CNN/MedicalDetectorModel.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/Models/Vision/CNN/MedicalDetectorModel.cpp.o
+.PHONY : src/Models/Vision/CNN/MedicalDetectorModel.cpp.o
+
+src/Models/Vision/CNN/MedicalDetectorModel.i: src/Models/Vision/CNN/MedicalDetectorModel.cpp.i
+.PHONY : src/Models/Vision/CNN/MedicalDetectorModel.i
+
+# target to preprocess a source file
+src/Models/Vision/CNN/MedicalDetectorModel.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/Models/Vision/CNN/MedicalDetectorModel.cpp.i
+.PHONY : src/Models/Vision/CNN/MedicalDetectorModel.cpp.i
+
+src/Models/Vision/CNN/MedicalDetectorModel.s: src/Models/Vision/CNN/MedicalDetectorModel.cpp.s
+.PHONY : src/Models/Vision/CNN/MedicalDetectorModel.s
+
+# target to generate assembly for a file
+src/Models/Vision/CNN/MedicalDetectorModel.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/Models/Vision/CNN/MedicalDetectorModel.cpp.s
+.PHONY : src/Models/Vision/CNN/MedicalDetectorModel.cpp.s
 
 src/Models/Vision/CNN/MobileNetModel.o: src/Models/Vision/CNN/MobileNetModel.cpp.o
 .PHONY : src/Models/Vision/CNN/MobileNetModel.o
@@ -765,6 +3464,30 @@ src/Models/Vision/GanLatentModel.cpp.s:
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/Models/Vision/GanLatentModel.cpp.s
 .PHONY : src/Models/Vision/GanLatentModel.cpp.s
 
+src/Models/Vision/GanStyleModel.o: src/Models/Vision/GanStyleModel.cpp.o
+.PHONY : src/Models/Vision/GanStyleModel.o
+
+# target to build an object file
+src/Models/Vision/GanStyleModel.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/Models/Vision/GanStyleModel.cpp.o
+.PHONY : src/Models/Vision/GanStyleModel.cpp.o
+
+src/Models/Vision/GanStyleModel.i: src/Models/Vision/GanStyleModel.cpp.i
+.PHONY : src/Models/Vision/GanStyleModel.i
+
+# target to preprocess a source file
+src/Models/Vision/GanStyleModel.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/Models/Vision/GanStyleModel.cpp.i
+.PHONY : src/Models/Vision/GanStyleModel.cpp.i
+
+src/Models/Vision/GanStyleModel.s: src/Models/Vision/GanStyleModel.cpp.s
+.PHONY : src/Models/Vision/GanStyleModel.s
+
+# target to generate assembly for a file
+src/Models/Vision/GanStyleModel.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/Models/Vision/GanStyleModel.cpp.s
+.PHONY : src/Models/Vision/GanStyleModel.cpp.s
+
 src/Models/Vision/HFVaeDecoderModel.o: src/Models/Vision/HFVaeDecoderModel.cpp.o
 .PHONY : src/Models/Vision/HFVaeDecoderModel.o
 
@@ -908,6 +3631,78 @@ src/Models/Vision/ViTModel.s: src/Models/Vision/ViTModel.cpp.s
 src/Models/Vision/ViTModel.cpp.s:
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/Models/Vision/ViTModel.cpp.s
 .PHONY : src/Models/Vision/ViTModel.cpp.s
+
+src/Planning/ExecutionCalibration.o: src/Planning/ExecutionCalibration.cpp.o
+.PHONY : src/Planning/ExecutionCalibration.o
+
+# target to build an object file
+src/Planning/ExecutionCalibration.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/Planning/ExecutionCalibration.cpp.o
+.PHONY : src/Planning/ExecutionCalibration.cpp.o
+
+src/Planning/ExecutionCalibration.i: src/Planning/ExecutionCalibration.cpp.i
+.PHONY : src/Planning/ExecutionCalibration.i
+
+# target to preprocess a source file
+src/Planning/ExecutionCalibration.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/Planning/ExecutionCalibration.cpp.i
+.PHONY : src/Planning/ExecutionCalibration.cpp.i
+
+src/Planning/ExecutionCalibration.s: src/Planning/ExecutionCalibration.cpp.s
+.PHONY : src/Planning/ExecutionCalibration.s
+
+# target to generate assembly for a file
+src/Planning/ExecutionCalibration.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/Planning/ExecutionCalibration.cpp.s
+.PHONY : src/Planning/ExecutionCalibration.cpp.s
+
+src/Planning/ExecutionPolicy.o: src/Planning/ExecutionPolicy.cpp.o
+.PHONY : src/Planning/ExecutionPolicy.o
+
+# target to build an object file
+src/Planning/ExecutionPolicy.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/Planning/ExecutionPolicy.cpp.o
+.PHONY : src/Planning/ExecutionPolicy.cpp.o
+
+src/Planning/ExecutionPolicy.i: src/Planning/ExecutionPolicy.cpp.i
+.PHONY : src/Planning/ExecutionPolicy.i
+
+# target to preprocess a source file
+src/Planning/ExecutionPolicy.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/Planning/ExecutionPolicy.cpp.i
+.PHONY : src/Planning/ExecutionPolicy.cpp.i
+
+src/Planning/ExecutionPolicy.s: src/Planning/ExecutionPolicy.cpp.s
+.PHONY : src/Planning/ExecutionPolicy.s
+
+# target to generate assembly for a file
+src/Planning/ExecutionPolicy.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/Planning/ExecutionPolicy.cpp.s
+.PHONY : src/Planning/ExecutionPolicy.cpp.s
+
+src/Planning/FusionCalibration.o: src/Planning/FusionCalibration.cpp.o
+.PHONY : src/Planning/FusionCalibration.o
+
+# target to build an object file
+src/Planning/FusionCalibration.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/Planning/FusionCalibration.cpp.o
+.PHONY : src/Planning/FusionCalibration.cpp.o
+
+src/Planning/FusionCalibration.i: src/Planning/FusionCalibration.cpp.i
+.PHONY : src/Planning/FusionCalibration.i
+
+# target to preprocess a source file
+src/Planning/FusionCalibration.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/Planning/FusionCalibration.cpp.i
+.PHONY : src/Planning/FusionCalibration.cpp.i
+
+src/Planning/FusionCalibration.s: src/Planning/FusionCalibration.cpp.s
+.PHONY : src/Planning/FusionCalibration.s
+
+# target to generate assembly for a file
+src/Planning/FusionCalibration.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/Planning/FusionCalibration.cpp.s
+.PHONY : src/Planning/FusionCalibration.cpp.s
 
 src/Serialization/DebugJsonDump.o: src/Serialization/DebugJsonDump.cpp.o
 .PHONY : src/Serialization/DebugJsonDump.o
@@ -1173,6 +3968,54 @@ src/runtimes/AbstractRuntime.cpp.s:
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/AbstractRuntime.cpp.s
 .PHONY : src/runtimes/AbstractRuntime.cpp.s
 
+src/runtimes/Autograd.o: src/runtimes/Autograd.cpp.o
+.PHONY : src/runtimes/Autograd.o
+
+# target to build an object file
+src/runtimes/Autograd.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/Autograd.cpp.o
+.PHONY : src/runtimes/Autograd.cpp.o
+
+src/runtimes/Autograd.i: src/runtimes/Autograd.cpp.i
+.PHONY : src/runtimes/Autograd.i
+
+# target to preprocess a source file
+src/runtimes/Autograd.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/Autograd.cpp.i
+.PHONY : src/runtimes/Autograd.cpp.i
+
+src/runtimes/Autograd.s: src/runtimes/Autograd.cpp.s
+.PHONY : src/runtimes/Autograd.s
+
+# target to generate assembly for a file
+src/runtimes/Autograd.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/Autograd.cpp.s
+.PHONY : src/runtimes/Autograd.cpp.s
+
+src/runtimes/DistributedRuntime.o: src/runtimes/DistributedRuntime.cpp.o
+.PHONY : src/runtimes/DistributedRuntime.o
+
+# target to build an object file
+src/runtimes/DistributedRuntime.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/DistributedRuntime.cpp.o
+.PHONY : src/runtimes/DistributedRuntime.cpp.o
+
+src/runtimes/DistributedRuntime.i: src/runtimes/DistributedRuntime.cpp.i
+.PHONY : src/runtimes/DistributedRuntime.i
+
+# target to preprocess a source file
+src/runtimes/DistributedRuntime.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/DistributedRuntime.cpp.i
+.PHONY : src/runtimes/DistributedRuntime.cpp.i
+
+src/runtimes/DistributedRuntime.s: src/runtimes/DistributedRuntime.cpp.s
+.PHONY : src/runtimes/DistributedRuntime.s
+
+# target to generate assembly for a file
+src/runtimes/DistributedRuntime.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/DistributedRuntime.cpp.s
+.PHONY : src/runtimes/DistributedRuntime.cpp.s
+
 src/runtimes/LayerOps.o: src/runtimes/LayerOps.cpp.o
 .PHONY : src/runtimes/LayerOps.o
 
@@ -1221,6 +4064,30 @@ src/runtimes/RuntimeRouter.cpp.s:
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/RuntimeRouter.cpp.s
 .PHONY : src/runtimes/RuntimeRouter.cpp.s
 
+src/runtimes/cpu/AttentionBackward.o: src/runtimes/cpu/AttentionBackward.cpp.o
+.PHONY : src/runtimes/cpu/AttentionBackward.o
+
+# target to build an object file
+src/runtimes/cpu/AttentionBackward.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/cpu/AttentionBackward.cpp.o
+.PHONY : src/runtimes/cpu/AttentionBackward.cpp.o
+
+src/runtimes/cpu/AttentionBackward.i: src/runtimes/cpu/AttentionBackward.cpp.i
+.PHONY : src/runtimes/cpu/AttentionBackward.i
+
+# target to preprocess a source file
+src/runtimes/cpu/AttentionBackward.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/cpu/AttentionBackward.cpp.i
+.PHONY : src/runtimes/cpu/AttentionBackward.cpp.i
+
+src/runtimes/cpu/AttentionBackward.s: src/runtimes/cpu/AttentionBackward.cpp.s
+.PHONY : src/runtimes/cpu/AttentionBackward.s
+
+# target to generate assembly for a file
+src/runtimes/cpu/AttentionBackward.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/cpu/AttentionBackward.cpp.s
+.PHONY : src/runtimes/cpu/AttentionBackward.cpp.s
+
 src/runtimes/cpu/CpuRuntime.o: src/runtimes/cpu/CpuRuntime.cpp.o
 .PHONY : src/runtimes/cpu/CpuRuntime.o
 
@@ -1244,6 +4111,150 @@ src/runtimes/cpu/CpuRuntime.s: src/runtimes/cpu/CpuRuntime.cpp.s
 src/runtimes/cpu/CpuRuntime.cpp.s:
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/cpu/CpuRuntime.cpp.s
 .PHONY : src/runtimes/cpu/CpuRuntime.cpp.s
+
+src/runtimes/cpu/FiniteCheckDispatch.o: src/runtimes/cpu/FiniteCheckDispatch.cpp.o
+.PHONY : src/runtimes/cpu/FiniteCheckDispatch.o
+
+# target to build an object file
+src/runtimes/cpu/FiniteCheckDispatch.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/cpu/FiniteCheckDispatch.cpp.o
+.PHONY : src/runtimes/cpu/FiniteCheckDispatch.cpp.o
+
+src/runtimes/cpu/FiniteCheckDispatch.i: src/runtimes/cpu/FiniteCheckDispatch.cpp.i
+.PHONY : src/runtimes/cpu/FiniteCheckDispatch.i
+
+# target to preprocess a source file
+src/runtimes/cpu/FiniteCheckDispatch.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/cpu/FiniteCheckDispatch.cpp.i
+.PHONY : src/runtimes/cpu/FiniteCheckDispatch.cpp.i
+
+src/runtimes/cpu/FiniteCheckDispatch.s: src/runtimes/cpu/FiniteCheckDispatch.cpp.s
+.PHONY : src/runtimes/cpu/FiniteCheckDispatch.s
+
+# target to generate assembly for a file
+src/runtimes/cpu/FiniteCheckDispatch.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/cpu/FiniteCheckDispatch.cpp.s
+.PHONY : src/runtimes/cpu/FiniteCheckDispatch.cpp.s
+
+src/runtimes/cpu/SimdDispatch.o: src/runtimes/cpu/SimdDispatch.cpp.o
+.PHONY : src/runtimes/cpu/SimdDispatch.o
+
+# target to build an object file
+src/runtimes/cpu/SimdDispatch.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/cpu/SimdDispatch.cpp.o
+.PHONY : src/runtimes/cpu/SimdDispatch.cpp.o
+
+src/runtimes/cpu/SimdDispatch.i: src/runtimes/cpu/SimdDispatch.cpp.i
+.PHONY : src/runtimes/cpu/SimdDispatch.i
+
+# target to preprocess a source file
+src/runtimes/cpu/SimdDispatch.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/cpu/SimdDispatch.cpp.i
+.PHONY : src/runtimes/cpu/SimdDispatch.cpp.i
+
+src/runtimes/cpu/SimdDispatch.s: src/runtimes/cpu/SimdDispatch.cpp.s
+.PHONY : src/runtimes/cpu/SimdDispatch.s
+
+# target to generate assembly for a file
+src/runtimes/cpu/SimdDispatch.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/cpu/SimdDispatch.cpp.s
+.PHONY : src/runtimes/cpu/SimdDispatch.cpp.s
+
+src/runtimes/fpga/FpgaIo.o: src/runtimes/fpga/FpgaIo.cpp.o
+.PHONY : src/runtimes/fpga/FpgaIo.o
+
+# target to build an object file
+src/runtimes/fpga/FpgaIo.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/fpga/FpgaIo.cpp.o
+.PHONY : src/runtimes/fpga/FpgaIo.cpp.o
+
+src/runtimes/fpga/FpgaIo.i: src/runtimes/fpga/FpgaIo.cpp.i
+.PHONY : src/runtimes/fpga/FpgaIo.i
+
+# target to preprocess a source file
+src/runtimes/fpga/FpgaIo.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/fpga/FpgaIo.cpp.i
+.PHONY : src/runtimes/fpga/FpgaIo.cpp.i
+
+src/runtimes/fpga/FpgaIo.s: src/runtimes/fpga/FpgaIo.cpp.s
+.PHONY : src/runtimes/fpga/FpgaIo.s
+
+# target to generate assembly for a file
+src/runtimes/fpga/FpgaIo.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/fpga/FpgaIo.cpp.s
+.PHONY : src/runtimes/fpga/FpgaIo.cpp.s
+
+src/runtimes/fpga/FpgaRuntime.o: src/runtimes/fpga/FpgaRuntime.cpp.o
+.PHONY : src/runtimes/fpga/FpgaRuntime.o
+
+# target to build an object file
+src/runtimes/fpga/FpgaRuntime.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/fpga/FpgaRuntime.cpp.o
+.PHONY : src/runtimes/fpga/FpgaRuntime.cpp.o
+
+src/runtimes/fpga/FpgaRuntime.i: src/runtimes/fpga/FpgaRuntime.cpp.i
+.PHONY : src/runtimes/fpga/FpgaRuntime.i
+
+# target to preprocess a source file
+src/runtimes/fpga/FpgaRuntime.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/fpga/FpgaRuntime.cpp.i
+.PHONY : src/runtimes/fpga/FpgaRuntime.cpp.i
+
+src/runtimes/fpga/FpgaRuntime.s: src/runtimes/fpga/FpgaRuntime.cpp.s
+.PHONY : src/runtimes/fpga/FpgaRuntime.s
+
+# target to generate assembly for a file
+src/runtimes/fpga/FpgaRuntime.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/fpga/FpgaRuntime.cpp.s
+.PHONY : src/runtimes/fpga/FpgaRuntime.cpp.s
+
+src/runtimes/fpga/FpgaSession.o: src/runtimes/fpga/FpgaSession.cpp.o
+.PHONY : src/runtimes/fpga/FpgaSession.o
+
+# target to build an object file
+src/runtimes/fpga/FpgaSession.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/fpga/FpgaSession.cpp.o
+.PHONY : src/runtimes/fpga/FpgaSession.cpp.o
+
+src/runtimes/fpga/FpgaSession.i: src/runtimes/fpga/FpgaSession.cpp.i
+.PHONY : src/runtimes/fpga/FpgaSession.i
+
+# target to preprocess a source file
+src/runtimes/fpga/FpgaSession.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/fpga/FpgaSession.cpp.i
+.PHONY : src/runtimes/fpga/FpgaSession.cpp.i
+
+src/runtimes/fpga/FpgaSession.s: src/runtimes/fpga/FpgaSession.cpp.s
+.PHONY : src/runtimes/fpga/FpgaSession.s
+
+# target to generate assembly for a file
+src/runtimes/fpga/FpgaSession.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/fpga/FpgaSession.cpp.s
+.PHONY : src/runtimes/fpga/FpgaSession.cpp.s
+
+src/runtimes/losses/LossDispatch.o: src/runtimes/losses/LossDispatch.cpp.o
+.PHONY : src/runtimes/losses/LossDispatch.o
+
+# target to build an object file
+src/runtimes/losses/LossDispatch.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/losses/LossDispatch.cpp.o
+.PHONY : src/runtimes/losses/LossDispatch.cpp.o
+
+src/runtimes/losses/LossDispatch.i: src/runtimes/losses/LossDispatch.cpp.i
+.PHONY : src/runtimes/losses/LossDispatch.i
+
+# target to preprocess a source file
+src/runtimes/losses/LossDispatch.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/losses/LossDispatch.cpp.i
+.PHONY : src/runtimes/losses/LossDispatch.cpp.i
+
+src/runtimes/losses/LossDispatch.s: src/runtimes/losses/LossDispatch.cpp.s
+.PHONY : src/runtimes/losses/LossDispatch.s
+
+# target to generate assembly for a file
+src/runtimes/losses/LossDispatch.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/losses/LossDispatch.cpp.s
+.PHONY : src/runtimes/losses/LossDispatch.cpp.s
 
 src/runtimes/opencl/OpenCLRuntime.o: src/runtimes/opencl/OpenCLRuntime.cpp.o
 .PHONY : src/runtimes/opencl/OpenCLRuntime.o
@@ -1292,6 +4303,126 @@ src/runtimes/ops_loss_and_grad.s: src/runtimes/ops_loss_and_grad.cpp.s
 src/runtimes/ops_loss_and_grad.cpp.s:
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/ops_loss_and_grad.cpp.s
 .PHONY : src/runtimes/ops_loss_and_grad.cpp.s
+
+src/runtimes/optimizers/OptimizerDispatch.o: src/runtimes/optimizers/OptimizerDispatch.cpp.o
+.PHONY : src/runtimes/optimizers/OptimizerDispatch.o
+
+# target to build an object file
+src/runtimes/optimizers/OptimizerDispatch.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/optimizers/OptimizerDispatch.cpp.o
+.PHONY : src/runtimes/optimizers/OptimizerDispatch.cpp.o
+
+src/runtimes/optimizers/OptimizerDispatch.i: src/runtimes/optimizers/OptimizerDispatch.cpp.i
+.PHONY : src/runtimes/optimizers/OptimizerDispatch.i
+
+# target to preprocess a source file
+src/runtimes/optimizers/OptimizerDispatch.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/optimizers/OptimizerDispatch.cpp.i
+.PHONY : src/runtimes/optimizers/OptimizerDispatch.cpp.i
+
+src/runtimes/optimizers/OptimizerDispatch.s: src/runtimes/optimizers/OptimizerDispatch.cpp.s
+.PHONY : src/runtimes/optimizers/OptimizerDispatch.s
+
+# target to generate assembly for a file
+src/runtimes/optimizers/OptimizerDispatch.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/optimizers/OptimizerDispatch.cpp.s
+.PHONY : src/runtimes/optimizers/OptimizerDispatch.cpp.s
+
+src/runtimes/optimizers/OptimizerHost.o: src/runtimes/optimizers/OptimizerHost.cpp.o
+.PHONY : src/runtimes/optimizers/OptimizerHost.o
+
+# target to build an object file
+src/runtimes/optimizers/OptimizerHost.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/optimizers/OptimizerHost.cpp.o
+.PHONY : src/runtimes/optimizers/OptimizerHost.cpp.o
+
+src/runtimes/optimizers/OptimizerHost.i: src/runtimes/optimizers/OptimizerHost.cpp.i
+.PHONY : src/runtimes/optimizers/OptimizerHost.i
+
+# target to preprocess a source file
+src/runtimes/optimizers/OptimizerHost.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/optimizers/OptimizerHost.cpp.i
+.PHONY : src/runtimes/optimizers/OptimizerHost.cpp.i
+
+src/runtimes/optimizers/OptimizerHost.s: src/runtimes/optimizers/OptimizerHost.cpp.s
+.PHONY : src/runtimes/optimizers/OptimizerHost.s
+
+# target to generate assembly for a file
+src/runtimes/optimizers/OptimizerHost.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/optimizers/OptimizerHost.cpp.s
+.PHONY : src/runtimes/optimizers/OptimizerHost.cpp.s
+
+src/runtimes/portable/PortableDevice.o: src/runtimes/portable/PortableDevice.cpp.o
+.PHONY : src/runtimes/portable/PortableDevice.o
+
+# target to build an object file
+src/runtimes/portable/PortableDevice.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/portable/PortableDevice.cpp.o
+.PHONY : src/runtimes/portable/PortableDevice.cpp.o
+
+src/runtimes/portable/PortableDevice.i: src/runtimes/portable/PortableDevice.cpp.i
+.PHONY : src/runtimes/portable/PortableDevice.i
+
+# target to preprocess a source file
+src/runtimes/portable/PortableDevice.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/portable/PortableDevice.cpp.i
+.PHONY : src/runtimes/portable/PortableDevice.cpp.i
+
+src/runtimes/portable/PortableDevice.s: src/runtimes/portable/PortableDevice.cpp.s
+.PHONY : src/runtimes/portable/PortableDevice.s
+
+# target to generate assembly for a file
+src/runtimes/portable/PortableDevice.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/portable/PortableDevice.cpp.s
+.PHONY : src/runtimes/portable/PortableDevice.cpp.s
+
+src/runtimes/portable/PortableRuntime.o: src/runtimes/portable/PortableRuntime.cpp.o
+.PHONY : src/runtimes/portable/PortableRuntime.o
+
+# target to build an object file
+src/runtimes/portable/PortableRuntime.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/portable/PortableRuntime.cpp.o
+.PHONY : src/runtimes/portable/PortableRuntime.cpp.o
+
+src/runtimes/portable/PortableRuntime.i: src/runtimes/portable/PortableRuntime.cpp.i
+.PHONY : src/runtimes/portable/PortableRuntime.i
+
+# target to preprocess a source file
+src/runtimes/portable/PortableRuntime.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/portable/PortableRuntime.cpp.i
+.PHONY : src/runtimes/portable/PortableRuntime.cpp.i
+
+src/runtimes/portable/PortableRuntime.s: src/runtimes/portable/PortableRuntime.cpp.s
+.PHONY : src/runtimes/portable/PortableRuntime.s
+
+# target to generate assembly for a file
+src/runtimes/portable/PortableRuntime.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/portable/PortableRuntime.cpp.s
+.PHONY : src/runtimes/portable/PortableRuntime.cpp.s
+
+src/runtimes/tpu/TpuRuntime.o: src/runtimes/tpu/TpuRuntime.cpp.o
+.PHONY : src/runtimes/tpu/TpuRuntime.o
+
+# target to build an object file
+src/runtimes/tpu/TpuRuntime.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/tpu/TpuRuntime.cpp.o
+.PHONY : src/runtimes/tpu/TpuRuntime.cpp.o
+
+src/runtimes/tpu/TpuRuntime.i: src/runtimes/tpu/TpuRuntime.cpp.i
+.PHONY : src/runtimes/tpu/TpuRuntime.i
+
+# target to preprocess a source file
+src/runtimes/tpu/TpuRuntime.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/tpu/TpuRuntime.cpp.i
+.PHONY : src/runtimes/tpu/TpuRuntime.cpp.i
+
+src/runtimes/tpu/TpuRuntime.s: src/runtimes/tpu/TpuRuntime.cpp.s
+.PHONY : src/runtimes/tpu/TpuRuntime.s
+
+# target to generate assembly for a file
+src/runtimes/tpu/TpuRuntime.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/runtimes/tpu/TpuRuntime.cpp.s
+.PHONY : src/runtimes/tpu/TpuRuntime.cpp.s
 
 src/runtimes/vulkan/VulkanRuntime.o: src/runtimes/vulkan/VulkanRuntime.cpp.o
 .PHONY : src/runtimes/vulkan/VulkanRuntime.o
@@ -1461,6 +4592,30 @@ src/scriptings/Lua/luaScripting/LuaScriptingTokenizerDataset.cpp.s:
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/scriptings/Lua/luaScripting/LuaScriptingTokenizerDataset.cpp.s
 .PHONY : src/scriptings/Lua/luaScripting/LuaScriptingTokenizerDataset.cpp.s
 
+src/scriptings/NativeBridge.o: src/scriptings/NativeBridge.cpp.o
+.PHONY : src/scriptings/NativeBridge.o
+
+# target to build an object file
+src/scriptings/NativeBridge.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/scriptings/NativeBridge.cpp.o
+.PHONY : src/scriptings/NativeBridge.cpp.o
+
+src/scriptings/NativeBridge.i: src/scriptings/NativeBridge.cpp.i
+.PHONY : src/scriptings/NativeBridge.i
+
+# target to preprocess a source file
+src/scriptings/NativeBridge.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/scriptings/NativeBridge.cpp.i
+.PHONY : src/scriptings/NativeBridge.cpp.i
+
+src/scriptings/NativeBridge.s: src/scriptings/NativeBridge.cpp.s
+.PHONY : src/scriptings/NativeBridge.s
+
+# target to generate assembly for a file
+src/scriptings/NativeBridge.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/scriptings/NativeBridge.cpp.s
+.PHONY : src/scriptings/NativeBridge.cpp.s
+
 src/scriptings/Rust/rustScripting/RustScripting.o: src/scriptings/Rust/rustScripting/RustScripting.cpp.o
 .PHONY : src/scriptings/Rust/rustScripting/RustScripting.o
 
@@ -1557,6 +4712,33 @@ src/tensors.cpp.s:
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/tensors.cpp.s
 .PHONY : src/tensors.cpp.s
 
+src/viz/backends/SfmlVizWindow.o: src/viz/backends/SfmlVizWindow.cpp.o
+.PHONY : src/viz/backends/SfmlVizWindow.o
+
+# target to build an object file
+src/viz/backends/SfmlVizWindow.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/viz/backends/SfmlVizWindow.cpp.o
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_viz_smoke.dir/build.make CMakeFiles/mimir_viz_smoke.dir/src/viz/backends/SfmlVizWindow.cpp.o
+.PHONY : src/viz/backends/SfmlVizWindow.cpp.o
+
+src/viz/backends/SfmlVizWindow.i: src/viz/backends/SfmlVizWindow.cpp.i
+.PHONY : src/viz/backends/SfmlVizWindow.i
+
+# target to preprocess a source file
+src/viz/backends/SfmlVizWindow.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/viz/backends/SfmlVizWindow.cpp.i
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_viz_smoke.dir/build.make CMakeFiles/mimir_viz_smoke.dir/src/viz/backends/SfmlVizWindow.cpp.i
+.PHONY : src/viz/backends/SfmlVizWindow.cpp.i
+
+src/viz/backends/SfmlVizWindow.s: src/viz/backends/SfmlVizWindow.cpp.s
+.PHONY : src/viz/backends/SfmlVizWindow.s
+
+# target to generate assembly for a file
+src/viz/backends/SfmlVizWindow.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_core.dir/build.make CMakeFiles/mimir_core.dir/src/viz/backends/SfmlVizWindow.cpp.s
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/mimir_viz_smoke.dir/build.make CMakeFiles/mimir_viz_smoke.dir/src/viz/backends/SfmlVizWindow.cpp.s
+.PHONY : src/viz/backends/SfmlVizWindow.cpp.s
+
 # Help Target
 help:
 	@echo "The following are some of the valid targets for this Makefile:"
@@ -1569,13 +4751,219 @@ help:
 	@echo "... install/strip"
 	@echo "... list_install_components"
 	@echo "... rebuild_cache"
+	@echo "... test"
+	@echo "... Continuous"
+	@echo "... ContinuousBuild"
+	@echo "... ContinuousConfigure"
+	@echo "... ContinuousCoverage"
+	@echo "... ContinuousMemCheck"
+	@echo "... ContinuousStart"
+	@echo "... ContinuousSubmit"
+	@echo "... ContinuousTest"
+	@echo "... ContinuousUpdate"
+	@echo "... Experimental"
+	@echo "... ExperimentalBuild"
+	@echo "... ExperimentalConfigure"
+	@echo "... ExperimentalCoverage"
+	@echo "... ExperimentalMemCheck"
+	@echo "... ExperimentalStart"
+	@echo "... ExperimentalSubmit"
+	@echo "... ExperimentalTest"
+	@echo "... ExperimentalUpdate"
+	@echo "... Nightly"
+	@echo "... NightlyBuild"
+	@echo "... NightlyConfigure"
+	@echo "... NightlyCoverage"
+	@echo "... NightlyMemCheck"
+	@echo "... NightlyMemoryCheck"
+	@echo "... NightlyStart"
+	@echo "... NightlySubmit"
+	@echo "... NightlyTest"
+	@echo "... NightlyUpdate"
 	@echo "... appimage"
 	@echo "... mimir_shaders"
+	@echo "... AutogradTest.Convolution"
+	@echo "... AutogradTest.ModelRuntime"
+	@echo "... AutogradTest.Numerical"
+	@echo "... AutogradTest.RuntimeDispatch"
+	@echo "... BridgeTest.API"
+	@echo "... BridgeTest.RustParity"
+	@echo "... CompileTest.HeadlessVisualizer"
+	@echo "... CompileTest.OptimizerAVX2"
+	@echo "... CompileTest.OptimizerPortable"
+	@echo "... FrameworkTest.AttentionCalibration"
+	@echo "... FrameworkTest.BBoxSupervision"
+	@echo "... FrameworkTest.DType"
+	@echo "... FrameworkTest.DatasetAnnotations"
+	@echo "... FrameworkTest.DatasetPrefetch"
+	@echo "... FrameworkTest.DatasetRGB"
+	@echo "... FrameworkTest.DatasetSymlinks"
+	@echo "... FrameworkTest.EncoderBasics"
+	@echo "... FrameworkTest.ExecutionCalibration"
+	@echo "... FrameworkTest.ExecutionPlan"
+	@echo "... FrameworkTest.GifDisposal"
+	@echo "... FrameworkTest.MemoryGuard"
+	@echo "... FrameworkTest.OverrideErrors"
+	@echo "... FrameworkTest.OverrideParsing"
+	@echo "... FrameworkTest.PlannerEquivalence"
+	@echo "... FrameworkTest.PlannerFusionAndScratch"
+	@echo "... FrameworkTest.PlannerLifetimes"
+	@echo "... FrameworkTest.RuntimeCapabilities"
+	@echo "... FrameworkTest.RuntimeRoute"
+	@echo "... FrameworkTest.TokenizerBPE"
+	@echo "... FrameworkTest.TokenizerBasics"
+	@echo "... FrameworkTest.TokenizerJsonControlChars"
+	@echo "... GpuBackwardParity"
+	@echo "... LRDecayTest.Boundaries"
+	@echo "... LRDecayTest.Warmup"
+	@echo "... LuaTest.ApiBasics"
+	@echo "... LuaTest.CreateFromConfig"
+	@echo "... LuaTest.CreateFromConfigErrors"
+	@echo "... LuaTest.Gradients"
+	@echo "... LuaTest.ModelDType"
+	@echo "... LuaTest.VAETextVizBridge"
+	@echo "... MetricsTest.AsyncHistory"
+	@echo "... MetricsTest.BatchCsv"
+	@echo "... MetricsTest.GradientDiagnostics"
+	@echo "... MetricsTest.HtopCsv"
+	@echo "... ModelTest.CausalSequenceLayers"
+	@echo "... ModelTest.ExtendedOptimizers"
+	@echo "... ModelTest.GanStyle"
+	@echo "... ModelTest.LatentCorrelations"
+	@echo "... ModelTest.LiveConfiguration"
+	@echo "... ModelTest.LiveWeightNetwork"
+	@echo "... ModelTest.LumenDiffusionStructure"
+	@echo "... ModelTest.MedicalDetector"
+	@echo "... ModelTest.NeuronNetwork"
+	@echo "... ModelTest.ReconLosses"
+	@echo "... ModelTest.SkipConnections"
+	@echo "... ModelTest.T5"
+	@echo "... ModelTest.TrainStepDispatch"
+	@echo "... ModelTest.TrainStepFreeze"
+	@echo "... ModelTest.TypedSnapshots"
+	@echo "... ModelTest.VAEConvContract"
+	@echo "... ModelTest.VAEConvLatentContext"
+	@echo "... ModelTest.VAEConvLogvar"
+	@echo "... ModelTest.VAEConvModes"
+	@echo "... ModelTest.VAEKLControls"
+	@echo "... ModelTest.VAETextContext"
+	@echo "... ModelTest.VAEValidationFeedback"
+	@echo "... ModelTest.VGG16FeatEncNorm"
+	@echo "... ModelTest.VisionBBox"
+	@echo "... ModelTest.WeightBlocks"
+	@echo "... PlannerTest.ExecutionPolicy"
+	@echo "... PlannerTest.FusionCalibration"
+	@echo "... PortableNativeOps"
+	@echo "... RegistryTest.Aliases"
+	@echo "... RegistryTest.CfgFromConfig"
+	@echo "... RegistryTest.CreateFromConfig"
+	@echo "... RuntimeBench.Buffers"
+	@echo "... RuntimeBench.OpenCLBuffers"
+	@echo "... RuntimeTest.AllLayerTypes"
+	@echo "... RuntimeTest.AllocatorScratch"
+	@echo "... RuntimeTest.AttentionBackward"
+	@echo "... RuntimeTest.AttentionLayers"
+	@echo "... RuntimeTest.AttentionTiled"
+	@echo "... RuntimeTest.BatchMatMulForward"
+	@echo "... RuntimeTest.CausalSequence"
+	@echo "... RuntimeTest.ConvND"
+	@echo "... RuntimeTest.ConvolutionScratch"
+	@echo "... RuntimeTest.CudaLinearCapability"
+	@echo "... RuntimeTest.EmbeddedShaderSource"
+	@echo "... RuntimeTest.EmbeddingIntInputs"
+	@echo "... RuntimeTest.FiniteCheck"
+	@echo "... RuntimeTest.FiniteDispatch"
+	@echo "... RuntimeTest.FlatJoin"
+	@echo "... RuntimeTest.FpgaDetection"
+	@echo "... RuntimeTest.FpgaValidationRunner"
+	@echo "... RuntimeTest.Fusion"
+	@echo "... RuntimeTest.GpuParallelMatMul"
+	@echo "... RuntimeTest.GpuPointwiseFusion"
+	@echo "... RuntimeTest.GradientCommit"
+	@echo "... RuntimeTest.LayerBoundary"
+	@echo "... RuntimeTest.LayerOps"
+	@echo "... RuntimeTest.LinearBackwardTiled"
+	@echo "... RuntimeTest.MatMulBackward"
+	@echo "... RuntimeTest.MathAttention"
+	@echo "... RuntimeTest.MathConv2d"
+	@echo "... RuntimeTest.MathLinear"
+	@echo "... RuntimeTest.MathNorms"
+	@echo "... RuntimeTest.NMS"
+	@echo "... RuntimeTest.NamedRouting"
+	@echo "... RuntimeTest.OpenCLBufferFailures"
+	@echo "... RuntimeTest.OpenCLUploadLifetime"
+	@echo "... RuntimeTest.OptimizerCompact"
+	@echo "... RuntimeTest.OptimizerDispatch"
+	@echo "... RuntimeTest.OptimizerPortableSimd"
+	@echo "... RuntimeTest.OptimizerSelection"
+	@echo "... RuntimeTest.PixelShuffle"
+	@echo "... RuntimeTest.PortableWorkBudget"
+	@echo "... RuntimeTest.PrimerOps"
+	@echo "... RuntimeTest.ReconstructionLoss"
+	@echo "... RuntimeTest.ResidualMerge"
+	@echo "... RuntimeTest.ReusableScratch"
+	@echo "... RuntimeTest.RouteRefresh"
+	@echo "... RuntimeTest.SimdDispatch"
+	@echo "... RuntimeTest.SoftwareFP16"
+	@echo "... RuntimeTest.TensorWeights"
+	@echo "... RuntimeTest.TpuCpuFixture"
+	@echo "... RuntimeTest.TpuLifecycle"
+	@echo "... RuntimeTest.TpuModelTrain"
+	@echo "... RuntimeTest.TypedConversions"
+	@echo "... RuntimeTest.VulkanShaderPaths"
+	@echo "... SerializationTest.ActiveState"
+	@echo "... SerializationTest.CorruptedInput"
+	@echo "... SerializationTest.DebugJsonModel"
+	@echo "... SerializationTest.Deterministic"
+	@echo "... SerializationTest.RawFolderModel"
+	@echo "... SerializationTest.RoundTrip"
+	@echo "... SerializationTest.SafeTensorsCompliance"
+	@echo "... SerializationTest.SafeTensorsModel"
+	@echo "... SerializationTest.StrictMissingAssets"
+	@echo "... VizTest.AnnotationFeatureBounds"
+	@echo "... VizTest.ButtonEvents"
+	@echo "... VizTest.DatasetBBoxBadge"
+	@echo "... VizTest.GenericLatentControl"
+	@echo "... VizTest.GenericLatentSpace"
+	@echo "... VizTest.HostEnvironment"
+	@echo "... VizTest.HtopModelGraph"
+	@echo "... VizTest.LatentCorrelationControl"
+	@echo "... VizTest.LatentCorrelationMath"
+	@echo "... VizTest.LatentSpaceExport"
+	@echo "... VizTest.LiveWeightControl"
+	@echo "... VizTest.MetricsCsv"
+	@echo "... VizTest.ModelGraphLanes"
+	@echo "... VizTest.ModelGraphSnapshot"
+	@echo "... VizTest.NeuronNetworkControl"
+	@echo "... VizTest.OrganicNetwork"
+	@echo "... VizTest.TextPayload"
 	@echo "... mimir"
+	@echo "... mimir_bench_dataset_prefetch"
+	@echo "... mimir_bench_layer_dimensions"
+	@echo "... mimir_bench_vgg16_whole_model"
+	@echo "... mimir_bench_whole_model"
 	@echo "... mimir_core"
+	@echo "... mimir_viz_scene_smoke"
+	@echo "... mimir_viz_script_smoke"
+	@echo "... mimir_viz_smoke"
+	@echo "... Tests/test_log_stub.o"
+	@echo "... Tests/test_log_stub.i"
+	@echo "... Tests/test_log_stub.s"
+	@echo "... Tests/test_viz_scene.o"
+	@echo "... Tests/test_viz_scene.i"
+	@echo "... Tests/test_viz_scene.s"
+	@echo "... Tests/test_viz_script.o"
+	@echo "... Tests/test_viz_script.i"
+	@echo "... Tests/test_viz_script.s"
+	@echo "... Tests/test_viz_window.o"
+	@echo "... Tests/test_viz_window.i"
+	@echo "... Tests/test_viz_window.s"
 	@echo "... src/ConfigOverrides.o"
 	@echo "... src/ConfigOverrides.i"
 	@echo "... src/ConfigOverrides.s"
+	@echo "... src/DatasetPrefetcher.o"
+	@echo "... src/DatasetPrefetcher.i"
+	@echo "... src/DatasetPrefetcher.s"
 	@echo "... src/Encoder.o"
 	@echo "... src/Encoder.i"
 	@echo "... src/Encoder.s"
@@ -1585,6 +4973,9 @@ help:
 	@echo "... src/Model.o"
 	@echo "... src/Model.i"
 	@echo "... src/Model.s"
+	@echo "... src/ModelRuntimeConfig.o"
+	@echo "... src/ModelRuntimeConfig.i"
+	@echo "... src/ModelRuntimeConfig.s"
 	@echo "... src/Models/Diffusion/CondDiffusionModel.o"
 	@echo "... src/Models/Diffusion/CondDiffusionModel.i"
 	@echo "... src/Models/Diffusion/CondDiffusionModel.s"
@@ -1615,6 +5006,9 @@ help:
 	@echo "... src/Models/NLP/HFCLIPTextEncoder2Model.o"
 	@echo "... src/Models/NLP/HFCLIPTextEncoder2Model.i"
 	@echo "... src/Models/NLP/HFCLIPTextEncoder2Model.s"
+	@echo "... src/Models/NLP/T5Model.o"
+	@echo "... src/Models/NLP/T5Model.i"
+	@echo "... src/Models/NLP/T5Model.s"
 	@echo "... src/Models/NLP/TransformerModel.o"
 	@echo "... src/Models/NLP/TransformerModel.i"
 	@echo "... src/Models/NLP/TransformerModel.s"
@@ -1624,6 +5018,12 @@ help:
 	@echo "... src/Models/Registry/ModelArchitectures.o"
 	@echo "... src/Models/Registry/ModelArchitectures.i"
 	@echo "... src/Models/Registry/ModelArchitectures.s"
+	@echo "... src/Models/VAETraining.o"
+	@echo "... src/Models/VAETraining.i"
+	@echo "... src/Models/VAETraining.s"
+	@echo "... src/Models/Vision/CNN/MedicalDetectorModel.o"
+	@echo "... src/Models/Vision/CNN/MedicalDetectorModel.i"
+	@echo "... src/Models/Vision/CNN/MedicalDetectorModel.s"
 	@echo "... src/Models/Vision/CNN/MobileNetModel.o"
 	@echo "... src/Models/Vision/CNN/MobileNetModel.i"
 	@echo "... src/Models/Vision/CNN/MobileNetModel.s"
@@ -1642,6 +5042,9 @@ help:
 	@echo "... src/Models/Vision/GanLatentModel.o"
 	@echo "... src/Models/Vision/GanLatentModel.i"
 	@echo "... src/Models/Vision/GanLatentModel.s"
+	@echo "... src/Models/Vision/GanStyleModel.o"
+	@echo "... src/Models/Vision/GanStyleModel.i"
+	@echo "... src/Models/Vision/GanStyleModel.s"
 	@echo "... src/Models/Vision/HFVaeDecoderModel.o"
 	@echo "... src/Models/Vision/HFVaeDecoderModel.i"
 	@echo "... src/Models/Vision/HFVaeDecoderModel.s"
@@ -1660,6 +5063,15 @@ help:
 	@echo "... src/Models/Vision/ViTModel.o"
 	@echo "... src/Models/Vision/ViTModel.i"
 	@echo "... src/Models/Vision/ViTModel.s"
+	@echo "... src/Planning/ExecutionCalibration.o"
+	@echo "... src/Planning/ExecutionCalibration.i"
+	@echo "... src/Planning/ExecutionCalibration.s"
+	@echo "... src/Planning/ExecutionPolicy.o"
+	@echo "... src/Planning/ExecutionPolicy.i"
+	@echo "... src/Planning/ExecutionPolicy.s"
+	@echo "... src/Planning/FusionCalibration.o"
+	@echo "... src/Planning/FusionCalibration.i"
+	@echo "... src/Planning/FusionCalibration.s"
 	@echo "... src/Serialization/DebugJsonDump.o"
 	@echo "... src/Serialization/DebugJsonDump.i"
 	@echo "... src/Serialization/DebugJsonDump.s"
@@ -1693,21 +5105,63 @@ help:
 	@echo "... src/runtimes/AbstractRuntime.o"
 	@echo "... src/runtimes/AbstractRuntime.i"
 	@echo "... src/runtimes/AbstractRuntime.s"
+	@echo "... src/runtimes/Autograd.o"
+	@echo "... src/runtimes/Autograd.i"
+	@echo "... src/runtimes/Autograd.s"
+	@echo "... src/runtimes/DistributedRuntime.o"
+	@echo "... src/runtimes/DistributedRuntime.i"
+	@echo "... src/runtimes/DistributedRuntime.s"
 	@echo "... src/runtimes/LayerOps.o"
 	@echo "... src/runtimes/LayerOps.i"
 	@echo "... src/runtimes/LayerOps.s"
 	@echo "... src/runtimes/RuntimeRouter.o"
 	@echo "... src/runtimes/RuntimeRouter.i"
 	@echo "... src/runtimes/RuntimeRouter.s"
+	@echo "... src/runtimes/cpu/AttentionBackward.o"
+	@echo "... src/runtimes/cpu/AttentionBackward.i"
+	@echo "... src/runtimes/cpu/AttentionBackward.s"
 	@echo "... src/runtimes/cpu/CpuRuntime.o"
 	@echo "... src/runtimes/cpu/CpuRuntime.i"
 	@echo "... src/runtimes/cpu/CpuRuntime.s"
+	@echo "... src/runtimes/cpu/FiniteCheckDispatch.o"
+	@echo "... src/runtimes/cpu/FiniteCheckDispatch.i"
+	@echo "... src/runtimes/cpu/FiniteCheckDispatch.s"
+	@echo "... src/runtimes/cpu/SimdDispatch.o"
+	@echo "... src/runtimes/cpu/SimdDispatch.i"
+	@echo "... src/runtimes/cpu/SimdDispatch.s"
+	@echo "... src/runtimes/fpga/FpgaIo.o"
+	@echo "... src/runtimes/fpga/FpgaIo.i"
+	@echo "... src/runtimes/fpga/FpgaIo.s"
+	@echo "... src/runtimes/fpga/FpgaRuntime.o"
+	@echo "... src/runtimes/fpga/FpgaRuntime.i"
+	@echo "... src/runtimes/fpga/FpgaRuntime.s"
+	@echo "... src/runtimes/fpga/FpgaSession.o"
+	@echo "... src/runtimes/fpga/FpgaSession.i"
+	@echo "... src/runtimes/fpga/FpgaSession.s"
+	@echo "... src/runtimes/losses/LossDispatch.o"
+	@echo "... src/runtimes/losses/LossDispatch.i"
+	@echo "... src/runtimes/losses/LossDispatch.s"
 	@echo "... src/runtimes/opencl/OpenCLRuntime.o"
 	@echo "... src/runtimes/opencl/OpenCLRuntime.i"
 	@echo "... src/runtimes/opencl/OpenCLRuntime.s"
 	@echo "... src/runtimes/ops_loss_and_grad.o"
 	@echo "... src/runtimes/ops_loss_and_grad.i"
 	@echo "... src/runtimes/ops_loss_and_grad.s"
+	@echo "... src/runtimes/optimizers/OptimizerDispatch.o"
+	@echo "... src/runtimes/optimizers/OptimizerDispatch.i"
+	@echo "... src/runtimes/optimizers/OptimizerDispatch.s"
+	@echo "... src/runtimes/optimizers/OptimizerHost.o"
+	@echo "... src/runtimes/optimizers/OptimizerHost.i"
+	@echo "... src/runtimes/optimizers/OptimizerHost.s"
+	@echo "... src/runtimes/portable/PortableDevice.o"
+	@echo "... src/runtimes/portable/PortableDevice.i"
+	@echo "... src/runtimes/portable/PortableDevice.s"
+	@echo "... src/runtimes/portable/PortableRuntime.o"
+	@echo "... src/runtimes/portable/PortableRuntime.i"
+	@echo "... src/runtimes/portable/PortableRuntime.s"
+	@echo "... src/runtimes/tpu/TpuRuntime.o"
+	@echo "... src/runtimes/tpu/TpuRuntime.i"
+	@echo "... src/runtimes/tpu/TpuRuntime.s"
 	@echo "... src/runtimes/vulkan/VulkanRuntime.o"
 	@echo "... src/runtimes/vulkan/VulkanRuntime.i"
 	@echo "... src/runtimes/vulkan/VulkanRuntime.s"
@@ -1729,6 +5183,9 @@ help:
 	@echo "... src/scriptings/Lua/luaScripting/LuaScriptingTokenizerDataset.o"
 	@echo "... src/scriptings/Lua/luaScripting/LuaScriptingTokenizerDataset.i"
 	@echo "... src/scriptings/Lua/luaScripting/LuaScriptingTokenizerDataset.s"
+	@echo "... src/scriptings/NativeBridge.o"
+	@echo "... src/scriptings/NativeBridge.i"
+	@echo "... src/scriptings/NativeBridge.s"
 	@echo "... src/scriptings/Rust/rustScripting/RustScripting.o"
 	@echo "... src/scriptings/Rust/rustScripting/RustScripting.i"
 	@echo "... src/scriptings/Rust/rustScripting/RustScripting.s"
@@ -1741,6 +5198,9 @@ help:
 	@echo "... src/tensors.o"
 	@echo "... src/tensors.i"
 	@echo "... src/tensors.s"
+	@echo "... src/viz/backends/SfmlVizWindow.o"
+	@echo "... src/viz/backends/SfmlVizWindow.i"
+	@echo "... src/viz/backends/SfmlVizWindow.s"
 .PHONY : help
 
 

@@ -22,6 +22,7 @@
 #include "MatMulKernels.hpp"
 #include "FlatJoinKernels.hpp"
 #include "CausalAttentionKernels.hpp"
+#include "HybridAttentionKernels.hpp"
 #include "AttentionBackward.hpp"
 #include "CausalSequenceKernels.hpp"
 #include "PrimerKernels.hpp"
@@ -455,23 +456,26 @@ inline bool cpu_forward_layer(
             // POOLING
             // ====================================================================
             case LayerType::MaxPool2d: {
-                const int kernel_size = layer.get_kernel_h();
-                const int stride = layer.get_stride_h();
-                const int padding = layer.get_pad_h();
+                const int kernel_h = layer.get_kernel_h();
+                const int kernel_w = layer.get_kernel_w();
+                const int stride_h = layer.get_stride_h();
+                const int stride_w = layer.get_stride_w();
+                const int pad_h = layer.get_pad_h();
+                const int pad_w = layer.get_pad_w();
 
                 const int in_channels = layer.in_channels > 0 ? layer.in_channels : 1;
                 const int height = layer.input_height > 0 ? layer.input_height : 1;
                 const int width = layer.input_width > 0 ? layer.input_width : 1;
 
-                if (kernel_size <= 0 || stride <= 0) return false;
+                if (kernel_h <= 0 || kernel_w <= 0 || stride_h <= 0 || stride_w <= 0) return false;
 
-                const int out_height = (height + 2 * padding - kernel_size) / stride + 1;
-                const int out_width = (width + 2 * padding - kernel_size) / stride + 1;
+                const int out_height = (height + 2 * pad_h - kernel_h) / stride_h + 1;
+                const int out_width = (width + 2 * pad_w - kernel_w) / stride_w + 1;
                 if (out_height <= 0 || out_width <= 0) return false;
 
                 outputs.resize(1);
                 CpuPooling::forward2d(x, outputs[0], height, width, in_channels,
-                    kernel_size, kernel_size, stride, stride, padding, padding,
+                    kernel_h, kernel_w, stride_h, stride_w, pad_h, pad_w,
                     CpuPooling::Reduction::Max);
                 return true;
             }
@@ -705,7 +709,8 @@ inline bool cpu_forward_layer(
                     return true;
                 }
 
-                static thread_local std::mt19937 rng(1337);
+                static thread_local std::mt19937 legacy_rng(1337);
+                auto& rng = MimirRng::hasSeed() ? MimirRng::generator() : legacy_rng;
                 std::normal_distribution<float> n01(0.0f, 1.0f);
                 for (size_t i = 0; i < mu.size(); ++i) {
                     const float lv = std::clamp(logvar[i], -20.0f, 20.0f);
@@ -899,6 +904,13 @@ inline bool cpu_forward_layer(
             case LayerType::Constant: {
                 outputs.resize(1);
                 return SequenceConstant::forward(layer,outputs[0]);
+            }
+
+            case LayerType::GatedDeltaNet:
+            case LayerType::GatedQueryAttention: {
+                std::vector<float> result;
+                CpuHybridAttention::run(layer,x,nullptr,result,nullptr,nullptr);
+                outputs={std::move(result)};return true;
             }
 
             case LayerType::SelfAttention:
@@ -1196,7 +1208,11 @@ inline bool cpu_forward_layer(
                             if (bih) sz += bih[static_cast<size_t>(H + h)];
                             if (bhh) sz += bhh[static_cast<size_t>(H + h)];
                             z[static_cast<size_t>(h)] = sigmoid_scalar(sz);
+                        }
 
+                        // Every candidate row needs the complete reset vector
+                        // from this timestep, never a mixture with t-1.
+                        for (int h = 0; h < H; ++h) {
                             const float* w_in = Wih + static_cast<size_t>(2 * H + h) * static_cast<size_t>(I);
                             const float* w_hn = Whh + static_cast<size_t>(2 * H + h) * static_cast<size_t>(H);
                             float sn = 0.0f;
@@ -1312,10 +1328,11 @@ inline bool cpu_forward_layer(
     }
 }
 
-inline void accumulate_packed_bias(Layer& layer, size_t index, float gradient) {
+inline void accumulate_packed_bias(Layer& layer, size_t packed_offset, size_t index, float gradient) {
     layer.grad_bias[index] += gradient;
-    if (layer.grad_weights.size() >= layer.grad_bias.size())
-        layer.grad_weights[layer.grad_weights.size() - layer.grad_bias.size() + index] += gradient;
+    // Forward reads bias immediately after its matrix/scale block. Extra
+    // unused parameters may follow; they are not part of the bias layout.
+    layer.grad_weights.at(packed_offset + index) += gradient;
 }
 
 inline bool cpu_backward_layer(
@@ -1387,6 +1404,9 @@ inline bool cpu_backward_layer(
             const float x3 = x2 * x;
             const float u = c * (x + 0.044715f * x3);
             const float t = std::tanh(u);
+            // Avoid 0*infinity after tanh has saturated for finite large x.
+            if (t == 1.0f) return 1.0f;
+            if (t == -1.0f) return 0.0f;
             const float sech2 = 1.0f - t * t;
             const float du = c * (1.0f + 3.0f * 0.044715f * x2);
             return 0.5f * (1.0f + t) + 0.5f * x * sech2 * du;
@@ -1533,7 +1553,7 @@ inline bool cpu_backward_layer(
                     }
                     for (int b = 0; b < batch; ++b) {
                         for (int o = 0; o < out_f; ++o) {
-                            accumulate_packed_bias(layer, static_cast<size_t>(o), go[static_cast<size_t>(b) * static_cast<size_t>(out_f) + static_cast<size_t>(o)]);
+                            accumulate_packed_bias(layer, w_elems, static_cast<size_t>(o), go[static_cast<size_t>(b) * static_cast<size_t>(out_f) + static_cast<size_t>(o)]);
                         }
                     }
                 }
@@ -1676,7 +1696,7 @@ inline bool cpu_backward_layer(
                     }
                     for (int n = 0; n < batch; ++n) {
                         for (int o = 0; o < out; ++o) {
-                            accumulate_packed_bias(layer, static_cast<size_t>(o), go[static_cast<size_t>(n) * static_cast<size_t>(out) + static_cast<size_t>(o)]);
+                            accumulate_packed_bias(layer, w_sz, static_cast<size_t>(o), go[static_cast<size_t>(n) * static_cast<size_t>(out) + static_cast<size_t>(o)]);
                         }
                     }
                 }
@@ -1788,7 +1808,9 @@ inline bool cpu_backward_layer(
                     const float bi = b[i];
                     const float d = (std::abs(bi) < eps) ? (bi >= 0.0f ? eps : -eps) : bi;
                     grad_inputs[0][i] = g / d;
-                    grad_inputs[1][i] = -g * ai / (d * d);
+                    // Inside the protected interval the denominator is
+                    // constant; differentiate that actual forward function.
+                    grad_inputs[1][i] = std::abs(bi) < eps ? 0.0f : -(g * (ai / d)) / d;
                 });
                 return true;
             }
@@ -1903,7 +1925,7 @@ inline bool cpu_backward_layer(
                         const float u = c * (z + 0.044715f * z3);
                         const float th = std::tanh(u);
                         const float gelu = z * 0.5f * (1.0f + th);
-                        const float dgelu = 0.5f * (1.0f + th) + 0.5f * z * (1.0f - th * th) * c * (1.0f + 3.0f * 0.044715f * z2);
+                        const float dgelu = gelu_tanh_grad(z);
 
                         grad_inputs[0][xb + static_cast<size_t>(i)] = g * gelu;
                         grad_inputs[0][xb + static_cast<size_t>(hid) + static_cast<size_t>(i)] = g * a * dgelu;
@@ -2044,7 +2066,7 @@ inline bool cpu_backward_layer(
                     float s = 0.0f;
                     for (size_t a = 0; a < axis_size; ++a) s += go[base + a * inner];
                     for (size_t a = 0; a < axis_size; ++a) {
-                        grad_inputs[0][base + a * inner] = go[base + a * inner] - y[base + a * inner] * s;
+                        grad_inputs[0][base + a * inner] = go[base + a * inner] - std::exp(y[base + a * inner]) * s;
                     }
                 });
                 return true;
@@ -2059,7 +2081,8 @@ inline bool cpu_backward_layer(
                 const int norm = (layer.in_features > 0) ? layer.in_features : N;
                 if (norm <= 0 || (N % norm) != 0) return false;
                 const int groups = N / norm;
-                const float eps = (layer.eps > 0.0f) ? layer.eps : 1e-5f;
+                const float eps = layer.eps;
+                if (eps < 0.0f || !std::isfinite(eps)) return false;
 
                 const float* w = (layer.affine ? layer.getWeights() : nullptr);
                 const bool use_affine = layer.affine && w != nullptr;
@@ -2124,7 +2147,7 @@ inline bool cpu_backward_layer(
                         for (int i = 0; i < norm; ++i) {
                             const float gi = go[static_cast<size_t>(base + i)];
                             layer.grad_weights[static_cast<size_t>(i)] += gi * xhat[static_cast<size_t>(i)];
-                            if (use_bias) accumulate_packed_bias(layer, static_cast<size_t>(i), gi);
+                            if (use_bias) accumulate_packed_bias(layer, static_cast<size_t>(norm), static_cast<size_t>(i), gi);
                         }
                     }
                 }
@@ -2137,14 +2160,15 @@ inline bool cpu_backward_layer(
                 if (go.size() != x.size()) return false;
 
                 const int N = static_cast<int>(x.size());
-                const int norm = (layer.in_features > 0) ? layer.in_features : N;
+                const int norm = LayerOpsExt::rms_norm_size(x.size(), layer);
                 if (norm <= 0 || (N % norm) != 0) return false;
                 const int groups = N / norm;
-                const float eps = (layer.eps > 0.0f) ? layer.eps : 1e-5f;
+                const float eps = layer.eps;
+                if (eps < 0.0f || !std::isfinite(eps)) return false;
 
                 const float* w = (layer.affine ? layer.getWeights() : nullptr);
                 const bool use_affine = layer.affine && w != nullptr;
-                const bool use_bias = use_affine && layer.use_bias && layer.getWeightsSize() >= static_cast<size_t>(2 * norm);
+                // RMSNorm is scale-only: trailing packed values are not beta.
 
                 grad_inputs.resize(1);
                 grad_inputs[0].assign(x.size(), 0.0f);
@@ -2152,9 +2176,6 @@ inline bool cpu_backward_layer(
                 if (use_affine) {
                     if (layer.grad_weights.size() != layer.getWeightsSize()) {
                         layer.grad_weights.assign(layer.getWeightsSize(), 0.0f);
-                    }
-                    if (use_bias && layer.grad_bias.size() != static_cast<size_t>(norm)) {
-                        layer.grad_bias.assign(static_cast<size_t>(norm), 0.0f);
                     }
                 }
 
@@ -2170,14 +2191,14 @@ inline bool cpu_backward_layer(
 
                     float sum_dxhat_x = 0.0f;
                     for (int i = 0; i < norm; ++i) {
-                        const float gamma = use_affine ? w[static_cast<size_t>(i)] : 1.0f;
+                        const float gamma = use_affine && static_cast<size_t>(i) < layer.getWeightsSize() ? w[static_cast<size_t>(i)] : 1.0f;
                         const float dxh = go[static_cast<size_t>(base + i)] * gamma;
                         sum_dxhat_x += dxh * x[static_cast<size_t>(base + i)];
                     }
                     const float coeff = inv * inv * inv / static_cast<float>(norm);
                     for (int i = 0; i < norm; ++i) {
                         const float xi = x[static_cast<size_t>(base + i)];
-                        const float gamma = use_affine ? w[static_cast<size_t>(i)] : 1.0f;
+                        const float gamma = use_affine && static_cast<size_t>(i) < layer.getWeightsSize() ? w[static_cast<size_t>(i)] : 1.0f;
                         const float dxh = go[static_cast<size_t>(base + i)] * gamma;
                         grad_inputs[0][static_cast<size_t>(base + i)] = dxh * inv - xi * coeff * sum_dxhat_x;
                     }
@@ -2186,8 +2207,8 @@ inline bool cpu_backward_layer(
                         for (int i = 0; i < norm; ++i) {
                             const float xh = x[static_cast<size_t>(base + i)] * inv;
                             const float gi = go[static_cast<size_t>(base + i)];
-                            layer.grad_weights[static_cast<size_t>(i)] += gi * xh;
-                            if (use_bias) accumulate_packed_bias(layer, static_cast<size_t>(i), gi);
+                            if (static_cast<size_t>(i) < layer.grad_weights.size())
+                                layer.grad_weights[static_cast<size_t>(i)] += gi * xh;
                         }
                     }
                 }
@@ -2199,22 +2220,24 @@ inline bool cpu_backward_layer(
                 const std::vector<float>& go = *grad_outputs[0];
                 if (go.size() != x.size()) return false;
 
-                const int channels = layer.in_channels > 0 ? layer.in_channels : 1;
-                const int height = layer.input_height > 0 ? layer.input_height : 1;
-                const int width = layer.input_width > 0 ? layer.input_width : 1;
+                const int channels = layer.in_channels > 0 ? layer.in_channels : 64;
+                const int height = layer.input_height > 0 ? layer.input_height : 32;
+                const int width = layer.input_width > 0 ? layer.input_width : 32;
                 const int spatial = std::max(1, height * width);
                 if (channels <= 0 || spatial <= 0) return false;
                 if ((x.size() % (static_cast<size_t>(channels) * static_cast<size_t>(spatial))) != 0ULL) return false;
                 const int batch = static_cast<int>(x.size() / (static_cast<size_t>(channels) * static_cast<size_t>(spatial)));
                 if (batch <= 0) return false;
 
-                const int groups = std::max(1, std::min(layer.num_groups > 0 ? layer.num_groups : 1, channels));
-                if ((channels % groups) != 0) return false;
+                const int groups = layer.num_groups;
+                if (groups <= 0 || (channels % groups) != 0) return false;
                 const int cpg = channels / groups;
                 const int M = cpg * spatial;
-                const float eps = layer.eps > 0.0f ? layer.eps : 1e-5f;
+                const float eps = layer.eps;
+                if (eps < 0.0f || !std::isfinite(eps)) return false;
 
-                const bool affine = layer.affine && (layer.getWeights() != nullptr) && (layer.getWeightsSize() >= static_cast<size_t>(channels));
+                const bool affine = layer.affine && (layer.getWeights() != nullptr);
+                if (affine && layer.getWeightsSize() < static_cast<size_t>(channels) * (layer.use_bias ? 2ULL : 1ULL)) return false;
                 const float* w = affine ? layer.getWeights() : nullptr;
 
                 grad_inputs.resize(1);
@@ -2291,7 +2314,7 @@ inline bool cpu_backward_layer(
                                 const size_t idx=base+static_cast<size_t>(s);
                                 const float xhat=(x[idx]-mean)*invstd;
                                 layer.grad_weights[static_cast<size_t>(ch)] += go[idx]*xhat;
-                                if(layer.use_bias)accumulate_packed_bias(layer,static_cast<size_t>(ch),go[idx]);
+                                if(layer.use_bias)accumulate_packed_bias(layer,static_cast<size_t>(channels),static_cast<size_t>(ch),go[idx]);
                             }
                         }
                     }
@@ -2305,21 +2328,23 @@ inline bool cpu_backward_layer(
                 const std::vector<float>& go = *grad_outputs[0];
                 if (go.size() != x.size()) return false;
 
-                const int channels = layer.in_channels > 0 ? layer.in_channels : 1;
-                const int height = layer.input_height > 0 ? layer.input_height : 1;
-                const int width = layer.input_width > 0 ? layer.input_width : 1;
+                const int channels = layer.in_channels > 0 ? layer.in_channels : 3;
+                const int height = layer.input_height > 0 ? layer.input_height : 32;
+                const int width = layer.input_width > 0 ? layer.input_width : 32;
                 const int spatial = std::max(1, height * width);
                 if (channels <= 0 || spatial <= 0) return false;
-                if ((x.size() % (static_cast<size_t>(channels) * static_cast<size_t>(spatial))) != 0ULL) return false;
+                if (x.size() != static_cast<size_t>(channels) * static_cast<size_t>(spatial)) return false;
                 const int batch = static_cast<int>(x.size() / (static_cast<size_t>(channels) * static_cast<size_t>(spatial)));
                 if (batch <= 0) return false;
 
                 const int groups = channels;
                 const int cpg = channels / groups;
                 const int M = cpg * spatial;
-                const float eps = layer.eps > 0.0f ? layer.eps : 1e-5f;
+                const float eps = layer.eps;
+                if (eps < 0.0f || !std::isfinite(eps)) return false;
 
-                const bool affine = layer.affine && (layer.getWeights() != nullptr) && (layer.getWeightsSize() >= static_cast<size_t>(channels));
+                const bool affine = layer.affine && (layer.getWeights() != nullptr);
+                if (affine && layer.getWeightsSize() < 2ULL * channels) return false;
                 const float* w = affine ? layer.getWeights() : nullptr;
 
                 grad_inputs.resize(1);
@@ -2329,7 +2354,7 @@ inline bool cpu_backward_layer(
                     if (layer.grad_weights.size() != layer.getWeightsSize()) {
                         layer.grad_weights.assign(layer.getWeightsSize(), 0.0f);
                     }
-                    if (layer.use_bias && layer.grad_bias.size() != static_cast<size_t>(channels)) {
+                    if (layer.grad_bias.size() != static_cast<size_t>(channels)) {
                         layer.grad_bias.assign(static_cast<size_t>(channels), 0.0f);
                     }
                 }
@@ -2424,9 +2449,8 @@ inline bool cpu_backward_layer(
                                     const size_t idx = base + static_cast<size_t>(s);
                                     const float xhat = (x[idx] - mean) * invstd;
                                     layer.grad_weights[static_cast<size_t>(ch)] += go[idx] * xhat;
-                                    if (layer.use_bias && ch < static_cast<int>(layer.grad_bias.size())) {
-                                        accumulate_packed_bias(layer, static_cast<size_t>(ch), go[idx]);
-                                    }
+                                    layer.grad_weights[static_cast<size_t>(channels + ch)] += go[idx];
+                                    layer.grad_bias[static_cast<size_t>(ch)] += go[idx];
                                 }
                             }
                         }
@@ -2516,7 +2540,7 @@ inline bool cpu_backward_layer(
                 for (int oc = 0; oc < out_channels; ++oc) {
                     for (int ol = 0; ol < out_length; ++ol) {
                         const float g = grad_out[static_cast<size_t>(oc) * static_cast<size_t>(out_length) + static_cast<size_t>(ol)];
-                        if (layer.use_bias && oc < static_cast<int>(layer.grad_bias.size())) accumulate_packed_bias(layer, static_cast<size_t>(oc), g);
+                        if (layer.use_bias && oc < static_cast<int>(layer.grad_bias.size())) accumulate_packed_bias(layer, w_main, static_cast<size_t>(oc), g);
                         for (int ic = 0; ic < in_channels; ++ic) {
                             for (int kk = 0; kk < kernel_size; ++kk) {
                                 const int il = ol * stride + kk - padding;
@@ -2537,18 +2561,13 @@ inline bool cpu_backward_layer(
             case LayerType::DepthwiseConv2d: {
                 const std::vector<float>& x = *inputs[0];
                 const std::vector<float>& grad_out = *grad_outputs[0];
-                const int channels = layer.in_channels > 0 ? layer.in_channels : 0;
-                int height = layer.input_height > 0 ? layer.input_height : 0;
-                int width = layer.input_width > 0 ? layer.input_width : 0;
+                const int channels = layer.in_channels > 0 ? layer.in_channels : 3;
+                const int height = layer.input_height > 0 ? layer.input_height : 32;
+                const int width = layer.input_width > 0 ? layer.input_width : 32;
                 const int kernel_size = layer.get_kernel_h();
                 const int stride = layer.get_stride_h();
                 const int padding = layer.get_pad_h();
                 if (channels <= 0) return false;
-                if ((height <= 0 || width <= 0) && !x.empty() && (x.size() % static_cast<size_t>(channels)) == 0) {
-                    const size_t hw = x.size() / static_cast<size_t>(channels);
-                    const size_t s = static_cast<size_t>(std::llround(std::sqrt(static_cast<double>(hw))));
-                    if (s > 0 && s * s == hw) { height = static_cast<int>(s); width = static_cast<int>(s); }
-                }
                 if (height <= 0 || width <= 0) return false;
                 const int out_h = (height + 2 * padding - kernel_size) / stride + 1;
                 const int out_w = (width + 2 * padding - kernel_size) / stride + 1;
@@ -2573,7 +2592,7 @@ inline bool cpu_backward_layer(
                         for (int ow = 0; ow < out_w; ++ow) {
                             const float g = grad_out[static_cast<size_t>(c) * static_cast<size_t>(out_h) * static_cast<size_t>(out_w)
                                 + static_cast<size_t>(oh) * static_cast<size_t>(out_w) + static_cast<size_t>(ow)];
-                            if (layer.use_bias && c < static_cast<int>(layer.grad_bias.size())) accumulate_packed_bias(layer, static_cast<size_t>(c), g);
+                            if (layer.use_bias && c < static_cast<int>(layer.grad_bias.size())) accumulate_packed_bias(layer, w_main, static_cast<size_t>(c), g);
                             for (int kh = 0; kh < kernel_size; ++kh) {
                                 for (int kw = 0; kw < kernel_size; ++kw) {
                                     const int ih = oh * stride + kh - padding;
@@ -2637,7 +2656,7 @@ inline bool cpu_backward_layer(
                             const float g = grad_out[static_cast<size_t>(oc) * static_cast<size_t>(out_h) * static_cast<size_t>(out_w)
                                 + static_cast<size_t>(oh) * static_cast<size_t>(out_w) + static_cast<size_t>(ow)];
                             if (layer.use_bias && oc < static_cast<int>(layer.grad_bias.size())) {
-                                accumulate_packed_bias(layer, static_cast<size_t>(oc), g);
+                                accumulate_packed_bias(layer, w_main, static_cast<size_t>(oc), g);
                             }
                         }
                     }
@@ -2832,9 +2851,10 @@ inline bool cpu_backward_layer(
                 const std::vector<float>& go = *grad_outputs[0];
                 const int c = layer.in_channels > 0 ? layer.in_channels : 1;
                 const int l = static_cast<int>(x.size()) / c;
-                const int k = layer.kernel_h > 0 ? layer.kernel_h : 2;
-                const int s = layer.stride_h > 0 ? layer.stride_h : k;
-                const int p = layer.pad_h >= 0 ? layer.pad_h : 0;
+                const int k = layer.kernel_h > 0 ? layer.kernel_h : (layer.kernel_size > 0 ? layer.kernel_size : 2);
+                const int s = layer.stride_h > 0 ? layer.get_stride_h() : k;
+                const int p = layer.get_pad_h();
+                if (k <= 0 || s <= 0 || p < 0 || l + 2 * p < k) return false;
                 const int ol = (l + 2 * p - k) / s + 1;
                 if (l <= 0 || k <= 0 || s <= 0) return false;
                 if (static_cast<int>(x.size()) != c * l) return false;
@@ -2866,9 +2886,10 @@ inline bool cpu_backward_layer(
                 const std::vector<float>& go = *grad_outputs[0];
                 const int c = layer.in_channels > 0 ? layer.in_channels : 1;
                 const int l = static_cast<int>(x.size()) / c;
-                const int k = layer.kernel_h > 0 ? layer.kernel_h : 2;
-                const int s = layer.stride_h > 0 ? layer.stride_h : k;
-                const int p = layer.pad_h >= 0 ? layer.pad_h : 0;
+                const int k = layer.kernel_h > 0 ? layer.kernel_h : (layer.kernel_size > 0 ? layer.kernel_size : 2);
+                const int s = layer.stride_h > 0 ? layer.get_stride_h() : k;
+                const int p = layer.get_pad_h();
+                if (k <= 0 || s <= 0 || p < 0 || l + 2 * p < k) return false;
                 const int ol = (l + 2 * p - k) / s + 1;
                 if (l <= 0 || k <= 0 || s <= 0) return false;
                 if (static_cast<int>(x.size()) != c * l) return false;
@@ -3428,13 +3449,17 @@ inline bool cpu_backward_layer(
                     spatial = layer.input_height * layer.input_width;
                 }
                 if (spatial <= 0 || (total % (channels * spatial)) != 0) {
-                    spatial = (total % channels == 0) ? (total / channels) : 1;
+                    spatial = 1;
                 }
                 const int batch = total / (channels * spatial);
                 const int N = batch * spatial;
                 if (batch <= 0 || N <= 0) return false;
 
-                const float eps = layer.eps > 0.0f ? layer.eps : 1e-5f;
+                const float eps = layer.eps;
+                if (eps < 0.0f || !std::isfinite(eps)) return false;
+                const bool batch_stats = training || !layer.track_running_stats ||
+                    layer.running_mean.size() != static_cast<size_t>(channels) ||
+                    layer.running_var.size() != static_cast<size_t>(channels);
                 const float* layer_weights = layer.getWeights();
                 const bool affine = layer.affine;
                 if (affine && layer.grad_weights.size() != layer.getWeightsSize()) {
@@ -3467,6 +3492,10 @@ inline bool cpu_backward_layer(
                         }
                     }
                     var /= static_cast<float>(N);
+                    if (!batch_stats) {
+                        mean = layer.running_mean[static_cast<size_t>(c)];
+                        var = layer.running_var[static_cast<size_t>(c)];
+                    }
                     const float invstd = 1.0f / std::sqrt(var + eps);
 
                     const float gamma = (affine && layer_weights && c < static_cast<int>(layer.getWeightsSize()))
@@ -3491,7 +3520,7 @@ inline bool cpu_backward_layer(
 
                     if (affine && c < static_cast<int>(layer.grad_weights.size())) {
                         layer.grad_weights[static_cast<size_t>(c)] += grad_gamma;
-                        if (layer.use_bias && (channels + c) < static_cast<int>(layer.grad_weights.size())) {
+                        if (layer.use_bias && layer.getWeightsSize() >= 2ULL * channels) {
                             layer.grad_weights[static_cast<size_t>(channels + c)] += grad_beta;
                         }
                     }
@@ -3502,7 +3531,9 @@ inline bool cpu_backward_layer(
                             const size_t i = idx_at(b, c, s);
                             const float xhat = (x[i] - mean) * invstd;
                             const float dxhat = grad_out[i] * gamma;
-                            grad_inputs[0][i] = invstd * invN * (static_cast<float>(N) * dxhat - sum_dxhat - xhat * sum_dxhat_xhat);
+                            grad_inputs[0][i] = batch_stats
+                                ? invstd * invN * (static_cast<float>(N) * dxhat - sum_dxhat - xhat * sum_dxhat_xhat)
+                                : invstd * dxhat;
                         }
                     }
                 }
@@ -3622,6 +3653,11 @@ inline bool cpu_backward_layer(
 
                 const float* Wqkv = weights;
                 const float* Wout = weights + qkv_size;
+                const size_t main_size = static_cast<size_t>(qkv_size + out_size);
+                const bool full_bias = layer.getWeightsSize() >= main_size + 4ULL * embed_dim;
+                const bool out_bias = full_bias || layer.getWeightsSize() >= main_size + embed_dim;
+                const float* qkv_bias = full_bias ? weights + main_size : nullptr;
+                const size_t out_bias_offset = main_size + (full_bias ? 3ULL * embed_dim : 0ULL);
                 const int head_dim = embed_dim / num_heads;
                 const float scale = 1.0f / std::sqrt(static_cast<float>(head_dim));
 
@@ -3646,14 +3682,14 @@ inline bool cpu_backward_layer(
                 // gradients retain += accumulation and therefore start at zero.
                 if (!optimized) { dQ.fill(0.0f); dK.fill(0.0f); dV.fill(0.0f); }
                 if(optimized) {
-                    RuntimeSimd::matmulTranspose(qkv.data(),x.data(),Wqkv,seq_len,3*embed_dim,embed_dim,false,
+                    RuntimeSimd::matmulTransposeBiased(qkv.data(),x.data(),Wqkv,qkv_bias,seq_len,3*embed_dim,embed_dim,
                         RuntimeParallel::workers(size_t(seq_len)*3*embed_dim*embed_dim));
                 } else {
                     for (int i = 0; i < seq_len; ++i) {
                         const float* xrow = &x[static_cast<size_t>(i) * static_cast<size_t>(embed_dim)];
                         float* yrow = &qkv[static_cast<size_t>(i) * static_cast<size_t>(3 * embed_dim)];
                         for (int n = 0; n < 3 * embed_dim; ++n) {
-                            float sum = 0.0f;
+                            float sum = qkv_bias ? qkv_bias[n] : 0.0f;
                             for (int k = 0; k < embed_dim; ++k) {
                                 sum += xrow[static_cast<size_t>(k)] *
                                        Wqkv[static_cast<size_t>(n) * static_cast<size_t>(embed_dim) +
@@ -3679,9 +3715,9 @@ inline bool cpu_backward_layer(
                     for (int h = 0; h < num_heads; ++h) {
                         const int hoff = h * head_dim;
                         for (int i = 0; i < seq_len; ++i) {
-                            float maxv = -1e30f;
+                            float maxv = -std::numeric_limits<float>::infinity();
                             for (int j = 0; j < seq_len; ++j) {
-                                float s = -1e9f;
+                                float s = -std::numeric_limits<float>::infinity();
                                 if (!(causal && j > i)) {
                                     float dot = 0.0f;
                                     for (int k = 0; k < head_dim; ++k) dot += q_at(i, hoff + k) * k_at(j, hoff + k);
@@ -3835,6 +3871,25 @@ inline bool cpu_backward_layer(
                     }
                 }
 
+                // The packed layout can carry QKV and output biases even when
+                // use_bias is false; mirror the forward's size-based detection.
+                if (full_bias) {
+                    for (int d = 0; d < 3 * embed_dim; ++d) {
+                        float sum = 0.0f;
+                        for (int t = 0; t < seq_len; ++t) sum += dqkv[static_cast<size_t>(t) * 3 * embed_dim + d];
+                        layer.grad_weights[main_size + d] += sum;
+                    }
+                }
+                if (out_bias) {
+                    if (layer.grad_bias.size() != static_cast<size_t>(embed_dim)) layer.grad_bias.assign(embed_dim, 0.0f);
+                    for (int d = 0; d < embed_dim; ++d) {
+                        float sum = 0.0f;
+                        for (int t = 0; t < seq_len; ++t) sum += grad_out[static_cast<size_t>(t) * embed_dim + d];
+                        layer.grad_weights[out_bias_offset + d] += sum;
+                        layer.grad_bias[d] += sum;
+                    }
+                }
+
                 if(optimized) {
                     RuntimeSimd::matmulStrided(gradWqkv,dqkv.data(),x.data(),3*embed_dim,embed_dim,seq_len,
                         1,3*embed_dim,embed_dim,1,embed_dim,true,false,
@@ -3874,6 +3929,17 @@ inline bool cpu_backward_layer(
                     }
                 }
                 return true;
+            }
+
+            case LayerType::GatedDeltaNet:
+            case LayerType::GatedQueryAttention: {
+                if(inputs.empty() || !inputs[0] || grad_outputs.empty() || !grad_outputs[0])return false;
+                std::vector<float> result,dx,dw;
+                CpuHybridAttention::run(layer,*inputs[0],grad_outputs[0],result,&dx,&dw);
+                Layer staged=layer;
+                if(!RuntimeGradientCommit::parameters(staged,dw,{}))return false;
+                layer.grad_weights=std::move(staged.grad_weights);
+                grad_inputs={std::move(dx)};return true;
             }
 
             case LayerType::MultiHeadAttention: {
@@ -3937,6 +4003,8 @@ inline bool cpu_backward_layer(
                 const int kv_size = embed_dim * (2 * embed_dim);
                 const int out_size = embed_dim * embed_dim;
                 if (layer.getWeightsSize() < static_cast<size_t>(q_size + kv_size + out_size)) return false;
+                const size_t out_bias_offset = static_cast<size_t>(q_size + kv_size + out_size);
+                const bool out_bias = layer.getWeightsSize() >= out_bias_offset + embed_dim;
 
                 const float* Wq = weights;
                 const float* Wkv = weights + q_size;
@@ -3948,6 +4016,15 @@ inline bool cpu_backward_layer(
                 float* gWq = layer.grad_weights.data();
                 float* gWkv = layer.grad_weights.data() + static_cast<size_t>(q_size);
                 float* gWout = layer.grad_weights.data() + static_cast<size_t>(q_size + kv_size);
+                if (out_bias) {
+                    if (layer.grad_bias.size() != static_cast<size_t>(embed_dim)) layer.grad_bias.assign(embed_dim, 0.0f);
+                    for (int d = 0; d < embed_dim; ++d) {
+                        float sum = 0.0f;
+                        for (int t = 0; t < query_len; ++t) sum += grad_out[static_cast<size_t>(t) * embed_dim + d];
+                        layer.grad_weights[out_bias_offset + d] += sum;
+                        layer.grad_bias[d] += sum;
+                    }
+                }
 
                 const int head_dim = embed_dim / num_heads;
                 const float scale = 1.0f / std::sqrt(static_cast<float>(head_dim));
@@ -4030,9 +4107,9 @@ inline bool cpu_backward_layer(
                     for (int h = 0; h < num_heads; ++h) {
                         const int hoff = h * head_dim;
                         for (int i = 0; i < query_len; ++i) {
-                            float maxv = -1e30f;
+                            float maxv = -std::numeric_limits<float>::infinity();
                             for (int j = 0; j < kv_len; ++j) {
-                                float s = -1e9f;
+                                float s = -std::numeric_limits<float>::infinity();
                                 if (!(causal && j > i)) {
                                     float dot = 0.0f;
                                     for (int k = 0; k < head_dim; ++k) dot += q_at(i, hoff + k) * k_at(j, hoff + k);
@@ -4360,8 +4437,10 @@ inline bool cpu_backward_layer(
                         c_state[static_cast<size_t>(t) * static_cast<size_t>(H) + static_cast<size_t>(h)] = c;
                         h_state[static_cast<size_t>(t) * static_cast<size_t>(H) + static_cast<size_t>(h)] = hv;
                         c_prev[static_cast<size_t>(h)] = c;
-                        h_prev[static_cast<size_t>(h)] = hv;
                     }
+                    std::copy(h_state.begin() + static_cast<size_t>(t) * H,
+                              h_state.begin() + static_cast<size_t>(t + 1) * H,
+                              h_prev.begin());
                 }
 
                 if (layer.grad_weights.size() != layer.getWeightsSize()) {
@@ -4511,46 +4590,35 @@ inline bool cpu_backward_layer(
 
                 h_prev.fill(0.0f);
                 for (int t = 0; t < T; ++t) {
-                    const float* xt = &x[static_cast<size_t>(t) * static_cast<size_t>(I)];
-                    for (int h = 0; h < H; ++h) {
-                        const float* w_ir = Wih + static_cast<size_t>(h) * static_cast<size_t>(I);
-                        const float* w_hr = Whh + static_cast<size_t>(h) * static_cast<size_t>(H);
-                        float sr = 0.0f;
-                        for (int i = 0; i < I; ++i) sr += w_ir[static_cast<size_t>(i)] * xt[static_cast<size_t>(i)];
-                        for (int k = 0; k < H; ++k) sr += w_hr[static_cast<size_t>(k)] * h_prev[static_cast<size_t>(k)];
-                        if (bih) sr += bih[static_cast<size_t>(h)];
-                        if (bhh) sr += bhh[static_cast<size_t>(h)];
-                        const float r = sigmoid_scalar(sr);
-
-                        const float* w_iz = Wih + static_cast<size_t>(H + h) * static_cast<size_t>(I);
-                        const float* w_hz = Whh + static_cast<size_t>(H + h) * static_cast<size_t>(H);
-                        float sz = 0.0f;
-                        for (int i = 0; i < I; ++i) sz += w_iz[static_cast<size_t>(i)] * xt[static_cast<size_t>(i)];
-                        for (int k = 0; k < H; ++k) sz += w_hz[static_cast<size_t>(k)] * h_prev[static_cast<size_t>(k)];
-                        if (bih) sz += bih[static_cast<size_t>(H + h)];
-                        if (bhh) sz += bhh[static_cast<size_t>(H + h)];
-                        const float z = sigmoid_scalar(sz);
-
-                        const float* w_in = Wih + static_cast<size_t>(2 * H + h) * static_cast<size_t>(I);
-                        const float* w_hn = Whh + static_cast<size_t>(2 * H + h) * static_cast<size_t>(H);
-                        float sn = 0.0f;
-                        for (int i = 0; i < I; ++i) sn += w_in[static_cast<size_t>(i)] * xt[static_cast<size_t>(i)];
-                        for (int k = 0; k < H; ++k) sn += w_hn[static_cast<size_t>(k)] * (r * h_prev[static_cast<size_t>(k)]);
-                        if (bih) sn += bih[static_cast<size_t>(2 * H + h)];
-                        if (bhh) sn += bhh[static_cast<size_t>(2 * H + h)];
-                        const float n = std::tanh(sn);
-
-                        const float hv = (1.0f - z) * n + z * h_prev[static_cast<size_t>(h)];
-
-                        const size_t th = static_cast<size_t>(t) * static_cast<size_t>(H) + static_cast<size_t>(h);
-                        r_state[th] = r;
-                        z_state[th] = z;
-                        n_state[th] = n;
-                        h_state[th] = hv;
+                    const float* xt = &x[static_cast<size_t>(t) * I];
+                    for (int gate = 0; gate < 2; ++gate) {
+                        for (int h = 0; h < H; ++h) {
+                            const size_t row = static_cast<size_t>(gate * H + h);
+                            float value = 0.0f;
+                            for (int i = 0; i < I; ++i) value += Wih[row * I + i] * xt[i];
+                            for (int k = 0; k < H; ++k) value += Whh[row * H + k] * h_prev[k];
+                            if (bih) value += bih[row];
+                            if (bhh) value += bhh[row];
+                            const size_t th = static_cast<size_t>(t) * H + h;
+                            if (gate == 0) r_state[th] = sigmoid_scalar(value);
+                            else z_state[th] = sigmoid_scalar(value);
+                        }
                     }
                     for (int h = 0; h < H; ++h) {
-                        h_prev[static_cast<size_t>(h)] = h_state[static_cast<size_t>(t) * static_cast<size_t>(H) + static_cast<size_t>(h)];
+                        const size_t row = static_cast<size_t>(2 * H + h);
+                        float value = 0.0f;
+                        for (int i = 0; i < I; ++i) value += Wih[row * I + i] * xt[i];
+                        for (int k = 0; k < H; ++k)
+                            value += Whh[row * H + k] * (r_state[static_cast<size_t>(t) * H + k] * h_prev[k]);
+                        if (bih) value += bih[row];
+                        if (bhh) value += bhh[row];
+                        const size_t th = static_cast<size_t>(t) * H + h;
+                        n_state[th] = std::tanh(value);
+                        h_state[th] = (1.0f - z_state[th]) * n_state[th] + z_state[th] * h_prev[h];
                     }
+                    std::copy(h_state.begin() + static_cast<size_t>(t) * H,
+                              h_state.begin() + static_cast<size_t>(t + 1) * H,
+                              h_prev.begin());
                 }
 
                 if (layer.grad_weights.size() != layer.getWeightsSize()) {

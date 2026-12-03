@@ -3,7 +3,7 @@
 #include "CudaNativeOps.cuh"
 #endif
 #include "CudaOperationGeometry.hpp"
-#include "runtimes/FiniteCheck.hpp"
+#include "runtimes/cpu/FiniteCheckDispatch.hpp"
 
 namespace CudaNativeOps {
 // Every invocation owns its destination. Gather adjoints avoid atomic races and
@@ -67,9 +67,9 @@ __global__ static void convolution_nd_weight_grad(const float* x,const float* dy
 #ifndef MIMIR_CONVND_KERNELS_ONLY
 inline bool convolution_nd(const std::vector<float>& x,const Layer& l,const CudaOperationGeometry::ConvND& g,
     std::vector<float>& y,const std::vector<float>* dy=nullptr,std::vector<float>* dw=nullptr){
-    if(!Mimir::RuntimeChecks::allFinite(x.data(),x.size()) ||
-       !Mimir::RuntimeChecks::allFinite(l.getWeights(),l.getWeightsSize()) ||
-       (dy && !Mimir::RuntimeChecks::allFinite(dy->data(),dy->size())))return false;
+    if(!Mimir::RuntimeChecks::allFiniteDispatched(x.data(),x.size()) ||
+       !Mimir::RuntimeChecks::allFiniteDispatched(l.getWeights(),l.getWeightsSize()) ||
+       (dy && !Mimir::RuntimeChecks::allFiniteDispatched(dy->data(),dy->size())))return false;
     Buffer bx,bw,bg,by,bdw;
     if(!bx.alloc(x.size()) || !bx.upload(x.data(),x.size()) || !bw.alloc(l.getWeightsSize()) || !bw.upload(l.getWeights(),l.getWeightsSize()))return false;
     const int count=dy?g.inputSize():g.outputSize();
@@ -84,8 +84,8 @@ inline bool convolution_nd(const std::vector<float>& x,const Layer& l,const Cuda
     std::vector<float> result(count),parameters;
     if(!by.download(result.data(),result.size()))return false;
     if(dy){parameters.resize(g.parameterSize());if(!bdw.download(parameters.data(),parameters.size()))return false;}
-    if(!Mimir::RuntimeChecks::allFinite(result.data(),result.size()) ||
-       !Mimir::RuntimeChecks::allFinite(parameters.data(),parameters.size()))return false;
+    if(!Mimir::RuntimeChecks::allFiniteDispatched(result.data(),result.size()) ||
+       !Mimir::RuntimeChecks::allFiniteDispatched(parameters.data(),parameters.size()))return false;
     y=std::move(result);
     if(dy)*dw=std::move(parameters);
     return true;

@@ -11,6 +11,9 @@ Comprendre le fonctionnement interne exact des composants runtime.
 
 Cette page documente l’API interne des layers : la structure `Layer`, le registre de types, les conventions de routing `inputs/output`, et les implémentations de forward/backward.
 
+Les équations, les gradients, les corrections et les limites des 97 types sont
+détaillés dans [Formules des layers et audit des runtimes](23-Layer-Formula-Audit.md).
+
 Source de vérité :
 
 - Enum & mapping : `src/LayerTypes.hpp`
@@ -29,12 +32,12 @@ Source de vérité :
 - [1) LayerType et normalisation de type](#1-layertype-et-normalisation-de-type)
   - [Opérations de séquence causale](#opérations-de-séquence-causale)
   - [Primitives issues de l’étude Primer](#primitives-issues-de-létude-primer)
-- [2) struct Layer : champs “universels”](#2-struct-layer-champs-universels)
+- [2) struct Layer : champs “universels”](#2-struct-layer--champs-universels)
 - [3) Helpers dans Layer](#3-helpers-dans-layer)
-- [4) LayerOps : conventions et performance](#4-layerops-conventions-et-performance)
-- [5) Attention : layout des poids (runtime)](#5-attention-layout-des-poids-runtime)
-- [6) LayerOpsExt : extensions et statut](#6-layeropsext-extensions-et-statut)
-- [7) Backward : où regarder](#7-backward-où-regarder)
+- [4) LayerOps : conventions et performance](#4-layerops--conventions-et-performance)
+- [5) Attention : layout des poids (runtime)](#5-attention--layout-des-poids-runtime)
+- [6) LayerOpsExt : extensions et statut](#6-layeropsext--extensions-et-statut)
+- [7) Backward : où regarder](#7-backward--où-regarder)
 - [8) Checklist lorsque vous ajoutez un nouveau layer](#8-checklist-lorsque-vous-ajoutez-un-nouveau-layer)
 - [Étapes suivantes](#étapes-suivantes)
 

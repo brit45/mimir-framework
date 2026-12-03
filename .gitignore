@@ -237,3 +237,8 @@ vgcore.*
 /exports/inspect-architectures.dtxt
 # dossier d\'archives du projet
 .archives
+
+# Generated local IDE workspace state and editor project
+/.mimir/ide/
+/Mimir.sublime-project
+/.clangd

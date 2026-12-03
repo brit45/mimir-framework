@@ -9,6 +9,9 @@ def contenders(frameworks, backend, runtimes):
         raise ValueError('Duplicate framework')
     if len(set(runtimes)) != len(runtimes) or any(r not in GPU_RUNTIMES for r in runtimes):
         raise ValueError('Invalid or duplicate GPU runtime')
+    # An old notebook state must not schedule a Vulkan process in a CUDA run.
+    if 'cuda' in runtimes:
+        runtimes = [runtime for runtime in runtimes if runtime != 'vulkan']
     if backend == 'cuda' and 'mimir' in frameworks and not runtimes:
         raise ValueError('No validated native Mimir GPU runtime')
     result = []

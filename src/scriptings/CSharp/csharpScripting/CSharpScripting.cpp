@@ -1,224 +1,130 @@
 #include "CSharpScripting.hpp"
-
+#include "CSharpBootstrap.hpp"
+#include "scriptings/Lua/luaScripting/LuaScripting.hpp"
+#include "scriptings/NativeBridge.hpp"
 #include <algorithm>
-#include <cstdlib>
-#include <filesystem>
+#include <algorithm>
+#include <cerrno>
+#include <fcntl.h>
 #include <fstream>
+#include <regex>
 #include <sstream>
-#ifdef _WIN32
-#include <process.h>
-#define getpid _getpid
-#else
+#include <spawn.h>
+#include <sys/wait.h>
 #include <unistd.h>
-#endif
-
-#include "Models/Registry/ModelArchitectures.hpp"
-#include "scriptings/ScriptingBridgeCommon.hpp"
-
-CSharpScripting::~CSharpScripting() {CSharpContext::getInstance().datasetPrefetcher.reset();}
-
+extern char** environ;
 namespace {
-
-static std::string shellQuote(const std::string& s) {
-    std::string out = "'";
-    for (char c : s) {
-        if (c == '\'') out += "'\\''";
-        else out += c;
+// No shell, package downloads or global environment changes are needed.
+bool run(const std::vector<std::string>& arguments, const std::string& home,
+         const std::string& output = {}) {
+    std::vector<char*> argv;
+    for (const auto& argument : arguments) argv.push_back(const_cast<char*>(argument.c_str()));
+    argv.push_back(nullptr);
+    std::vector<std::string> environment;
+    for (char** item = environ; *item; ++item) {
+        const std::string entry = *item;
+        if (entry.rfind("DOTNET_CLI_HOME=", 0) != 0 && entry.rfind("DOTNET_CLI_TELEMETRY_OPTOUT=", 0) != 0 &&
+            entry.rfind("DOTNET_SKIP_FIRST_TIME_EXPERIENCE=", 0) != 0)
+            environment.push_back(entry);
     }
-    out += "'";
-    return out;
+    environment.push_back("DOTNET_CLI_HOME=" + home);
+    environment.emplace_back("DOTNET_CLI_TELEMETRY_OPTOUT=1");
+    environment.emplace_back("DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1");
+    environment.emplace_back("DOTNET_NOLOGO=1");
+    environment.emplace_back("DOTNET_GENERATE_ASPNET_CERTIFICATE=false");
+    environment.emplace_back("DOTNET_ADD_GLOBAL_TOOLS_TO_PATH=false");
+    std::vector<char*> env;
+    for (auto& entry : environment) env.push_back(entry.data());
+    env.push_back(nullptr);
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    if (!output.empty()) posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, output.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    pid_t pid;
+    const int error = posix_spawnp(&pid, arguments.front().c_str(), &actions, nullptr, argv.data(), env.data());
+    posix_spawn_file_actions_destroy(&actions);
+    if (error) return false;
+    int status = 0;
+    pid_t waited;
+    do { waited = waitpid(pid, &status, 0); } while (waited < 0 && errno == EINTR);
+    return waited == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
-
-static bool commandExists(const char* cmd) {
-    const std::string probe = std::string("command -v ") + cmd + " >/dev/null 2>&1";
-    return std::system(probe.c_str()) == 0;
+std::string program(const std::string& source) {
+    // Keep initial using directives before the injected top-level variables.
+    std::istringstream input(source);
+    std::ostringstream directives, body;
+    std::string line;
+    const std::regex using_directive(R"(^\s*(global\s+)?using\s+(static\s+)?([A-Za-z_][A-Za-z_0-9]*\s*=\s*)?[A-Za-z_][A-Za-z_0-9.:]*(<[^;()]+>)?;\s*(//.*)?$)");
+    bool header = true;
+    while (std::getline(input, line)) {
+        if (header && line.rfind("#!", 0) == 0) continue;
+        if (header && std::regex_match(line, using_directive)) directives << line << '\n';
+        else {
+            body << line << '\n';
+            if (line.find_first_not_of(" \t\r") != std::string::npos && line.find_first_not_of(" \t\r") != line.find("//")) header = false;
+        }
+    }
+    std::ostringstream out;
+    out << "using System;\nusing System.Dynamic;\nusing System.IO;\nusing System.Text.Json;\nusing System.Collections.Generic;\n" << directives.str();
+    out << "using var __mimir = new MimirClient();\n";
+    for (const char* name : {"Mimir", "arg", "CONF", "CONF_PATH", "CONF_DIR", "ROOTWORK", "log", "read_json", "write_json"})
+        out << "dynamic " << name << " = __mimir.Globals[\"" << name << "\"];\n";
+    for (const char* name : {"Model", "Architectures", "Serialization", "Tokenizer", "Dataset", "Database", "Memory", "MemoryGuard", "Allocator", "Htop", "Viz", "Layers"})
+        out << "dynamic " << name << " = Mimir." << name << ";\n";
+    for (const auto& alias : {std::pair<const char*, const char*>{"model", "Model"}, {"architectures", "Architectures"}, {"tokenizer", "Tokenizer"}, {"dataset", "Dataset"}, {"htop", "Htop"}, {"viz", "Viz"}})
+        out << "dynamic " << alias.first << " = " << alias.second << ";\n";
+    out << body.str() << '\n' << kMimirCSharpClient;
+    return out.str();
 }
-
-static void setEnvVar(const std::string& k, const std::string& v) {
-#ifdef _WIN32
-    _putenv_s(k.c_str(), v.c_str());
-#else
-    setenv(k.c_str(), v.c_str(), 1);
-#endif
 }
-
-
-static std::string makeBootstrap(const std::string& user_code) {
-    std::ostringstream ss;
-    ss << "using System;\n";
-    ss << "using System.Dynamic;\n";
-    ss << "using System.IO;\n";
-    ss << "using System.Text.Json;\n";
-    ss << "using System.Collections.Generic;\n\n";
-    ss << "var __bridgeCmdFile = Environment.GetEnvironmentVariable(\"MIMIR_BRIDGE_CMD_FILE\") ?? \"\";\n";
-    ss << "void __bridgeEmit(string line) { if (!string.IsNullOrEmpty(__bridgeCmdFile)) File.AppendAllText(__bridgeCmdFile, line + \"\\n\"); }\n";
-    ss << "var __archInfo = JsonSerializer.Deserialize<List<Dictionary<string, object>>>(Environment.GetEnvironmentVariable(\"MIMIR_BRIDGE_ARCH_INFO_JSON\") ?? \"[]\") ?? new List<Dictionary<string, object>>();\n";
-    ss << "var __archAvail = JsonSerializer.Deserialize<List<string>>(Environment.GetEnvironmentVariable(\"MIMIR_BRIDGE_ARCH_AVAILABLE_JSON\") ?? \"[]\") ?? new List<string>();\n";
-    ss << "var __dtypes = JsonSerializer.Deserialize<List<Dictionary<string, object>>>(Environment.GetEnvironmentVariable(\"MIMIR_BRIDGE_DTYPES_JSON\") ?? \"[]\") ?? new List<Dictionary<string, object>>();\n";
-    ss << "var __archCache = JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, long>>>(Environment.GetEnvironmentVariable(\"MIMIR_BRIDGE_ARCH_CACHE_JSON\") ?? \"{}\") ?? new Dictionary<string, Dictionary<string, long>>();\n";
-    ss << "string __currentModelName = \"\";\n";
-    ss << "public sealed class MimirDyn : DynamicObject {\n";
-    ss << "  private readonly string _path;\n";
-    ss << "  public MimirDyn(string path) { _path = path; }\n";
-    ss << "  public override bool TryGetMember(GetMemberBinder b, out object r) { r = new MimirDyn(_path + \".\" + b.Name); return true; }\n";
-    ss << "  public override bool TryInvoke(InvokeBinder b, object[] a, out object r) { throw new Exception(\"[mimir-csharp] API not yet implemented: \" + _path); }\n";
-    ss << "  public override bool TryInvokeMember(InvokeMemberBinder b, object[] a, out object r) { throw new Exception(\"[mimir-csharp] API not yet implemented: \" + _path + \".\" + b.Name); }\n";
-    ss << "}\n\n";
-    ss << "var arg = JsonSerializer.Deserialize<List<string>>(Environment.GetEnvironmentVariable(\"MIMIR_ARG_JSON\") ?? \"[]\") ?? new List<string>();\n";
-    ss << "var CONF = JsonSerializer.Deserialize<Dictionary<string, object>>(Environment.GetEnvironmentVariable(\"MIMIR_CONF_JSON\") ?? \"{}\") ?? new Dictionary<string, object>();\n";
-    ss << "var CONF_PATH = Environment.GetEnvironmentVariable(\"MIMIR_CONF_PATH\") ?? \"\";\n";
-    ss << "var CONF_DIR = Environment.GetEnvironmentVariable(\"MIMIR_CONF_DIR\") ?? \"\";\n";
-    ss << "dynamic Mimir = new MimirDyn(Environment.GetEnvironmentVariable(\"MIMIR_GLOBAL_NAMESPACE\") ?? \"Mimir\");\n";
-    ss << "dynamic model = new MimirDyn(Environment.GetEnvironmentVariable(\"MIMIR_ALIAS_MODEL\") ?? \"model\");\n";
-    ss << "dynamic architectures = new MimirDyn(Environment.GetEnvironmentVariable(\"MIMIR_ALIAS_ARCHITECTURES\") ?? \"architectures\");\n";
-    ss << "dynamic tokenizer = new MimirDyn(Environment.GetEnvironmentVariable(\"MIMIR_ALIAS_TOKENIZER\") ?? \"tokenizer\");\n";
-    ss << "dynamic dataset = new MimirDyn(Environment.GetEnvironmentVariable(\"MIMIR_ALIAS_DATASET\") ?? \"dataset\");\n";
-    ss << "dynamic Memory = new MimirDyn(Environment.GetEnvironmentVariable(\"MIMIR_ALIAS_MEMORY\") ?? \"Memory\");\n";
-    ss << "dynamic MemoryGuard = new MimirDyn(Environment.GetEnvironmentVariable(\"MIMIR_ALIAS_MEMORY_GUARD\") ?? \"MemoryGuard\");\n";
-    ss << "dynamic Allocator = new MimirDyn(Environment.GetEnvironmentVariable(\"MIMIR_ALIAS_ALLOCATOR\") ?? \"Allocator\");\n";
-    ss << "dynamic htop = new MimirDyn(Environment.GetEnvironmentVariable(\"MIMIR_ALIAS_HTOP\") ?? \"htop\");\n";
-    ss << "dynamic viz = new MimirDyn(Environment.GetEnvironmentVariable(\"MIMIR_ALIAS_VIZ\") ?? \"viz\");\n\n";
-    ss << "dynamic Architectures = new System.Dynamic.ExpandoObject();\n";
-    ss << "Architectures.available = (Func<object>)(() => __archAvail);\n";
-    ss << "Architectures.info = (Func<string, object>)((name) => {\n";
-    ss << "  if (!string.IsNullOrEmpty(name)) {\n";
-    ss << "    foreach (var e in __archInfo) { if (e.ContainsKey(\"name\") && ((e[\"name\"]?.ToString()) == name)) return e; }\n";
-    ss << "    throw new Exception(\"unknown architecture: \" + name);\n";
-    ss << "  }\n";
-    ss << "  return __archInfo;\n";
-    ss << "});\n";
-    ss << "Architectures.default_config = (Func<string, object>)((name) => {\n";
-    ss << "  foreach (var e in __archInfo) { if (e.ContainsKey(\"name\") && e[\"name\"]?.ToString() == name) return e.ContainsKey(\"config\") ? e[\"config\"] : new Dictionary<string,object>(); }\n";
-    ss << "  throw new Exception(\"unknown architecture: \" + name);\n";
-    ss << "});\n";
-    ss << "Architectures.dtypes = (Func<object>)(() => __dtypes);\n";
-    ss << "Architectures.create = (Func<string, string, bool>)((name, cfgJson) => {\n";
-    ss << "  __currentModelName = name;\n";
-    ss << "  __bridgeEmit(\"Model.create|\" + (name ?? \"\") + (!string.IsNullOrEmpty(cfgJson) ? \"|\" + cfgJson : \"\"));\n";
-    ss << "  return true;\n";
-    ss << "});\n";
-    ss << "architectures = Architectures;\n";
-    ss << "dynamic Model = new System.Dynamic.ExpandoObject();\n";
-    ss << "Model.create = (Func<string, string, bool>)((name, cfgJson) => {\n";
-    ss << "  __currentModelName = name;\n";
-    ss << "  __bridgeEmit(\"Model.create|\" + (name ?? \"\") + (!string.IsNullOrEmpty(cfgJson) ? \"|\" + cfgJson : \"\"));\n";
-    ss << "  return true;\n";
-    ss << "});\n";
-    ss << "Model.allocate_params = (Func<bool>)(() => { __bridgeEmit(\"Model.allocate_params\"); return true; });\n";
-    ss << "Model.init_weights = (Func<string, int, bool>)((method, seed) => { __bridgeEmit(\"Model.init_weights|\" + (method ?? \"he\") + \"|\" + seed); return true; });\n";
-    ss << "Model.total_params = (Func<long>)(() => {\n";
-    ss << "  __bridgeEmit(\"Model.total_params\");\n";
-    ss << "  return (__archCache.TryGetValue(__currentModelName, out var c) && c.TryGetValue(\"total_params\", out var v)) ? v : 0L;\n";
-    ss << "});\n";
-    ss << "model = Model;\n\n";
-    ss << user_code << "\n";
-    return ss.str();
+CSharpScripting::CSharpScripting() : native_(std::make_unique<LuaScripting>()) {}
+CSharpScripting::~CSharpScripting() { CSharpContext::getInstance().datasetPrefetcher.reset(); }
+void CSharpScripting::setArgs(const std::string& path, const std::vector<std::string>& args) { cacheArgs(path, args); }
+void CSharpScripting::setSystemConfig(const json& conf, const std::string& path, const std::string& dir) {
+    CSharpContext::getInstance().currentConfig = conf;
+    conf_path_ = path; conf_dir_ = dir;
 }
-
-}  // namespace
-
-void CSharpScripting::setArgs(const std::string& script_path,
-                              const std::vector<std::string>& script_args) {
-    cacheArgs(script_path, script_args);
+bool CSharpScripting::loadScript(const std::string& path) {
+    std::ifstream file(path);
+    if (!file) { CSharpContext::getInstance().addLog("[csharp] unable to open script: " + path); return false; }
+    std::ostringstream source; source << file.rdbuf();
+    return runScript(source.str(), std::filesystem::absolute(path).string());
 }
-
-bool CSharpScripting::loadScript(const std::string& filepath) {
-    std::ifstream f(filepath);
-    if (!f.is_open()) {
-        CSharpContext::getInstance().addLog("[csharp] unable to open script: " + filepath);
+bool CSharpScripting::executeScript(const std::string& code) { return runScript(code, ""); }
+bool CSharpScripting::runScript(const std::string& code, const std::string& source_file) {
+    auto& context = CSharpContext::getInstance();
+    try {
+        NativeBridge::TemporaryDirectory temporary;
+        return NativeBridge::execute(*native_, context, scriptPath(), scriptArgs(), context.currentConfig,
+            conf_path_, conf_dir_, [&](const json&) {
+                const auto sdks = (temporary.path / "sdks.txt").string();
+                if (!run({"dotnet", "--list-sdks"}, temporary.path.string(), sdks))
+                    throw std::runtime_error(".NET SDK 8 or newer is required for the C# bridge");
+                std::ifstream installed(sdks);
+                int major = 0;
+                std::string line;
+                while (std::getline(installed, line)) {
+                    std::istringstream version(line);
+                    int candidate = 0; if (version >> candidate) major = std::max(major, candidate);
+                }
+                if (major < 8) throw std::runtime_error(".NET SDK 8 or newer is required for the C# bridge");
+                temporary.write("Program.cs", program(code));
+                const std::string project = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net" +
+                    std::to_string(major) + ".0</TargetFramework><ImplicitUsings>disable</ImplicitUsings><Nullable>disable</Nullable>" +
+                    "<EnableDefaultCompileItems>false</EnableDefaultCompileItems><UseAppHost>false</UseAppHost><NuGetAudit>false</NuGetAudit>" +
+                    "</PropertyGroup><ItemGroup><Compile Include=\"Program.cs\" /></ItemGroup></Project>";
+                const auto project_path = temporary.write("Script.csproj", project);
+                const auto config_path = temporary.write("NuGet.Config", "<configuration><packageSources><clear /></packageSources></configuration>");
+                const auto output = temporary.path / "out";
+                if (!run({"dotnet", "build", project_path, "--configuration", "Release", "--output", output.string(),
+                          "--configfile", config_path, "--nologo", "--verbosity", "quiet"}, temporary.path.string()))
+                    throw std::runtime_error("C# SDK compilation failed" + (source_file.empty() ? std::string() : ": " + source_file));
+                std::vector<std::string> arguments{"dotnet", (output / "Script.dll").string()};
+                arguments.insert(arguments.end(), scriptArgs().begin(), scriptArgs().end());
+                return arguments;
+            }, "csharp");
+    } catch (const std::exception& error) {
+        context.addLog(std::string("[csharp] execution error: ") + error.what());
         return false;
     }
-
-    std::ostringstream ss;
-    ss << f.rdbuf();
-    loaded_file_ = filepath;
-    return executeScript(ss.str());
 }
-
-bool CSharpScripting::executeScript(const std::string& code) {
-    auto& ctx = CSharpContext::getInstance();
-
-    const bool has_dotnet_script = commandExists("dotnet-script");
-    const bool has_csi = commandExists("csi");
-    if (!has_dotnet_script && !has_csi) {
-        ctx.addLog("[csharp] dotnet-script/csi not found in PATH");
-        return false;
-    }
-
-    const json arg_json = [&]() {
-        json a = json::array();
-        a.push_back(scriptPath());
-        for (const auto& s : scriptArgs()) a.push_back(s);
-        return a;
-    }();
-
-    setEnvVar("MIMIR_GLOBAL_NAMESPACE", ScriptingContext::kGlobalNamespace);
-    setEnvVar("MIMIR_ARG_JSON", arg_json.dump());
-    setEnvVar("MIMIR_CONF_JSON", ctx.currentConfig.is_null() ? "{}" : ctx.currentConfig.dump());
-    setEnvVar("MIMIR_CONF_PATH", "");
-    setEnvVar("MIMIR_CONF_DIR", "");
-    setEnvVar("MIMIR_ALIAS_MODEL", ScriptingContext::kAliasModel);
-    setEnvVar("MIMIR_ALIAS_ARCHITECTURES", ScriptingContext::kAliasArchitectures);
-    setEnvVar("MIMIR_ALIAS_TOKENIZER", ScriptingContext::kAliasTokenizer);
-    setEnvVar("MIMIR_ALIAS_DATASET", ScriptingContext::kAliasDataset);
-    setEnvVar("MIMIR_ALIAS_MEMORY", ScriptingContext::kAliasMemory);
-    setEnvVar("MIMIR_ALIAS_MEMORY_GUARD", ScriptingContext::kAliasMemoryGuard);
-    setEnvVar("MIMIR_ALIAS_ALLOCATOR", ScriptingContext::kAliasAllocator);
-    setEnvVar("MIMIR_ALIAS_HTOP", ScriptingContext::kAliasHtop);
-    setEnvVar("MIMIR_ALIAS_VIZ", ScriptingContext::kAliasViz);
-    setEnvVar(ScriptingBridgeCommon::kEnvBridgeArchInfoJson,
-              ScriptingBridgeCommon::buildArchitecturesInfoJson());
-    setEnvVar(ScriptingBridgeCommon::kEnvBridgeArchAvailJson,
-              ScriptingBridgeCommon::buildAvailableJson());
-    setEnvVar(ScriptingBridgeCommon::kEnvBridgeDtypesJson,
-              ScriptingBridgeCommon::buildDtypesJson());
-    setEnvVar(ScriptingBridgeCommon::kEnvBridgeArchCacheJson,
-              ScriptingBridgeCommon::loadArchCacheJson());
-    {
-        const auto dtypes_json = ScriptingBridgeCommon::buildDtypesJson();
-        const size_t dc = static_cast<size_t>(std::count(dtypes_json.begin(), dtypes_json.end(), '{'));
-        const size_t ac = ModelArchitectures::available().size();
-        setEnvVar(ScriptingBridgeCommon::kEnvBridgeDtypesCount,   std::to_string(dc));
-        setEnvVar(ScriptingBridgeCommon::kEnvBridgeArchAvailCount, std::to_string(ac));
-    }
-
-    const auto tmp = std::filesystem::temp_directory_path() /
-                     ("mimir_cs_" + std::to_string(static_cast<unsigned long long>(::getpid())) + ".csx");
-    const auto cmd_file = std::filesystem::temp_directory_path() /
-                          ("mimir_cs_bridge_" + std::to_string(static_cast<unsigned long long>(::getpid())) + ".cmd");
-    setEnvVar(ScriptingBridgeCommon::kEnvBridgeCmdFile, cmd_file.string());
-    {
-        std::ofstream out(tmp);
-        out << makeBootstrap(code);
-    }
-
-    std::string cmd;
-    if (has_dotnet_script) {
-        cmd = "dotnet-script " + shellQuote(tmp.string());
-    } else {
-        cmd = "csi " + shellQuote(tmp.string());
-    }
-
-    for (const auto& a : scriptArgs()) cmd += " " + shellQuote(a);
-
-    const int rc = std::system(cmd.c_str());
-    const bool bridge_ok =
-        (rc == 0) ? ScriptingBridgeCommon::processBridgeCommands(ctx, cmd_file, "[csharp]") : false;
-    std::error_code ec;
-    std::filesystem::remove(tmp, ec);
-    std::filesystem::remove(cmd_file, ec);
-    if (rc != 0) {
-        ctx.addLog("[csharp] script execution failed with status=" + std::to_string(rc));
-        return false;
-    }
-    if (!bridge_ok) {
-        ctx.addLog("[csharp] bridge command processing failed");
-        return false;
-    }
-    return true;
-}
-
-void CSharpScripting::registerAPI() {
-    CSharpContext::getInstance().addLog(
-        "[csharp] registerAPI called (system contract unchanged)");
-}
+void CSharpScripting::registerAPI() {}

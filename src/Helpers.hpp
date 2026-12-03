@@ -34,6 +34,7 @@ using json = nlohmann::json;
 #include "Sha256.hpp"
 #include "DatasetAnnotation.hpp"
 #include "DatasetTraversal.hpp"
+#include "DatasetIndex.hpp"
 
 #ifdef MIMIR_ENABLE_FFMPEG
 extern "C" {
@@ -1174,6 +1175,7 @@ struct DatasetItem {
     // Chemins (toujours présents - négligeable en RAM)
     std::string text_file;
     std::string text_inline;
+    std::optional<json> dataset_metadata; // Explicit index routing; not a training annotation.
     std::string annotation_file; // Structured sidecar; also used as text_file for existing trainers.
     std::optional<json> annotation; // Lazy, intact metadata (normalized bboxes, relations, etc.).
     std::string annotation_error;
@@ -1326,7 +1328,10 @@ struct DatasetItem {
             if (!annotation_file.empty()) {
                 std::ifstream f(annotation_file);
                 if (!f) throw std::runtime_error("Cannot open annotation: " + annotation_file);
-                json document; f >> document;
+                std::ostringstream raw;raw << f.rdbuf();
+                if (dataset_metadata && sha256(raw.str()) != dataset_metadata->at("sha256").get<std::string>())
+                    throw std::runtime_error("Indexed annotation SHA-256 mismatch: " + annotation_file);
+                json document = json::parse(raw.str());
                 auto parsed = parseDatasetAnnotation(document, image_file);
                 loaded = sanitize_utf8(parsed["captions"]["primary"].get<std::string>());
                 annotation_bytes = parsed.dump().size() + sizeof(json);
@@ -1339,7 +1344,11 @@ struct DatasetItem {
                 if (!f) return false;
                 std::ostringstream ss;
                 ss << f.rdbuf();
-                loaded = sanitize_utf8(ss.str());
+                if (!f.good() && !f.eof()) throw std::runtime_error("Cannot read indexed text: " + text_file);
+                const std::string raw = ss.str();
+                if (dataset_metadata && sha256(raw) != dataset_metadata->at("sha256").get<std::string>())
+                    throw std::runtime_error("Indexed dataset SHA-256 mismatch: " + text_file);
+                loaded = sanitize_utf8(raw);
             }
             size_t actual_size = loaded.size();
             
@@ -1356,6 +1365,7 @@ struct DatasetItem {
             return true;
         } catch (const std::exception& e) {
             if (!annotation_file.empty()) annotation_error = annotation_file + ": " + e.what();
+            else if (dataset_metadata) annotation_error = text_file + ": " + e.what();
             return false;
         }
     }
@@ -1377,6 +1387,9 @@ struct DatasetItem {
         auto& mgr = DatasetMemoryManager::instance();
 
         try {
+            if (dataset_metadata && dataset_metadata->contains("image_sha256"))
+                Mimir::DatasetIndex::verifyFile(image_file, dataset_metadata->at("image_sha256").get<std::string>());
+
             // Estimer la RAM nécessaire
             size_t needed = (size_t)target_w * (size_t)target_h * 3 * 2; // temporaire + final
             if (!mgr.canAllocate(needed)) {
@@ -1526,6 +1539,9 @@ struct DatasetItem {
             img_c = 3;
             touch();
             return true;
+        } catch (const std::exception& error) {
+            if (dataset_metadata) annotation_error=error.what();
+            return false;
         } catch (...) {
             return false;
         }
@@ -1557,6 +1573,10 @@ struct DatasetItem {
         const size_t needed = (size_t)target_w * (size_t)target_h;
         if (!mgr.canAllocate(needed)) return false;
 
+        if (dataset_metadata && dataset_metadata->contains("mask_sha256")) {
+            try { Mimir::DatasetIndex::verifyFile(mask_file, dataset_metadata->at("mask_sha256").get<std::string>()); }
+            catch (const std::exception& error) { annotation_error=error.what();return false; }
+        }
         int source_w = 0, source_h = 0, source_c = 0;
         unsigned char* source = stbi_load(mask_file.c_str(), &source_w, &source_h, &source_c, 1);
         if (!source || source_w <= 0 || source_h <= 0) {
@@ -2010,8 +2030,43 @@ static inline bool loadCocoCaptionsDataset(const std::string &root_dir,
     return true;
 }
 
-static inline std::vector<DatasetItem> loadDataset(const std::string &root_dir, int target_w = 64, int target_h = 64, int min_modalities = 1, const std::string& excluded_cache_path = "")
+static inline std::vector<DatasetItem> loadDataset(const std::string &root_dir, int target_w = 64, int target_h = 64, int min_modalities = 1, const std::string& excluded_cache_path = "", const std::string& index_profile = "", const std::string& index_split = "train")
 {
+    if (const auto index = Mimir::DatasetIndex::load(root_dir, index_profile)) {
+        std::vector<DatasetItem> indexed;
+        if (min_modalities > 1 && index->format != "annotated_images_v1") return indexed;
+        for (const auto& file : index->splits.at(index_split)) {
+            DatasetItem item;
+            item.name = index->profile + "/" + index_split + "/" + file.path.filename().string();
+            item.text_file = file.path.string();
+            item.dataset_metadata = json{{"index", index->path.string()}, {"profile", index->profile},
+                {"split", index_split}, {"format", index->format}, {"sha256", file.checksum},
+                {"grouping", index->metadata.value("grouping", json::object())}};
+            if (index->format == "annotated_images_v1") {
+                item.image_file = file.path.string();item.text_file.clear();item.w=target_w;item.h=target_h;
+                (*item.dataset_metadata)["image_sha256"]=file.checksum;
+                if (file.attributes.contains("annotation") && !file.attributes.at("annotation").is_null()) {
+                    const auto& spec=file.attributes.at("annotation");
+                    const auto annotation=Mimir::DatasetIndex::resolveFile(index->path,spec);
+                    item.text_file=annotation.path.string();
+                    if (spec.value("format",std::string("mimir_annotation"))=="mimir_annotation") item.annotation_file=item.text_file;
+                    (*item.dataset_metadata)["image_sha256"]=file.checksum;
+                    (*item.dataset_metadata)["sha256"]=annotation.checksum;
+                    (*item.dataset_metadata)["annotation_format"]=spec.value("format",std::string("mimir_annotation"));
+                }
+                if (file.attributes.contains("mask") && !file.attributes.at("mask").is_null()) {
+                    const auto mask=Mimir::DatasetIndex::resolveFile(index->path,file.attributes.at("mask"));
+                    item.mask_file=mask.path.string();(*item.dataset_metadata)["mask_sha256"]=mask.checksum;
+                }
+                const int modalities=1+!item.text_file.empty()+!item.mask_file.empty();
+                if (modalities < min_modalities) continue;
+            }
+            indexed.push_back(std::move(item));
+        }
+        return indexed;
+    }
+    if (!index_profile.empty() || index_split != "train")
+        throw std::runtime_error("Dataset profile/split selection requires a dataset index");
     static const std::regex re_image(R"(\.(png|jpg|jpeg|gif|bmp|tiff|webp|ppm|pgm)$)", std::regex::icase);
     static const std::regex re_text(R"(\.(txt|md|json|csv)$)", std::regex::icase);
     static const std::regex re_audio(R"(\.(wav|flac|mp3|ogg|m4a|aac)$)", std::regex::icase);
@@ -2402,8 +2457,17 @@ static inline std::vector<DatasetItem> loadDatasetCached(
     int min_modalities = 1,
     const std::string &cache_path = "dataset_cache.json",
     size_t max_ram_mb = 10240,  // Paramètre RAM
-    bool lazy_loading = true)    // Flag lazy loading
+    bool lazy_loading = true,    // Flag lazy loading
+    const std::string& index_profile = "", const std::string& index_split = "train")
 {
+    // An explicit manifest is already a small lazy index. Never reuse a generic
+    // directory cache that could mix splits or lose routing metadata.
+    if (Mimir::DatasetIndex::load(root_dir, index_profile)) {
+        DatasetMemoryManager::instance().setMaxRAM(max_ram_mb * 1024ULL * 1024ULL);
+        return loadDataset(root_dir, target_w, target_h, min_modalities, "", index_profile, index_split);
+    }
+    if (!index_profile.empty() || index_split != "train")
+        throw std::runtime_error("Dataset profile/split selection requires a dataset index");
     // Initialiser le gestionnaire RAM
     auto& mgr = DatasetMemoryManager::instance();
     mgr.setMaxRAM(max_ram_mb * 1024ULL * 1024ULL);

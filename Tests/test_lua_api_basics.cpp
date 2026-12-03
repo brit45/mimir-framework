@@ -1,6 +1,7 @@
 #include "test_utils.hpp"
 
 #include "scriptings/Lua/luaScripting/LuaScripting.hpp"
+#include "LayerTypes.hpp"
 
 #include <cstdlib>
 #include <filesystem>
@@ -26,6 +27,7 @@ int main() {
 #endif
 
     LuaScripting lua;
+    lua.setNumber("EXPECTED_LAYER_TYPE_COUNT", static_cast<int>(LayerType::UNKNOWN));
 
     TASSERT_TRUE(lua.executeScript(R"(
         local dependency = dofile(ROOTWORK.."/modules/dependency.lua")
@@ -120,7 +122,7 @@ int main() {
         if ok ~= true then TEST_ERR = "Model.create returned false" return end
         -- Every canonical type has an exact, read-only inspection filter.
         local available = Mimir.Layers.available()
-        assert(#available == 95)
+        assert(#available == EXPECTED_LAYER_TYPE_COUNT)
         local seen = {}
         for _, name in ipairs(available) do
             seen[name] = true
@@ -152,6 +154,7 @@ int main() {
         assert(seen.Abs and seen.ReciprocalNoNan and seen.Sign and seen.Sin and seen.Cos)
         assert(seen.Maximum and seen.Minimum and seen.ReduceSum and seen.ReduceMean)
         assert(seen.ReduceMin and seen.ReduceMax and seen.ReduceProd and seen.LowerTriangular)
+        assert(seen.GatedDeltaNet and seen.GatedQueryAttention)
         assert(not pcall(function() available[1] = "changed" end))
         local backend_ops = Mimir.Model.runtime_ops()
         assert(#backend_ops == 6)

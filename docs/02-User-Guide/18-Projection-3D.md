@@ -130,11 +130,26 @@ précédent.
 ## Poids actifs pendant l'apprentissage
 
 La case **Poids actifs (DL)** est désactivée par défaut. Son activation ouvre une
-vue topologique des coefficients réels du modèle et coche **Temps réel**.
-L’axe X suit la profondeur du graphe ; les unités gardent une disposition
-stable dans leur couche. Le signe et l’amplitude des poids, puis leur variation
-entre captures, montrent l’évolution des paramètres appris pendant
-l’entraînement.
+vue des coefficients réels du modèle et coche **Temps réel**. Les unités et
+groupes de couches se reconfigurent dans l'espace lorsque leurs profils de
+poids changent entre deux captures compatibles :
+
+- **X** conserve la profondeur du graphe et ses branches.
+- **Y** suit le profil signé des coefficients mesurés.
+- **Z** combine leur amplitude RMS et leur variation RMS mesurée.
+
+Les unités utilisent leurs coefficients incidents vérifiés ; à défaut, la
+vue indique qu'elle utilise un profil agrégé de leur couche. Les marqueurs
+locaux conservent leur identité de coefficient. Les liens pondérés vérifiés
+influent aussi, de façon bornée, sur l'organisation Y/Z de leurs extrémités.
+La géométrie reste une projection diagnostique des valeurs échantillonnées ;
+elle ne prétend pas être une position physique ou une organisation sémantique
+apprise. Aucun gradient ni activation n'est inventé à partir des seuls poids.
+
+La transition entre deux géométries est interpolée par identité stable. Une
+capture inchangée reste immobile ; la vue ne possède pas de mouvement autonome
+en l'absence de nouvelles mesures. Cette reconfiguration fonctionne avec les
+styles classique et **Organique**.
 
 1. Lancez l’entraînement avec Viz, puis ouvrez la vue 3D depuis **Pilotage**.
 2. Cochez **Poids actifs (DL)** et laissez l’optimiseur effectuer ses mises à jour.
@@ -180,6 +195,53 @@ Décocher **Temps réel** fige la vue après la fin d’une éventuelle capture 
 lancée. Le bouton d’actualisation reste disponible. Fermer la vue suspend les
 captures automatiques. La disposition représente la topologie du réseau ;
 l’apprentissage ordinaire fait évoluer ses paramètres sur cette structure.
+
+## Positionnement des synapses
+
+Dans la fenêtre 3D, **Synapses [S]** affiche un marqueur pour chaque coefficient
+échantillonné dont les unités source et cible sont vérifiées. Ce bouton active
+les poids actifs et leur actualisation. Les marqueurs suivent les positions
+effectivement affichées pendant les transitions et sont placés sur les liens
+pondérés ; les liens deviennent rectilignes dans ce mode pour conserver cet
+alignement, y compris avec le style organique.
+
+Plusieurs coefficients du même noyau peuvent relier les mêmes unités : leurs
+marqueurs occupent des positions distinctes et stables sur cette liaison. Le
+survol précise le coefficient, son indice de stockage, sa valeur, son delta et
+les coordonnées réelles du noyau lorsque son rangement est connu. Les biais
+et les paramètres non mappés conservent leurs glyphes locaux et ne deviennent
+pas des synapses inventées. La capture reste limitée à 2 048 coefficients.
+
+Le placement des marqueurs est une convention de lecture du graphe. Les
+coordonnées du noyau décrivent le tenseur réel ; leur position dans cette vue
+ne constitue pas une position physique apprise par le modèle. Les exports
+conservent le choix du rendu, les identités et les positions affichées.
+
+## Composition 3D dans les tips des couches
+
+L'inspecteur des tips affiche une composition 3D lorsque les dimensions de la
+sortie ont été vérifiées contre le tenseur effectivement calculé. Il conserve
+les proportions des axes, avec les tailles numériques, les axes et la source
+de calibration. Les échantillons colorés sont des valeurs de sortie réellement
+capturées avec leurs indices multidimensionnels.
+
+| Couche / disposition | Représentation |
+| --- | --- |
+| Conv1D | Largeur et empilement logique des canaux |
+| Conv2D | Largeur, hauteur et empilement logique des canaux |
+| Conv3D | Volume largeur / hauteur / profondeur, avec panneaux distincts par canal et batch |
+| Conv4D | Volumes 3D séparés pour le quatrième axe `T`, les canaux et le batch |
+| Matrices, séquences, reshape / permute et opérations compatibles | Axes déclarés ou propagés, vérifiés contre la sortie réelle |
+
+Les métadonnées disponibles précisent aussi la forme d'entrée, le noyau, le
+stride, le padding, la dilatation et les groupes. Le rendu est borné à
+**512 valeurs et quatre panneaux** par capture ; les dimensions complètes et
+la présence d'un échantillonnage restent indiquées. Les canaux sont des axes
+logiques, distincts d'une profondeur spatiale.
+
+Une forme inconnue ou incompatible est signalée comme indisponible. La Viz
+ne reconstruit pas un cube à partir du seul nombre de valeurs. Cette capture
+n'effectue aucun forward supplémentaire et ne recharge pas de bloc froid.
 
 ## Corrélations internes sur les entrées observées
 
@@ -431,8 +493,9 @@ validés avec leur propre compilation.
 
 Dans la fenêtre 3D, le bouton **Organique [O]** ou la touche `O` active des corps
 arrondis avec un noyau et des liaisons courbes. Les couleurs, valeurs et identités
-restent celles de la capture. En topologie, les positions de présentation utilisent
-des volumes repliés ; les coordonnées originales restent conservées. Ce style fonctionne dans les quatre
+restent celles de la capture. En mode **Neurones**, les positions de présentation
+utilisent des volumes repliés ; **Poids actifs** conserve sa géométrie dérivée des
+mesures. Les coordonnées originales restent conservées. Ce style fonctionne dans les quatre
 modes et dans l'export HTML ; il ne simule pas d'activité biologique. Le mode
 **Neurones** reste une topologie, sans inventer d'activations. Utiliser les modes
 activations/corrélations ou poids actifs pour inspecter les mesures disponibles.
@@ -443,8 +506,12 @@ publiée est aussi enregistrée automatiquement à côté du CSV, dans
 `<nom_csv>.viz3d_<session>.jsonl.html` est créé au même endroit. Ouvrir ce HTML
 puis sélectionner le JSONL : le curseur parcourt les captures, **Lecture / pause**
 les rejoue selon leurs intervalles de temps monotones, avec un choix de vitesse.
-Chaque capture reste manipulable en rotation, zoom et survol ; la caméra est
-réinitialisée au passage à la capture suivante. Aucun serveur n'est nécessaire.
+Chaque capture reste manipulable en rotation, zoom et survol. Entre captures
+de poids actifs, la caméra est conservée et les points de même identité passent
+progressivement à leur nouvelle position mesurée. La pause fige la position
+affichée ; le déplacement manuel du curseur affiche directement la capture
+choisie. Les autres changements de mode rechargent la vue. Aucun serveur n'est
+nécessaire.
 
 Chaque ligne JSONL contient une version de format, l'heure UTC en microsecondes
 Unix, le temps écoulé monotone, la projection complète échantillonnée (points,
@@ -473,11 +540,13 @@ Cette commande active **Poids actifs (DL)**, **Temps réel** et **Organique**.
 La capture suivante est publiée à un point sûr du moteur ; la première capture
 sert de référence, et les suivantes permettent de visualiser les variations.
 
-Les unités connues occupent deux volumes repliés d'aspect cortical. Leur identité
-reste stable entre captures et la profondeur du graphe est conservée sur X.
-Les corps arrondis et ramifications courtes donnent une lecture organique des
-couches ; les ramifications sont décoratives et n'ajoutent aucune connexion au
-modèle. Les couches dont la géométrie est inconnue restent des nœuds d'opération.
+En mode **Poids actifs (DL)**, les positions suivent les profils de poids et
+leurs variations, comme décrit ci-dessus. Leur identité reste stable entre
+captures et la profondeur du graphe est conservée sur X. Le style **Organique**
+arrondit les corps et les liens sans désactiver cette reconfiguration. Les
+ramifications courtes sont décoratives et n'ajoutent aucune connexion au modèle.
+Les couches dont la géométrie est inconnue restent des nœuds d'opération.
+Le placement cortical symbolique reste réservé à **Répartition des neurones**.
 
 - **Liens cyan/orange** : coefficients positifs/négatifs dont la correspondance
   entre unités est vérifiée. L'épaisseur représente leur amplitude.
@@ -495,9 +564,13 @@ Le rendu organique ne déforme pas les coordonnées des vues ACP/corrélations.
 
 Le bouton **Organique [O]** permet de revenir au style classique sans modifier
 le modèle. Les exports 3D et les captures JSONL conservent les coordonnées
-originales, les positions organiques et la plasticité affichée ; le HTML autonome
-reproduit la disposition et les halos. Les impulsions temporelles sont réservées
-à la vue native en direct ; l'export reste une capture figée. Les ramifications
+originales, les positions diagnostiques cibles et affichées, leurs mesures et la
+plasticité ; le HTML autonome reproduit la disposition et les halos. Une
+exportation pendant une transition conserve les positions effectivement visibles.
+Les impulsions temporelles sont réservées à la vue native en direct ; l'export
+reste une capture figée. La relecture JSONL interpole les captures de poids
+compatibles, préserve la caméra et se fige en pause ; un changement de modèle
+réinitialise la transition. Les ramifications
 sont limitées à 1024 corps et les impulsions à 512 liens par image pour borner
 le coût graphique, sans retirer les points ou liens du graphe capturé.
 

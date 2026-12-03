@@ -3,19 +3,29 @@
 #include "runtimes/AbstractRuntime.hpp"
 #include "runtimes/fpga/FpgaProtocol.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
+
+enum class FpgaTransport {
+    Serial,
+    CmsisDapJtag
+};
 
 struct FpgaDeviceInfo {
     std::string sysfs_path;
     std::string serial;
     std::string tty_path;
+    FpgaTransport transport = FpgaTransport::Serial;
 };
 
 class FpgaRuntime final : public AbstractRuntime {
 public:
+    ~FpgaRuntime() override { shutdown(); }
+
     const char* name() const override { return "FPGA"; }
 
     bool initialize(const RuntimeConfig& cfg) override;
@@ -70,6 +80,11 @@ public:
         std::vector<int32_t>& output
     );
 
+    bool setRgbLed(Mimir::FpgaProtocol::RgbLedColor color, uint8_t lease_seconds);
+    bool setGpioInput(uint8_t pin_index);
+    bool writeGpio(uint8_t pin_index, bool high, uint8_t lease_seconds);
+    bool readGpio(uint8_t pin_index, bool& high);
+
     // mode: 0 dataset bytes, 1 F32->BF16, 2 BF16->F32,
     // 3 F32->F16, 4 F16->F32, 5 checkpoint bytes. <=256 input bytes.
     bool transferBlock(uint8_t mode, const uint8_t* input, size_t size, std::vector<uint8_t>& output);
@@ -79,16 +94,29 @@ public:
     static std::optional<FpgaDeviceInfo> detectDevice(
         const std::string& sysfs_root = "/sys/bus/usb/devices"
     );
+    static std::optional<FpgaDeviceInfo> detectDapLink(
+        const std::string& sysfs_root = "/sys/bus/usb/devices"
+    );
 
 private:
     bool openAndHandshake();
+    bool openJtagTransport();
+    bool executeJtagScan(uint32_t input, uint32_t& output, int timeout_ms);
+    bool sendOpenOcdCommand(const std::string& command, std::string& response, int timeout_ms);
+    void jtagWorkerLoop();
+    void stopOpenOcd();
 
     bool initialized_ = false;
-    int serial_descriptor_ = -1;
+    int transport_descriptor_ = -1;
     std::optional<FpgaDeviceInfo> device_;
     Mimir::FpgaProtocol::Capabilities capabilities_{};
     size_t resident_weight_elements_ = 0;
     size_t resident_matrix_rows_ = 0;
     size_t resident_matrix_columns_ = 0;
     std::mutex transport_mutex_;
+    std::atomic<bool> jtag_worker_stop_{false};
+    std::thread jtag_worker_;
+    int jtag_worker_descriptor_ = -1;
+    int jtag_tcl_descriptor_ = -1;
+    int openocd_process_ = -1;
 };

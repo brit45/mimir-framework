@@ -4,6 +4,7 @@
 ---@diagnostic disable: undefined-global, undefined-field, inject-field
 local Args = dofile(ROOTWORK.."/scripts/modules/args.lua")
 local opts = Args.parse(arg) or {}
+local TrainingDataset = dofile((ROOTWORK or ".").."/scripts/modules/training_dataset.lua")
 local FS = dofile(ROOTWORK.."/scripts/modules/fs.lua")
 
 local Ckpt = dofile(ROOTWORK.."/scripts/modules/checkpoint_resume.lua")
@@ -71,7 +72,9 @@ if Mimir and Mimir.Model and Mimir.Model.set_hardware then
   pcall(Mimir.Model.set_hardware, opt_bool("hw", true))
 end
 
-local dataset_root = opt_str("dataset-root", "dataset_2")
+local dataset_selection = TrainingDataset.resolve(opts, {default="dataset_2",
+  config=type(CONF)=="table" and CONF.dataset or nil,formats={"annotated_images_v1"}})
+local dataset_root = dataset_selection.source
 local out_dir = opt_str("out-dir", "checkpoint/vgg16_feat_pretrain")
 local RESUME = opt_bool("resume", false)
 local epochs = opt_int("epochs", 10)
@@ -132,7 +135,7 @@ log(string.format("- enc_norm=%s enc_gn_groups=%d", enc_norm, enc_gn_groups))
 
 
 -- Dataset
-local ok_ds, n_or_err = Mimir.Dataset.load(dataset_root, image_w, image_h, 1, true, 'dataset_cache.json', 10240, true)
+local ok_ds, n_or_err = TrainingDataset.load(dataset_selection, image_w, image_h, 1, true, 'dataset_cache.json', 10240, true)
 assert_ok(ok_ds, n_or_err, "Dataset.load failed")
 log("✓ Dataset chargé: " .. tostring(n_or_err))
 

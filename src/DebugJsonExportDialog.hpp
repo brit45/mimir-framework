@@ -8,7 +8,11 @@ struct DebugJsonExportDialog {
     bool visible = false, replace = true;
     int selected = 0;
     std::string directory = "checkpoints/debug", filename, message;
-    void open() {
+    std::string suggested_directory;
+    void open(const std::string& default_directory = {}) {
+        if(!default_directory.empty() && default_directory!=suggested_directory) {
+            directory=default_directory;suggested_directory=default_directory;
+        }
         visible = true; selected = 0; replace = true; message.clear();
         const auto stamp = std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count();

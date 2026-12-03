@@ -1,4 +1,5 @@
 #include "JSScripting.hpp"
+#include "NNBootstrap.hpp"
 #include "scriptings/Lua/luaScripting/LuaScripting.hpp"
 #include "scriptings/NativeBridge.hpp"
 #include <filesystem>
@@ -122,7 +123,7 @@ bool JSScripting::runScript(const std::string& code, const std::string& source_f
     } cleanup{inline_path};
     return NativeBridge::execute(*native_, ctx, scriptPath(), scriptArgs(), ctx.currentConfig,
         conf_path_, conf_dir_, [&](const json&) {
-            const auto preload = temporary.write("preload.mjs", bootstrap);
+            const auto preload = temporary.write("preload.mjs", std::string(bootstrap) + kMimirNNBootstrap);
             std::string entry = source_file;
             if (entry.empty()) {
                 const auto directory = scriptPath().empty() ? std::filesystem::current_path()

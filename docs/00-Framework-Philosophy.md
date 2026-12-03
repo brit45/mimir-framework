@@ -20,22 +20,27 @@ Expliquer pourquoi Mímir prend ces choix techniques, sans entrer dans les déta
 
 - Pourquoi C++ ? Pour garder le contrôle bas niveau, les performances et la portabilité du coeur.
 - Pourquoi Lua ? Pour un scripting simple, lisible et stable autour du moteur.
+- Pourquoi JavaScript ? Pour composer et prototyper des architectures objet avec `nn.Module`, puis les exécuter dans le moteur natif.
 - Pourquoi JSON ? Pour des workflows reproductibles, inspectables et faciles à automatiser.
 - Pourquoi CPU-first ? Pour rester previsible, portable et facile a debuguer avant toute acceleration.
 - Pourquoi un Registry ? Pour centraliser les architectures et rendre les modeles decouvrables.
 - Pourquoi un Planner ? Pour separer l'intention metier de l'execution effective.
 - Pourquoi un Runtime independant ? Pour pouvoir changer la couche d'execution sans casser le modele.
-- Pourquoi les architectures sont compilees ? Pour lier les graphs au code, eviter les surprises au runtime et garder des builds deterministes.
+- Pourquoi compiler le moteur et les modèles du registre ? Pour contrôler les opérations natives et leur intégration ; les prototypes JS sont validés lors de leur construction.
 
 ## Qui définit l’architecture ?
 
-Le graphe DL est défini en C/C++ dans une classe dérivée de `Model`. Le registre
-expose cette classe aux scripts. Lua, les autres bridges et JSON configurent
-et exécutent le modèle ; ils n’écrivent pas sa topologie.
+Les architectures du registre sont définies en C/C++ dans une classe dérivée de
+`Model`. Les scripts et JSON sélectionnent, configurent et exécutent ces modèles.
+JavaScript permet aussi de définir les couches et connexions dans `nn.Module`
+ou `nn.Sequential` : `build()` transmet le graphe au constructeur natif validé
+`ScriptedGraphModel`. Calculs, paramètres et gradients restent dans Mímir.
 
-L’autre voie est MPK, qui reste expérimentale et pas entièrement exploitable en
-production. Le [contrat des architectures](07-Devs/08-Architecture-Contract.md)
-précise la séparation entre définition, configuration et exécution.
+MPK transporte une description d’architecture sans les poids. Le format reste
+expérimental ; son chargement dépend des opérateurs pris en charge. Le
+[contrat des architectures](07-Devs/08-Architecture-Contract.md) précise les
+voies de construction. Le [tutoriel JS et MPK](08-Tuto/18-Tuto-Architecture-JavaScript.md)
+présente le parcours de prototypage.
 
 ## Étapes suivantes
 

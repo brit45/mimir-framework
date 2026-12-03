@@ -28,10 +28,11 @@ Piloter des expériences via JSON avec --conf.
 ![Inspection Lua et JSON](../graphs/26_lua_json_inspection.svg)
 
 
-Le mode `--conf` charge une configuration JSON et exécute les scripts Lua
-référencés avec cette configuration injectée. Il configure une architecture
-native, définie en C/C++ dans une classe dérivée de `Model` ; le JSON ne définit
-pas un graphe DL. MPK reste l'alternative expérimentale décrite dans le
+Le mode `--conf` charge une configuration JSON et l’injecte dans les scripts
+sélectionnés. Il accepte Lua et, lorsque leurs bridges sont compilés, les
+entrées JavaScript, Rust et C#. Le JSON fournit les paramètres et le choix du
+run. La topologie vient d’une architecture native ou d’un module JS `nn` ;
+MPK conserve une description d’architecture sans les poids. Voir le
 [contrat des architectures](../07-Devs/08-Architecture-Contract.md).
 
 ---

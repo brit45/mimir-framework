@@ -22,6 +22,25 @@ int main() {
         return 1;
     if (output.size() != x.size() || dx.size() != x.size()) return 2;
 
+    // KV heads share gradient accumulators. Worker selection must preserve
+    // both their order and accumulation into an existing gradient buffer.
+    for (int workers : {1, 2, 10}) {
+        Mimir::Planning::ExecutionPolicy::CpuScope scope(workers);
+        std::vector<float> parallel_output, parallel_dx;
+        std::vector<float> parallel_dw(weight_count, 0.125f);
+        if (!CausalAttentionOps::run(x, dy, seq, model, q_heads, kv_heads, true,
+                10000.0f, weights.data(), parallel_dw.data(), parallel_output, &parallel_dx)) return 4;
+        if (parallel_output != output || parallel_dx != dx) return 5;
+        // Compare accumulated gradients against the same single-worker call.
+        std::vector<float> serial_output, serial_dx, serial_dw(weight_count, 0.125f);
+        {
+            Mimir::Planning::ExecutionPolicy::CpuScope serial(1);
+            CausalAttentionOps::run(x, dy, seq, model, q_heads, kv_heads, true,
+                10000.0f, weights.data(), serial_dw.data(), serial_output, &serial_dx);
+        }
+        if (parallel_dw != serial_dw) return 6;
+    }
+
     const size_t probe = 17;
     const float epsilon = 1e-3f;
     auto loss = [&](float delta) {

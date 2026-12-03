@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "provenance": "Declared Homo sapiens reference profile. BodyParts3D adult male atlas conditions anatomical geometry; no inference of species, sex or individual anatomy from sequence alone.",
+  "species_tag": "Homo sapiens",
+  "reproductive_profile": "testicular",
+  "transcripts": []
+}

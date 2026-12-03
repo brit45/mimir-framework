@@ -29,6 +29,7 @@ struct OpenCLRuntime::Impl {
 };
 
 bool OpenCLRuntime::initialize(const RuntimeConfig& cfg) {
+    if(impl_ && impl_->initialized && config_.device_index!=cfg.device_index)shutdown();
     config_ = cfg;
 
 #ifndef ENABLE_OPENCL
@@ -48,7 +49,7 @@ bool OpenCLRuntime::initialize(const RuntimeConfig& cfg) {
         if (!impl_) return false;
     }
 
-    impl_->initialized = impl_->engine.initialize();
+    impl_->initialized = impl_->engine.initialize(config_.device_index);
     if (!impl_->initialized) {
         shutdown();
         return false;
@@ -67,6 +68,14 @@ void OpenCLRuntime::shutdown() {
 #endif
     delete impl_;
     impl_ = nullptr;
+}
+
+bool OpenCLRuntime::usesPhysicalGpu() const {
+#ifdef ENABLE_OPENCL
+    return impl_ && impl_->initialized && impl_->engine.deviceIsGpu();
+#else
+    return false;
+#endif
 }
 
 bool OpenCLRuntime::isInitialized() const {

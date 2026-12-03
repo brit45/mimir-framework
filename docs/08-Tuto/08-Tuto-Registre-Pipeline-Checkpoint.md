@@ -33,31 +33,27 @@ Le registre fournit :
   --save /tmp/mimir_mlp_demo.safetensors
 ```
 
-Le template exécute conceptuellement :
+Le template appelle directement l’API native :
 
 ```lua
-local P = dofile(ROOTWORK.."/scripts/modules/pipeline.lua")
-local pipe = assert(P.FromRegistry("basic_mlp"))
-
-assert(pipe:loadDefaultConfig("basic_mlp"))
-assert(pipe:patchConfig({
-  init = "xavier",
-  seed = 1234,
-}))
-
-assert(pipe:build())
-assert(pipe:save("/tmp/mimir_mlp_demo.safetensors"))
+local config, err = Mimir.Architectures.default_config("basic_mlp")
+if not config then error(err) end
+local ok
+ok, err = Mimir.Model.create("basic_mlp", config)
+if not ok then error(err) end
+ok, err = Mimir.Model.allocate_params()
+if not ok then error(err) end
+ok, err = Mimir.Model.init_weights("xavier", 1234)
+if not ok then error(err) end
+ok, err = Mimir.Serialization.save("/tmp/mimir_mlp_demo.safetensors", "safetensors")
+if not ok then error(err) end
 ```
 
-`pipe:build()` regroupe :
-
-```text
-Model.create
-  → sélection dtype
-  → construction du graphe
-  → allocate_params
-  → init_weights
-```
+Le module optionnel `scripts/modules/pipeline.lua` reste disponible : son
+`pipe:build()` regroupe création, sélection du dtype, allocation et
+initialisation. `pipe:save(path, format?, options?)` et
+`pipe:load(path, format?, options?)` délèguent aux sérialiseurs natifs, dont ONNX
+pour les graphes pris en charge. La lecture ne réinitialise pas les poids.
 
 Lors d’une reprise, il faut charger un checkpoint à la place d’une nouvelle initialisation. Ne réinitialise pas les poids après le load.
 

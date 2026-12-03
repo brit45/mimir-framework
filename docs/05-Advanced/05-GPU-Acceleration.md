@@ -279,7 +279,7 @@ optimisé. `HostFallback` et `Unsupported` restent distincts. Les tests
 `RuntimeTest.OPENCLNativeOps` et `RuntimeTest.VULKANNativeOps` comparent les
 résultats au CPU et contrôlent le backend effectivement exécuté.
 
-Voir [les kernels et validations](../04-Architecture-Internals/21-GPU-Runtimes.md#opencl-et-vulkan-kernels-de-référence-partagés).
+Voir [les kernels et validations](../04-Architecture-Internals/21-GPU-Runtimes.md#opencl-et-vulkan--kernels-de-référence-partagés).
 
 ## Primitives Primer et séquences causales
 

@@ -39,12 +39,13 @@ local means = Mimir.Layers.reducemean()
 local masks = Mimir.Layers.by_type("LowerTriangular")
 ```
 
-Ces appels inspectent uniquement des couches déjà présentes. Les architectures
-sont définies en C/C++ dans une classe dérivée de `Model`, puis sélectionnées
-par le registre et exécutées depuis les scripts. Le [contrat des architectures](../07-Devs/08-Architecture-Contract.md)
-décrit cette règle et l’alternative MPK expérimentale, encore partielle pour
-la production. L’[exemple Primer](01-Layers.md#primitives-primer) utilise cette
-définition native.
+Ces appels inspectent uniquement des couches déjà présentes. La construction
+utilise les classes natives du registre ou la composition JS `nn` pour les
+opérateurs validés par `custom_graph`. Le catalogue de `Mimir.Layers` ne
+garantit donc pas que chaque type soit utilisable dans un module JS.
+Le [contrat des architectures](../07-Devs/08-Architecture-Contract.md) précise
+ces voies et le transport MPK. L’[exemple Primer](01-Layers.md#primitives-primer)
+utilise une classe native C++.
 Les alias de construction tels que `ReLU2` se passent à `by_type("ReLU2")` ; ils
 ne créent pas une fonction `Mimir.Layers.ReLU2()`.
 

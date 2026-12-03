@@ -1,24 +1,46 @@
 #include "runtimes/fpga/FpgaRuntime.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <chrono>
 #include <cstdlib>
+#include <deque>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <sstream>
+#include <stdexcept>
 #include <system_error>
+#include <thread>
+#include <vector>
 
 #if defined(__linux__) || defined(__APPLE__)
+#include <arpa/inet.h>
 #include <cerrno>
 #include <fcntl.h>
+#include <netinet/in.h>
 #include <poll.h>
+#include <signal.h>
+#include <sys/socket.h>
 #include <termios.h>
 #include <sys/file.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #endif
 
 namespace fs = std::filesystem;
 
 namespace {
+
+constexpr uint16_t kJtagMailboxSignature = 0x4d4a;
+constexpr uint32_t kJtagResponseValid = 1U << 8U;
+constexpr uint32_t kJtagRequestReady = 1U << 9U;
+constexpr uint32_t kJtagRequestValid = 1U << 8U;
+constexpr uint32_t kJtagResponseAcknowledge = 1U << 9U;
+constexpr uint8_t kEcp5User1Instruction = 0x02;
+constexpr uint32_t kEcp5IdCode = 0x41111043;
 
 std::string readTrimmed(const fs::path& path) {
     std::ifstream stream(path);
@@ -71,6 +93,70 @@ bool writeAll(int descriptor, const uint8_t* data, size_t size, int timeout_ms) 
         else if (count < 0 && errno != EINTR) return false;
     }
     return true;
+}
+
+bool readTclPrompt(int descriptor, std::string& response, int timeout_ms) {
+    const auto deadline = std::chrono::steady_clock::now() +
+        std::chrono::milliseconds(timeout_ms);
+    std::array<char, 512> buffer{};
+    while (std::chrono::steady_clock::now() < deadline) {
+        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+            deadline - std::chrono::steady_clock::now()
+        ).count();
+        pollfd event{descriptor, POLLIN, 0};
+        const int ready = poll(&event, 1, static_cast<int>(std::max<int64_t>(1, remaining)));
+        if (ready <= 0 || (event.revents & POLLIN) == 0) return false;
+        const ssize_t count = read(descriptor, buffer.data(), buffer.size());
+        if (count <= 0) {
+            if (count < 0 && errno == EINTR) continue;
+            return false;
+        }
+        response.append(buffer.data(), static_cast<size_t>(count));
+        if (response.size() >= 2 && response.compare(response.size() - 2, 2, "> ") == 0)
+            return true;
+        if (!response.empty() && response.back() == '>') return true;
+    }
+    return false;
+}
+
+int reserveLocalPort() {
+    const int descriptor = socket(AF_INET, SOCK_STREAM, 0);
+    if (descriptor < 0) return -1;
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    address.sin_port = 0;
+    if (bind(descriptor, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) {
+        close(descriptor);
+        return -1;
+    }
+    socklen_t address_size = sizeof(address);
+    if (getsockname(descriptor, reinterpret_cast<sockaddr*>(&address), &address_size) != 0) {
+        close(descriptor);
+        return -1;
+    }
+    const int port = ntohs(address.sin_port);
+    close(descriptor);
+    return port;
+}
+
+int connectLocalPort(int port, int timeout_ms) {
+    const auto deadline = std::chrono::steady_clock::now() +
+        std::chrono::milliseconds(timeout_ms);
+    while (std::chrono::steady_clock::now() < deadline) {
+        const int descriptor = socket(AF_INET, SOCK_STREAM, 0);
+        if (descriptor >= 0) {
+            sockaddr_in address{};
+            address.sin_family = AF_INET;
+            address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            address.sin_port = htons(static_cast<uint16_t>(port));
+            if (connect(descriptor, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0)
+                return descriptor;
+            close(descriptor);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return -1;
 }
 
 bool readAll(int descriptor, uint8_t* data, size_t size, int timeout_ms) {
@@ -137,18 +223,63 @@ std::optional<FpgaDeviceInfo> FpgaRuntime::detectDevice(const std::string& sysfs
     return std::nullopt;
 }
 
+std::optional<FpgaDeviceInfo> FpgaRuntime::detectDapLink(const std::string& sysfs_root) {
+    std::error_code error;
+    fs::directory_iterator iterator(
+        sysfs_root,
+        fs::directory_options::skip_permission_denied,
+        error
+    );
+    const fs::directory_iterator end;
+    while (!error && iterator != end) {
+        const fs::path path = iterator->path();
+        if (readTrimmed(path / "idVendor") == "0d28" &&
+            readTrimmed(path / "idProduct") == "0204") {
+            const std::string serial = readTrimmed(path / "serial");
+            if (serial.rfind("0700", 0) == 0) {
+                FpgaDeviceInfo info;
+                info.sysfs_path = path.string();
+                info.serial = serial;
+                info.transport = FpgaTransport::CmsisDapJtag;
+                return info;
+            }
+        }
+        iterator.increment(error);
+    }
+    return std::nullopt;
+}
+
 bool FpgaRuntime::initialize(const RuntimeConfig& cfg) {
     shutdown();
     config_ = cfg;
     if (cfg.disabled) return false;
 
     const char* root_override = std::getenv("MIMIR_FPGA_SYSFS_ROOT");
-    device_ = detectDevice(
+    const std::string sysfs_root =
         root_override && root_override[0] != '\0'
             ? root_override
-            : "/sys/bus/usb/devices"
-    );
-    if (!device_ || !ttyAccessible(device_->tty_path)) {
+            : "/sys/bus/usb/devices";
+    const char* transport_override = std::getenv("MIMIR_FPGA_TRANSPORT");
+    const bool use_jtag = transport_override && std::string(transport_override) == "jtag";
+    if (transport_override && !use_jtag &&
+        std::string(transport_override) != "serial" &&
+        std::string(transport_override) != "auto") {
+        std::cerr << "[FPGA] unsupported transport '" << transport_override
+                  << "' (expected auto, serial, or jtag)\n";
+        return false;
+    }
+    if (use_jtag) {
+        const char* allow_jtag = std::getenv("MIMIR_FPGA_ALLOW_JTAG");
+        if (!allow_jtag || std::string(allow_jtag) != "1") {
+            std::cerr << "[FPGA] JTAG transport requires MIMIR_FPGA_ALLOW_JTAG=1\n";
+            return false;
+        }
+        device_ = detectDapLink(sysfs_root);
+    } else {
+        device_ = detectDevice(sysfs_root);
+    }
+    if (!device_ ||
+        (device_->transport == FpgaTransport::Serial && !ttyAccessible(device_->tty_path))) {
         device_.reset();
         return false;
     }
@@ -164,9 +295,18 @@ bool FpgaRuntime::initialize(const RuntimeConfig& cfg) {
 
 void FpgaRuntime::shutdown() {
 #if defined(__linux__) || defined(__APPLE__)
-    if (serial_descriptor_ >= 0) close(serial_descriptor_);
+    if (transport_descriptor_ >= 0) close(transport_descriptor_);
 #endif
-    serial_descriptor_ = -1;
+    transport_descriptor_ = -1;
+    jtag_worker_stop_.store(true);
+    if (jtag_worker_.joinable()) jtag_worker_.join();
+#if defined(__linux__) || defined(__APPLE__)
+    if (jtag_worker_descriptor_ >= 0) close(jtag_worker_descriptor_);
+    jtag_worker_descriptor_ = -1;
+    if (jtag_tcl_descriptor_ >= 0) close(jtag_tcl_descriptor_);
+    jtag_tcl_descriptor_ = -1;
+#endif
+    stopOpenOcd();
     initialized_ = false;
     device_.reset();
     capabilities_ = {};
@@ -179,33 +319,297 @@ bool FpgaRuntime::openAndHandshake() {
 #if !defined(__linux__) && !defined(__APPLE__)
     return false;
 #else
-    serial_descriptor_ = open(device_->tty_path.c_str(), O_RDWR | O_NOCTTY | O_SYNC);
-    if (serial_descriptor_ < 0) return false;
-    if (flock(serial_descriptor_, LOCK_EX | LOCK_NB) != 0) return false;
+    if (device_->transport == FpgaTransport::CmsisDapJtag) {
+        if (!openJtagTransport()) return false;
+    } else {
+        transport_descriptor_ = open(device_->tty_path.c_str(), O_RDWR | O_NOCTTY | O_SYNC);
+        if (transport_descriptor_ < 0) return false;
+        if (flock(transport_descriptor_, LOCK_EX | LOCK_NB) != 0) return false;
 
-    termios tty{};
-    if (tcgetattr(serial_descriptor_, &tty) != 0) return false;
-    cfmakeraw(&tty);
-    cfsetispeed(&tty, B115200);
-    cfsetospeed(&tty, B115200);
-    tty.c_cflag = (tty.c_cflag & ~CSIZE) | CS8;
-    tty.c_cflag |= CLOCAL | CREAD;
-    tty.c_cflag &= ~(PARENB | CSTOPB | CRTSCTS);
-    tty.c_cc[VMIN] = 0;
-    tty.c_cc[VTIME] = 0;
-    if (tcsetattr(serial_descriptor_, TCSANOW, &tty) != 0) return false;
-    tcflush(serial_descriptor_, TCIOFLUSH);
+        termios tty{};
+        if (tcgetattr(transport_descriptor_, &tty) != 0) return false;
+        cfmakeraw(&tty);
+        cfsetispeed(&tty, B115200);
+        cfsetospeed(&tty, B115200);
+        tty.c_cflag = (tty.c_cflag & ~CSIZE) | CS8;
+        tty.c_cflag |= CLOCAL | CREAD;
+        tty.c_cflag &= ~(PARENB | CSTOPB | CRTSCTS);
+        tty.c_cc[VMIN] = 0;
+        tty.c_cc[VTIME] = 0;
+        if (tcsetattr(transport_descriptor_, TCSANOW, &tty) != 0) return false;
+        tcflush(transport_descriptor_, TCIOFLUSH);
+    }
 
+    const int handshake_timeout =
+        device_->transport == FpgaTransport::CmsisDapJtag ? 5000 : 250;
     std::array<uint8_t, Mimir::FpgaProtocol::kCapabilitiesResponseSize> response{};
     return writeAll(
-               serial_descriptor_,
+               transport_descriptor_,
                Mimir::FpgaProtocol::kGetCapabilities.data(),
                Mimir::FpgaProtocol::kGetCapabilities.size(),
-               250
+               handshake_timeout
            ) &&
-        readAll(serial_descriptor_, response.data(), response.size(), 250) &&
+        readAll(transport_descriptor_, response.data(), response.size(), handshake_timeout) &&
         Mimir::FpgaProtocol::decodeCapabilities(response.data(), response.size(), capabilities_);
 #endif
+}
+
+bool FpgaRuntime::sendOpenOcdCommand(
+    const std::string& command,
+    std::string& response,
+    int timeout_ms
+) {
+#if !defined(__linux__) && !defined(__APPLE__)
+    (void)command;
+    (void)response;
+    (void)timeout_ms;
+    return false;
+#else
+    response.clear();
+    const std::string line = command + "\n";
+    if (!writeAll(
+            jtag_tcl_descriptor_,
+            reinterpret_cast<const uint8_t*>(line.data()),
+            line.size(),
+            timeout_ms
+        )) {
+        return false;
+    }
+    return readTclPrompt(jtag_tcl_descriptor_, response, timeout_ms);
+#endif
+}
+
+bool FpgaRuntime::executeJtagScan(uint32_t input, uint32_t& output, int timeout_ms) {
+#if !defined(__linux__) && !defined(__APPLE__)
+    (void)input;
+    (void)output;
+    (void)timeout_ms;
+    return false;
+#else
+    std::ostringstream command;
+    command << "drscan ecp5.tap 32 0x" << std::hex << std::setw(8)
+            << std::setfill('0') << input;
+    std::string response;
+    if (!sendOpenOcdCommand(command.str(), response, timeout_ms)) return false;
+
+    const size_t value_start = response.rfind("0x");
+    if (value_start == std::string::npos) return false;
+    try {
+        const unsigned long value = std::stoul(response.substr(value_start + 2), nullptr, 16);
+        if (value > UINT32_MAX) return false;
+        output = static_cast<uint32_t>(value);
+    } catch (const std::invalid_argument&) {
+        return false;
+    } catch (const std::out_of_range&) {
+        return false;
+    }
+    return true;
+#endif
+}
+
+bool FpgaRuntime::openJtagTransport() {
+#if !defined(__linux__) && !defined(__APPLE__)
+    return false;
+#else
+    int port = reserveLocalPort();
+    if (port < 0) {
+        std::cerr << "[FPGA] cannot reserve a local OpenOCD Tcl port\n";
+        return false;
+    }
+
+    const char* configured_openocd = std::getenv("MIMIR_FPGA_OPENOCD");
+    const std::string openocd = configured_openocd && configured_openocd[0] != '\0'
+        ? configured_openocd
+        : "openocd";
+    std::ostringstream tap_command;
+    tap_command << "jtag newtap ecp5 tap -irlen 8 -expected-id 0x"
+                << std::hex << kEcp5IdCode;
+    std::ostringstream irscan_command;
+    irscan_command << "irscan ecp5.tap 0x" << std::hex
+                   << static_cast<unsigned int>(kEcp5User1Instruction);
+    const std::vector<std::string> arguments = {
+        openocd,
+        "-f", "interface/cmsis-dap.cfg",
+        "-c", "bindto 127.0.0.1",
+        "-c", "adapter serial " + device_->serial,
+        "-c", "transport select jtag",
+        "-c", "adapter speed 100",
+        "-c", "reset_config none",
+        "-c", tap_command.str(),
+        "-c", "telnet_port disabled",
+        "-c", "gdb_port disabled",
+        "-c", "tcl_port " + std::to_string(port),
+        "-c", "init"
+    };
+
+    std::vector<char*> argument_pointers;
+    argument_pointers.reserve(arguments.size() + 1);
+    for (const std::string& argument : arguments)
+        argument_pointers.push_back(const_cast<char*>(argument.c_str()));
+    argument_pointers.push_back(nullptr);
+
+    openocd_process_ = static_cast<int>(fork());
+    if (openocd_process_ < 0) {
+        openocd_process_ = -1;
+        std::cerr << "[FPGA] cannot start OpenOCD for CMSIS-DAP JTAG\n";
+        return false;
+    }
+    if (openocd_process_ == 0) {
+        const int null_descriptor = open("/dev/null", O_WRONLY);
+        if (null_descriptor >= 0) {
+            dup2(null_descriptor, STDOUT_FILENO);
+            dup2(null_descriptor, STDERR_FILENO);
+            if (null_descriptor > STDERR_FILENO) close(null_descriptor);
+        }
+        execvp(argument_pointers[0], argument_pointers.data());
+        _exit(127);
+    }
+
+    jtag_tcl_descriptor_ = connectLocalPort(port, 5000);
+    if (jtag_tcl_descriptor_ < 0) {
+        std::cerr << "[FPGA] OpenOCD Tcl server did not start; verify the DAPLink and OpenOCD\n";
+        return false;
+    }
+    std::string response;
+    if (!readTclPrompt(jtag_tcl_descriptor_, response, 1000) ||
+        !sendOpenOcdCommand(irscan_command.str(), response, 1000)) {
+        std::cerr << "[FPGA] OpenOCD could not select the ECP5 USER1 JTAG register\n";
+        return false;
+    }
+
+    uint32_t mailbox = 0;
+    if (!executeJtagScan(0, mailbox, 1000) ||
+        static_cast<uint16_t>(mailbox >> 16U) != kJtagMailboxSignature ||
+        ((mailbox >> 10U) & 0x3fU) != 1U) {
+        std::cerr << "[FPGA] ECP5 USER1 mailbox not detected; refusing the JTAG transport\n";
+        return false;
+    }
+
+    int sockets[2] = {-1, -1};
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) != 0) {
+        std::cerr << "[FPGA] cannot create the JTAG byte-stream socket\n";
+        return false;
+    }
+    transport_descriptor_ = sockets[0];
+    jtag_worker_descriptor_ = sockets[1];
+    jtag_worker_stop_.store(false);
+    try {
+        jtag_worker_ = std::thread(&FpgaRuntime::jtagWorkerLoop, this);
+    } catch (const std::system_error& error) {
+        close(transport_descriptor_);
+        close(jtag_worker_descriptor_);
+        transport_descriptor_ = -1;
+        jtag_worker_descriptor_ = -1;
+        std::cerr << "[FPGA] cannot start JTAG transport worker: " << error.what() << '\n';
+        return false;
+    }
+    return true;
+#endif
+}
+
+void FpgaRuntime::jtagWorkerLoop() {
+#if defined(__linux__) || defined(__APPLE__)
+    std::deque<uint8_t> pending;
+    bool waiting_for_response = false;
+    bool response_seen = false;
+    auto response_deadline = std::chrono::steady_clock::now();
+    auto last_response = std::chrono::steady_clock::now();
+
+    while (!jtag_worker_stop_.load()) {
+        pollfd event{jtag_worker_descriptor_, POLLIN, 0};
+        const int wait_ms = pending.empty()
+            ? (waiting_for_response ? 2 : 25)
+            : 0;
+        const int ready = poll(&event, 1, wait_ms);
+        if (ready < 0 && errno == EINTR) continue;
+        if (ready < 0 || (ready > 0 &&
+            (event.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0)) {
+            break;
+        }
+        if (ready > 0 && (event.revents & POLLIN) != 0) {
+            std::array<uint8_t, 256> input{};
+            const ssize_t count = read(jtag_worker_descriptor_, input.data(), input.size());
+            if (count <= 0) break;
+            pending.insert(pending.end(), input.begin(), input.begin() + count);
+            if (pending.size() > 4096) {
+                std::cerr << "[FPGA] JTAG request queue exceeded its bounded capacity\n";
+                break;
+            }
+        }
+
+        if (pending.empty() && !waiting_for_response) continue;
+
+        uint32_t status = 0;
+        if (!executeJtagScan(0, status, 500) ||
+            static_cast<uint16_t>(status >> 16U) != kJtagMailboxSignature) {
+            std::cerr << "[FPGA] JTAG USER1 mailbox scan failed\n";
+            break;
+        }
+
+        if ((status & kJtagResponseValid) != 0) {
+            uint32_t acknowledged = 0;
+            if (!executeJtagScan(kJtagResponseAcknowledge, acknowledged, 500) ||
+                static_cast<uint16_t>(acknowledged >> 16U) != kJtagMailboxSignature) {
+                std::cerr << "[FPGA] JTAG response acknowledgement failed\n";
+                break;
+            }
+            const uint8_t byte = static_cast<uint8_t>(acknowledged);
+            if (!writeAll(jtag_worker_descriptor_, &byte, 1, 1000)) break;
+            response_seen = true;
+            last_response = std::chrono::steady_clock::now();
+            continue;
+        }
+
+        if (!pending.empty() && (status & kJtagRequestReady) != 0) {
+            const uint32_t request =
+                static_cast<uint32_t>(pending.front()) | kJtagRequestValid;
+            uint32_t ignored = 0;
+            if (!executeJtagScan(request, ignored, 500)) {
+                std::cerr << "[FPGA] JTAG request transfer failed\n";
+                break;
+            }
+            pending.pop_front();
+            waiting_for_response = true;
+            response_seen = false;
+            response_deadline = std::chrono::steady_clock::now() +
+                std::chrono::seconds(2);
+            continue;
+        }
+
+        const auto now = std::chrono::steady_clock::now();
+        if (waiting_for_response && pending.empty() &&
+            ((response_seen && now - last_response > std::chrono::milliseconds(50)) ||
+             now > response_deadline)) {
+            waiting_for_response = false;
+        }
+    }
+    if (jtag_worker_descriptor_ >= 0)
+        ::shutdown(jtag_worker_descriptor_, SHUT_RDWR);
+#endif
+}
+
+void FpgaRuntime::stopOpenOcd() {
+#if defined(__linux__) || defined(__APPLE__)
+    if (openocd_process_ > 0) {
+        kill(openocd_process_, SIGTERM);
+        int status = 0;
+        bool exited = false;
+        for (int attempt = 0; attempt < 100; ++attempt) {
+            const pid_t result = waitpid(openocd_process_, &status, WNOHANG);
+            if (result == openocd_process_ || (result < 0 && errno == ECHILD)) {
+                exited = true;
+                break;
+            }
+            if (result < 0 && errno != EINTR) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        if (!exited) {
+            kill(openocd_process_, SIGKILL);
+            while (waitpid(openocd_process_, &status, 0) < 0 && errno == EINTR) {}
+        }
+    }
+#endif
+    openocd_process_ = -1;
 }
 
 bool FpgaRuntime::int8DotProduct(
@@ -236,8 +640,8 @@ bool FpgaRuntime::int8DotProduct(
 
     std::array<uint8_t, 8> response{};
     std::lock_guard<std::mutex> lock(transport_mutex_);
-    if (!writeAll(serial_descriptor_, request.data(), request.size(), 500) ||
-        !readAll(serial_descriptor_, response.data(), response.size(), 500) ||
+    if (!writeAll(transport_descriptor_, request.data(), request.size(), 500) ||
+        !readAll(transport_descriptor_, response.data(), response.size(), 500) ||
         !std::equal(Mimir::FpgaProtocol::kDotResponse.begin(),
                     Mimir::FpgaProtocol::kDotResponse.end(), response.begin())) {
         return false;
@@ -273,8 +677,8 @@ bool FpgaRuntime::uploadInt8Weights(const int8_t* weights, size_t elements) {
 
     std::array<uint8_t, 4> response{};
     std::lock_guard<std::mutex> lock(transport_mutex_);
-    if (!writeAll(serial_descriptor_, request.data(), request.size(), 500) ||
-        !readAll(serial_descriptor_, response.data(), response.size(), 500) ||
+    if (!writeAll(transport_descriptor_, request.data(), request.size(), 500) ||
+        !readAll(transport_descriptor_, response.data(), response.size(), 500) ||
         !std::equal(Mimir::FpgaProtocol::kLoadWeightsResponse.begin(),
                     Mimir::FpgaProtocol::kLoadWeightsResponse.end(), response.begin())) {
         resident_weight_elements_ = 0;
@@ -310,8 +714,8 @@ bool FpgaRuntime::int8ResidentDotProduct(
 
     std::array<uint8_t, 8> response{};
     std::lock_guard<std::mutex> lock(transport_mutex_);
-    if (!writeAll(serial_descriptor_, request.data(), request.size(), 500) ||
-        !readAll(serial_descriptor_, response.data(), response.size(), 500) ||
+    if (!writeAll(transport_descriptor_, request.data(), request.size(), 500) ||
+        !readAll(transport_descriptor_, response.data(), response.size(), 500) ||
         !std::equal(Mimir::FpgaProtocol::kDotResponse.begin(),
                     Mimir::FpgaProtocol::kDotResponse.end(), response.begin())) {
         return false;
@@ -352,8 +756,8 @@ bool FpgaRuntime::uploadInt8Matrix(
 
     std::array<uint8_t, 4> response{};
     std::lock_guard<std::mutex> lock(transport_mutex_);
-    if (!writeAll(serial_descriptor_, request.data(), request.size(), 1000) ||
-        !readAll(serial_descriptor_, response.data(), response.size(), 1000) ||
+    if (!writeAll(transport_descriptor_, request.data(), request.size(), 1000) ||
+        !readAll(transport_descriptor_, response.data(), response.size(), 1000) ||
         !std::equal(Mimir::FpgaProtocol::kLoadMatrixResponse.begin(),
                     Mimir::FpgaProtocol::kLoadMatrixResponse.end(), response.begin())) {
         resident_matrix_rows_ = 0;
@@ -392,8 +796,8 @@ bool FpgaRuntime::int8MatrixVector(
 
     std::vector<uint8_t> response(5 + resident_matrix_rows_ * 4);
     std::lock_guard<std::mutex> lock(transport_mutex_);
-    if (!writeAll(serial_descriptor_, request.data(), request.size(), 1000) ||
-        !readAll(serial_descriptor_, response.data(), response.size(), 1000) ||
+    if (!writeAll(transport_descriptor_, request.data(), request.size(), 1000) ||
+        !readAll(transport_descriptor_, response.data(), response.size(), 1000) ||
         !std::equal(Mimir::FpgaProtocol::kMatrixResponse.begin(),
                     Mimir::FpgaProtocol::kMatrixResponse.end(), response.begin()) ||
         response[4] != resident_matrix_rows_) {
@@ -410,6 +814,126 @@ bool FpgaRuntime::int8MatrixVector(
         output[row] = static_cast<int32_t>(bits);
     }
     return true;
+#endif
+}
+
+bool FpgaRuntime::setRgbLed(
+    Mimir::FpgaProtocol::RgbLedColor color,
+    uint8_t lease_seconds
+) {
+    const char* allow_control = std::getenv("MIMIR_FPGA_ALLOW_RGB_LED");
+    const uint8_t code = static_cast<uint8_t>(color);
+    if (!initialized_ || !allow_control || std::string(allow_control) != "1" ||
+        (capabilities_.operations & Mimir::FpgaProtocol::BoardRgbLed) == 0 ||
+        code > 7 || (code == 0 ? lease_seconds != 0 :
+            (lease_seconds == 0 || lease_seconds > Mimir::FpgaProtocol::kRgbLedMaximumLeaseSeconds))) {
+        return false;
+    }
+#if defined(__linux__) || defined(__APPLE__)
+    const std::array<uint8_t, 6> request = {
+        Mimir::FpgaProtocol::kRgbLedCommand[0],
+        Mimir::FpgaProtocol::kRgbLedCommand[1],
+        Mimir::FpgaProtocol::kRgbLedCommand[2],
+        Mimir::FpgaProtocol::kRgbLedCommand[3],
+        code,
+        lease_seconds
+    };
+    std::array<uint8_t, 4> response{};
+    std::lock_guard<std::mutex> lock(transport_mutex_);
+    return writeAll(transport_descriptor_, request.data(), request.size(), 500) &&
+        readAll(transport_descriptor_, response.data(), response.size(), 500) &&
+        std::equal(Mimir::FpgaProtocol::kRgbLedAck.begin(),
+                   Mimir::FpgaProtocol::kRgbLedAck.end(), response.begin());
+#else
+    return false;
+#endif
+}
+
+bool FpgaRuntime::setGpioInput(uint8_t pin_index) {
+    if (!initialized_ || pin_index >= Mimir::FpgaProtocol::kBoardGpioPinCount ||
+        (capabilities_.operations & Mimir::FpgaProtocol::BoardDigitalGpio) == 0) {
+        return false;
+    }
+#if defined(__linux__) || defined(__APPLE__)
+    const std::array<uint8_t, 8> request = {
+        Mimir::FpgaProtocol::kGpioConfigureCommand[0],
+        Mimir::FpgaProtocol::kGpioConfigureCommand[1],
+        Mimir::FpgaProtocol::kGpioConfigureCommand[2],
+        Mimir::FpgaProtocol::kGpioConfigureCommand[3],
+        pin_index,
+        0,
+        0,
+        0
+    };
+    std::array<uint8_t, 4> response{};
+    std::lock_guard<std::mutex> lock(transport_mutex_);
+    return writeAll(transport_descriptor_, request.data(), request.size(), 500) &&
+        readAll(transport_descriptor_, response.data(), response.size(), 500) &&
+        std::equal(Mimir::FpgaProtocol::kGpioAck.begin(),
+                   Mimir::FpgaProtocol::kGpioAck.end(), response.begin());
+#else
+    return false;
+#endif
+}
+
+bool FpgaRuntime::writeGpio(uint8_t pin_index, bool high, uint8_t lease_seconds) {
+    const char* allow_control = std::getenv("MIMIR_FPGA_ALLOW_GPIO");
+    if (!initialized_ || pin_index >= Mimir::FpgaProtocol::kBoardGpioPinCount ||
+        !allow_control || std::string(allow_control) != "1" ||
+        (capabilities_.operations & Mimir::FpgaProtocol::BoardDigitalGpio) == 0 ||
+        lease_seconds == 0 ||
+        lease_seconds > Mimir::FpgaProtocol::kGpioMaximumLeaseSeconds) {
+        return false;
+    }
+#if defined(__linux__) || defined(__APPLE__)
+    const std::array<uint8_t, 8> request = {
+        Mimir::FpgaProtocol::kGpioConfigureCommand[0],
+        Mimir::FpgaProtocol::kGpioConfigureCommand[1],
+        Mimir::FpgaProtocol::kGpioConfigureCommand[2],
+        Mimir::FpgaProtocol::kGpioConfigureCommand[3],
+        pin_index,
+        1,
+        static_cast<uint8_t>(high ? 1 : 0),
+        lease_seconds
+    };
+    std::array<uint8_t, 4> response{};
+    std::lock_guard<std::mutex> lock(transport_mutex_);
+    return writeAll(transport_descriptor_, request.data(), request.size(), 500) &&
+        readAll(transport_descriptor_, response.data(), response.size(), 500) &&
+        std::equal(Mimir::FpgaProtocol::kGpioAck.begin(),
+                   Mimir::FpgaProtocol::kGpioAck.end(), response.begin());
+#else
+    return false;
+#endif
+}
+
+bool FpgaRuntime::readGpio(uint8_t pin_index, bool& high) {
+    if (!initialized_ || pin_index >= Mimir::FpgaProtocol::kBoardGpioPinCount ||
+        (capabilities_.operations & Mimir::FpgaProtocol::BoardDigitalGpio) == 0) {
+        return false;
+    }
+#if defined(__linux__) || defined(__APPLE__)
+    const std::array<uint8_t, 5> request = {
+        Mimir::FpgaProtocol::kGpioReadCommand[0],
+        Mimir::FpgaProtocol::kGpioReadCommand[1],
+        Mimir::FpgaProtocol::kGpioReadCommand[2],
+        Mimir::FpgaProtocol::kGpioReadCommand[3],
+        pin_index
+    };
+    std::array<uint8_t, 5> response{};
+    std::lock_guard<std::mutex> lock(transport_mutex_);
+    if (!writeAll(transport_descriptor_, request.data(), request.size(), 500) ||
+        !readAll(transport_descriptor_, response.data(), response.size(), 500) ||
+        !std::equal(Mimir::FpgaProtocol::kGpioReadResponse.begin(),
+                    Mimir::FpgaProtocol::kGpioReadResponse.end(), response.begin()) ||
+        response[4] > 1) {
+        return false;
+    }
+    high = response[4] == 1;
+    return true;
+#else
+    (void)high;
+    return false;
 #endif
 }
 
@@ -467,13 +991,13 @@ bool FpgaRuntime::transferBlock(uint8_t mode,const uint8_t* input,size_t size,st
     request.insert(request.end(),input,input+size);
     std::lock_guard<std::mutex> lock(transport_mutex_);
     std::array<uint8_t,7> header{};
-    if(!writeAll(serial_descriptor_,request.data(),request.size(),1000) ||
-        !readAll(serial_descriptor_,header.data(),header.size(),1000) ||
+    if(!writeAll(transport_descriptor_,request.data(),request.size(),1000) ||
+        !readAll(transport_descriptor_,header.data(),header.size(),1000) ||
         !std::equal(header.begin(),header.begin()+4,"XRES")) return false;
     const size_t length=header[5]+(size_t(header[6])<<8);
     if(length>512) return false;
     std::vector<uint8_t> response(length+4);
-    if(!readAll(serial_descriptor_,response.data(),response.size(),1000)) return false;
+    if(!readAll(transport_descriptor_,response.data(),response.size(),1000)) return false;
     const size_t expected=(mode==1 || mode==3)?size/2:(mode==2 || mode==4)?size*2:size;
     if(header[4]!=mode || length!=expected || readLe32(response.data()+length)!=fpgaCrc(response.data(),length)) return false;
     output.assign(response.begin(),response.begin()+length);
@@ -488,8 +1012,8 @@ bool FpgaRuntime::beginCheckpoint(uint8_t operation) {
     const std::array<uint8_t,5> request={'@','B','E','G',operation};
     std::array<uint8_t,4> response{};
     std::lock_guard<std::mutex> lock(transport_mutex_);
-    return writeAll(serial_descriptor_,request.data(),request.size(),1000) &&
-        readAll(serial_descriptor_,response.data(),response.size(),1000) &&
+    return writeAll(transport_descriptor_,request.data(),request.size(),1000) &&
+        readAll(transport_descriptor_,response.data(),response.size(),1000) &&
         std::equal(response.begin(),response.end(),"CACK");
 #else
     (void)operation;return false;
@@ -501,8 +1025,8 @@ bool FpgaRuntime::endCheckpoint(uint8_t& operation,uint64_t& bytes,uint32_t& crc
     const std::array<uint8_t,4> request={'@','E','N','D'};
     std::array<uint8_t,17> response{};
     std::lock_guard<std::mutex> lock(transport_mutex_);
-    if(!writeAll(serial_descriptor_,request.data(),request.size(),1000) ||
-        !readAll(serial_descriptor_,response.data(),response.size(),1000) ||
+    if(!writeAll(transport_descriptor_,request.data(),request.size(),1000) ||
+        !readAll(transport_descriptor_,response.data(),response.size(),1000) ||
         !std::equal(response.begin(),response.begin()+4,"CRES")) return false;
     operation=response[4]; bytes=0;
     for(int i=0;i<8;++i) bytes|=uint64_t(response[5+i])<<(i*8);

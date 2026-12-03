@@ -16,11 +16,12 @@ La navigation principale utilise les groupes suivants :
 3. Concepts d'architecture
 4. Les bases
 5. Modèles
-6. Référence de l'API Lua
+6. API et bridges
 7. Runtimes et matériel
 8. Aller plus loin
 9. Développement et extension
-10. Tutoriels
+10. Doctypes C/C++
+11. Tutoriels
 
 Une page appartient à un domaine principal. Les liens vers les autres domaines
 sont placés dans le texte ou dans « Étapes suivantes », sans recopier tout
@@ -153,12 +154,19 @@ externe ou un backend matériel particulier.
 
 ## Conventions Mímir
 
-Une architecture DL est définie en C/C++ par une classe dérivée de `Model`.
-Les exemples Lua/JSON doivent sélectionner et piloter une architecture du
-registre, pas empiler ses couches. MPK est l’alternative expérimentale : tout
-tutoriel MPK indique qu’elle n’est pas entièrement exploitable en production.
-Les API de construction bas niveau utilisées par des tests ou l’importeur MPK
-ne doivent pas être présentées comme une troisième voie d’architecture.
+Une architecture enregistrée est définie en C/C++ par une classe dérivée de
+`Model`. Les parcours Lua/JSON décrivent sa configuration et son exécution.
+Les parcours JavaScript peuvent composer la topologie avec `nn.Module` ou
+`nn.Sequential`, puis expliquer sa validation et son exécution natives.
+
+MPK décrit l’architecture ; les checkpoints conservent les poids et les états
+de reprise pris en charge. Chaque page distingue ces artefacts et indique
+les limites d’opérateurs applicables. Les API bas niveau de manipulation de
+couches sont documentées avec leur rôle d’import, de test ou de construction.
+
+Les prototypes C/C++ sont centralisés dans les
+[Doctypes](09-Doctypes/00-INDEX.md). Une page de guide renvoie à cette référence
+plutôt que de recopier une liste de classes ou leurs signatures complètes.
 
 Voir le [contrat des architectures](07-Devs/08-Architecture-Contract.md).
 

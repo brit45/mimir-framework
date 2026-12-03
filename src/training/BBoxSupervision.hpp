@@ -151,14 +151,41 @@ inline Weights makeWeights(const nlohmann::json* annotation, int width, int heig
         coverage.reserve(static_cast<size_t>(std::max(0,x1-x0))*static_cast<size_t>(std::max(0,y1-y0)));
         double total_coverage=0.0;
         constexpr int samples_per_axis=8;
-        for(int y=y0;y<y1;++y)for(int x=x0;x<x1;++x) {
-            int inside=0;
-            for(int sy=0;sy<samples_per_axis;++sy)for(int sx=0;sx<samples_per_axis;++sx) {
-                const double px=(x+(sx+0.5)/samples_per_axis)/width;
-                const double py=(y+(sy+0.5)/samples_per_axis)/height;
-                inside+=contains(polygon,px,py);
+        // Exact same 8x8 sample lattice as contains(), but intersect each polygon
+        // edge once per sub-row instead of testing every edge at every sample.
+        const int span=x1-x0;
+        std::vector<uint8_t> hits(static_cast<size_t>(std::max(0,span))*std::max(0,y1-y0),0);
+        std::vector<double> crossings;crossings.reserve(polygon.size());
+        auto first_sample=[&](double crossing) {
+            int lo=x0*samples_per_axis,hi=x1*samples_per_axis;
+            while(lo<hi) {
+                const int mid=lo+(hi-lo)/2;
+                const double px=(mid/samples_per_axis+((mid%samples_per_axis)+0.5)/samples_per_axis)/width;
+                if(px<crossing)lo=mid+1;else hi=mid;
             }
-            const double fraction=double(inside)/(samples_per_axis*samples_per_axis);
+            return lo;
+        };
+        for(int y=y0;y<y1;++y)for(int sy=0;sy<samples_per_axis;++sy) {
+            const double py=(y+(sy+0.5)/samples_per_axis)/height;
+            crossings.clear();
+            for(size_t i=0,j=polygon.size()-1;i<polygon.size();j=i++) {
+                const auto& a=polygon[i];const auto& b=polygon[j];
+                if((a[1]>py)!=(b[1]>py))
+                    crossings.push_back((b[0]-a[0])*(py-a[1])/(b[1]-a[1])+a[0]);
+            }
+            std::sort(crossings.begin(),crossings.end());
+            for(size_t i=0;i+1<crossings.size();i+=2) {
+                const int begin=first_sample(crossings[i]),end=first_sample(crossings[i+1]);
+                for(int sample=begin;sample<end;) {
+                    const int x=sample/samples_per_axis;
+                    const int next=std::min(end,(x+1)*samples_per_axis);
+                    hits[static_cast<size_t>(y-y0)*span+x-x0]+=static_cast<uint8_t>(next-sample);
+                    sample=next;
+                }
+            }
+        }
+        for(int y=y0;y<y1;++y)for(int x=x0;x<x1;++x) {
+            const double fraction=double(hits[static_cast<size_t>(y-y0)*span+x-x0])/(samples_per_axis*samples_per_axis);
             if(fraction>0)coverage.emplace_back(size_t(y)*width+x,fraction);
             total_coverage+=fraction;
         }

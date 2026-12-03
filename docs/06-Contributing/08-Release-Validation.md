@@ -7,16 +7,33 @@ Le [changelog](../../CHANGELOG.md) détaille ces surfaces.
 
 ## Reproduire les vérifications des workflows
 
-Le workflow `.github/workflows/unit-tests.yml` compile Linux, Windows natif
-(MSVC) et effectue une compilation croisée Windows depuis Linux. Les profils
+Les jobs Linux de tests, de compilation croisée Windows et de publication wiki
+utilisent explicitement `ubuntu-26.04`. Ce choix suit la
+[migration de `ubuntu-latest`](https://github.com/actions/runner-images/issues/14748)
+et évite un changement implicite de version lors d'une prochaine migration.
+Python 3.12 est installé avec `actions/setup-python` dans ces trois jobs ;
+Node.js 22 et .NET 10 restent sélectionnés explicitement dans le job Linux.
+La version de Rust reste celle du canal `stable`.
+
+La validation des fichiers de workflow en local ne prouve pas l'exécution sur
+l'image hébergée : les installations apt/vcpkg, la compilation et les tests sur
+Ubuntu 26.04 seront confirmés par la prochaine exécution GitHub Actions.
+
+Le contrôle statique peut être reproduit avec `actionlint`. Le fichier
+`.github/actionlint.yaml` déclare le label officiel `ubuntu-26.04`, absent de la
+liste intégrée d'actionlint 1.7.12. Cette déclaration étend uniquement le linter
+et ne transforme pas les jobs en runners auto-hébergés.
+
+Le workflow `.github/workflows/unit-tests.yml` compile Linux et effectue une
+compilation croisée Windows (MinGW) depuis Linux. Les profils
 Linux utilisent `./config.sh` pour installer les dépendances et préparer CMake. Les tests Windows sont compilés mais ne sont pas
 exécutés sous Linux. Les runtimes CUDA/ROCm et les interfaces desktop ne sont
 pas activés par ces deux profils ; leur validation reste distincte.
 
 ### Linux Release
 
-Installer CMake, Ninja, G++, Lua 5.3, LZ4, Node.js 22, .NET 10, `dotnet-script`,
-Rust et `rust-script`, comme indiqué dans le workflow. Les bridges externes
+Installer CMake, Ninja, G++, Lua 5.3, LZ4, Node.js 22, le SDK .NET 10 et
+Rust (`rustc`), comme indiqué dans le workflow. Les bridges externes
 nécessitent leurs exécutables dans `PATH`. Dans ce profil Ubuntu, `config.sh`
 utilise apt/sudo ; il détecte aussi d'autres gestionnaires sur les plateformes
 prises en charge. `--skip-system-deps` est réservé aux environnements où
@@ -73,7 +90,7 @@ Installer MinGW-w64 et les dépendances `lua` et `lz4` du triplet vcpkg
 ./config.sh --gui NONE --non-interactive --build-dir build_ci_windows \
   --generator Ninja --enable MIMIR_ENABLE_TESTS \
   --disable ENABLE_SCRIPTING_JS --disable ENABLE_SCRIPTING_RUST \
-  --enable ENABLE_SCRIPTING_CSHARP \
+  --disable ENABLE_SCRIPTING_CSHARP \
   --disable ENABLE_VULKAN --disable ENABLE_OPENCL --disable ENABLE_FFMPEG \
   --cmake-arg -DCMAKE_SYSTEM_NAME=Windows \
   --cmake-arg -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc \
@@ -259,3 +276,15 @@ comparent les chemins comme objets `filesystem`. La fixture de masquage emploie
 une cible asymétrique afin de ne pas dépendre du générateur aléatoire de la
 bibliothèque standard. La fixture de calibration mesure un délai actif borné ;
 elle ne dépend plus de la granularité de `sleep_for` sous Windows.
+
+### Téléchargement Lua pour la compilation croisée
+
+Le job MinGW prépare un overlay du port Lua via
+`scripts/ci/prepare_vcpkg_lua_mirror.py`. L'archive est cherchée d'abord sur le
+[miroir officiel PUC-Rio](https://www.lua.org/mirrors.html), puis sur lua.org.
+Le SHA-512, la version, les patches et les fichiers CMake du port vcpkg restent
+identiques. Le helper refuse une déclaration de téléchargement inattendue ou
+sans hash explicite. Il ne désactive ni TLS ni la vérification d'intégrité.
+Cela traite l'échec de téléchargement `curl 35 / SSL connect error` observé
+dans le job `linux-cross-windows`, avant le démarrage de la compilation native.
+La réussite complète du job reste à vérifier sur le runner GitHub.

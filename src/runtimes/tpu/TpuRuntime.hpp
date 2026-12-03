@@ -43,6 +43,9 @@ public:
     const std::string& lastError() const { return last_error_; }
     const std::string& deviceDescription() const { return device_; }
 private:
+    struct ArrayView { const float* data; size_t size; };
+    bool exchangeViews(nlohmann::json, const std::vector<ArrayView>&,
+                       nlohmann::json&, std::vector<std::vector<float>>&);
     bool exchange(nlohmann::json, const std::vector<const std::vector<float>*>&,
                   nlohmann::json&, std::vector<std::vector<float>>&);
     bool forward(const std::vector<const std::vector<float>*>&,

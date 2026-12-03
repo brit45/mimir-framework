@@ -2,10 +2,10 @@
 
 Ce tutoriel décrit le chemin réellement utilisé par `basic_mlp` : définir une
 classe dérivée de `Model`, construire son graphe, convertir sa configuration
-JSON et l'enregistrer dans `ModelArchitectures`. Le graphe DL est défini
-exclusivement en C/C++ dans cette classe dérivée ; Lua et JSON configurent et
-pilotent le modèle. L'autre voie, MPK, reste expérimentale et n'est pas encore
-entièrement exploitable en production. Voir le
+JSON et l'enregistrer dans `ModelArchitectures`. Dans cette voie native, la
+classe C++ définit le graphe ; Lua et JSON configurent et pilotent le modèle.
+Le [tutoriel JavaScript](18-Tuto-Architecture-JavaScript.md) décrit le prototypage
+avec `nn.Module`, et MPK conserve une architecture séparément de ses poids. Voir le
 [contrat des architectures](../07-Devs/08-Architecture-Contract.md).
 
 > **Prérequis**

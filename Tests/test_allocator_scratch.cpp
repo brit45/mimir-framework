@@ -2,6 +2,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <iostream>
+#include <limits>
 static void require(bool value) { if(!value)throw std::runtime_error("scratch allocator regression"); }
 int main() {
     auto& guard=MemoryGuard::instance();guard.reset();guard.setLimit(1u<<20);
@@ -47,5 +48,42 @@ int main() {
         catch(const std::runtime_error&){rejected=true;}
         require(rejected&&guard.getCurrentBytes()==0);
     }
+    // Clearing a mutable tensor view must not lose its reservation ownership.
+    {
+        RuntimeAllocator allocator(guard,1);
+        {
+            auto tensor=allocator.allocate_tensor({4},"float32","cleared");
+            tensor.data().clear();
+            require(guard.getCurrentBytes()==16);
+        }
+        require(guard.getCurrentBytes()==0);
+        auto tensor=allocator.allocate_tensor({4},"float32","cleared before move");
+        tensor.data().clear();
+        tensor=allocator.allocate_tensor({2},"float32","replacement");
+        require(guard.getCurrentBytes()==8);
+    }
+    require(guard.getCurrentBytes()==0);
+    {
+        RuntimeAllocator allocator(guard,1);
+        for(const auto& shape:std::vector<std::vector<int>>{{-1},{2,-3},{2147483647,2147483647,2147483647}}) {
+            bool rejected=false;
+            try { auto tensor=allocator.allocate_tensor(shape); }
+            catch(const std::invalid_argument&) { rejected=true; }
+            catch(const std::overflow_error&) { rejected=true; }
+            require(rejected && guard.getCurrentBytes()==0);
+        }
+        bool rejected=false;
+        try { TensorDescriptor desc({2147483647,2147483647,2},"float32"); }
+        catch(const std::overflow_error&) { rejected=true; }
+        require(rejected && guard.getCurrentBytes()==0);
+        auto empty=allocator.allocate_tensor({2147483647,2147483647,0});
+        require(empty.size()==0 && guard.getCurrentBytes()==0);
+        auto live=allocator.allocate_buffer(16);
+        rejected=false;
+        try { auto oversized=allocator.allocate_buffer(std::numeric_limits<size_t>::max()); }
+        catch(const std::runtime_error&) { rejected=true; }
+        require(rejected && guard.getCurrentBytes()==16);
+    }
+    require(guard.getCurrentBytes()==0);
     std::cout<<"ALLOCATOR_SCRATCH_OK\n";
 }

@@ -1,0 +1,955 @@
+[
+  {
+    "id": "latitude_fait",
+    "category": "knowledge",
+    "prompt": "La latitude mesure la position par rapport à",
+    "choices": [
+      " l’équateur.",
+      " le méridien de Greenwich."
+    ],
+    "answer": 0,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "La latitude et la longitude",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 0,
+        "bytes": 514,
+        "split": "train",
+        "sha256": "71b361da0101e5e2c61795a21cae8077dbabc77819f30482db9b6067ce96338d",
+        "indexed_bytes_sha256": "17c7eb7efa18a48194969b49aee6c3ad3170492d1550836fd3d1a6e25790fda1"
+      }
+    ],
+    "relation_id": "latitude",
+    "rationale": "Une latitude nulle désigne l’équateur ; elle ne détermine pas la longitude."
+  },
+  {
+    "id": "latitude_reformulation",
+    "category": "reformulation",
+    "prompt": "Une latitude de zéro degré situe un lieu sur",
+    "choices": [
+      " l’équateur.",
+      " le pôle Nord."
+    ],
+    "answer": 0,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "La latitude et la longitude",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 0,
+        "bytes": 514,
+        "split": "train",
+        "sha256": "71b361da0101e5e2c61795a21cae8077dbabc77819f30482db9b6067ce96338d",
+        "indexed_bytes_sha256": "17c7eb7efa18a48194969b49aee6c3ad3170492d1550836fd3d1a6e25790fda1"
+      }
+    ],
+    "relation_id": "latitude",
+    "rationale": "Une latitude nulle désigne l’équateur ; elle ne détermine pas la longitude."
+  },
+  {
+    "id": "carte_fait",
+    "category": "knowledge",
+    "prompt": "À l’échelle 1:100000, un centimètre sur la carte représente",
+    "choices": [
+      " cent kilomètres.",
+      " un kilomètre."
+    ],
+    "answer": 1,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "Lire une carte",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 514,
+        "bytes": 512,
+        "split": "train",
+        "sha256": "5c4279952dc906cf517b42c14c7b7f0a6f6d05de65af162cf1de5f54c70b4a6b",
+        "indexed_bytes_sha256": "303ceb5db601fc9ed80d914933868832a9f4972e9f51d51613d6bc749606fe07"
+      }
+    ],
+    "relation_id": "carte",
+    "rationale": "Un centimètre représente cent mille centimètres, soit un kilomètre."
+  },
+  {
+    "id": "carte_reformulation",
+    "category": "reformulation",
+    "prompt": "Sur le terrain, un kilomètre correspond à un centimètre sur une carte à l’échelle",
+    "choices": [
+      " 1:1000.",
+      " 1:100000."
+    ],
+    "answer": 1,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "Lire une carte",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 514,
+        "bytes": 512,
+        "split": "train",
+        "sha256": "5c4279952dc906cf517b42c14c7b7f0a6f6d05de65af162cf1de5f54c70b4a6b",
+        "indexed_bytes_sha256": "303ceb5db601fc9ed80d914933868832a9f4972e9f51d51613d6bc749606fe07"
+      }
+    ],
+    "relation_id": "carte",
+    "rationale": "Un centimètre représente cent mille centimètres, soit un kilomètre."
+  },
+  {
+    "id": "desert_fait",
+    "category": "knowledge",
+    "prompt": "Un désert se caractérise avant tout par",
+    "choices": [
+      " la rareté des précipitations.",
+      " une chaleur toujours élevée."
+    ],
+    "answer": 0,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "Les déserts",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 3591,
+        "bytes": 514,
+        "split": "train",
+        "sha256": "613528667945250d4d0b63df0b1cc6fc7de86fcb0f2b6a715616d074b2307f5a",
+        "indexed_bytes_sha256": "ece4e46468472df071db4f2c45bc5e193e77cd5742a9d765d8a2b600748f58fb"
+      }
+    ],
+    "relation_id": "desert",
+    "rationale": "La rareté des précipitations définit le désert, y compris froid."
+  },
+  {
+    "id": "desert_reformulation",
+    "category": "reformulation",
+    "prompt": "Une région est désertique lorsque ses précipitations sont",
+    "choices": [
+      " rares.",
+      " abondantes."
+    ],
+    "answer": 0,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "Les déserts",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 3591,
+        "bytes": 514,
+        "split": "train",
+        "sha256": "613528667945250d4d0b63df0b1cc6fc7de86fcb0f2b6a715616d074b2307f5a",
+        "indexed_bytes_sha256": "ece4e46468472df071db4f2c45bc5e193e77cd5742a9d765d8a2b600748f58fb"
+      }
+    ],
+    "relation_id": "desert",
+    "rationale": "La rareté des précipitations définit le désert, y compris froid."
+  },
+  {
+    "id": "densite_fait",
+    "category": "knowledge",
+    "prompt": "La densité de population est le nombre d’habitants rapporté à",
+    "choices": [
+      " la température du territoire.",
+      " la surface du territoire."
+    ],
+    "answer": 1,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "La densité de population",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 7201,
+        "bytes": 551,
+        "split": "train",
+        "sha256": "e9e5b3107ff1aee76dcccbcd8897294a4894fd729dcbdfa745f0b06fc5790418",
+        "indexed_bytes_sha256": "e7d2f32d31c96d4b415c74f920dad9ca67c95eff80a225a1bdc0d608466cee76"
+      }
+    ],
+    "relation_id": "densite",
+    "rationale": "La densité rapporte les habitants à la surface."
+  },
+  {
+    "id": "densite_reformulation",
+    "category": "reformulation",
+    "prompt": "Pour obtenir une densité de population, on divise le nombre d’habitants par",
+    "choices": [
+      " le nombre de routes.",
+      " la surface."
+    ],
+    "answer": 1,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "La densité de population",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 7201,
+        "bytes": 551,
+        "split": "train",
+        "sha256": "e9e5b3107ff1aee76dcccbcd8897294a4894fd729dcbdfa745f0b06fc5790418",
+        "indexed_bytes_sha256": "e7d2f32d31c96d4b415c74f920dad9ca67c95eff80a225a1bdc0d608466cee76"
+      }
+    ],
+    "relation_id": "densite",
+    "rationale": "La densité rapporte les habitants à la surface."
+  },
+  {
+    "id": "climat_fait",
+    "category": "knowledge",
+    "prompt": "Les conditions atmosphériques observées sur de longues périodes décrivent",
+    "choices": [
+      " le climat.",
+      " la météo d’un seul jour."
+    ],
+    "answer": 0,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "Les climats et la météo",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 3065,
+        "bytes": 526,
+        "split": "train",
+        "sha256": "d3ea1b01ce0212c0518acaa3e1be4bc0a05152b5422393adcd4254d19f4840c7",
+        "indexed_bytes_sha256": "719d431df6bfb3a4770c64b1370300282fc1ede43e7f0118b59154f995b1ce94"
+      }
+    ],
+    "relation_id": "climat",
+    "rationale": "Climat : longues périodes ; météo : état local à un moment donné."
+  },
+  {
+    "id": "climat_reformulation",
+    "category": "reformulation",
+    "prompt": "Les variations du temps étudiées sur plusieurs décennies caractérisent",
+    "choices": [
+      " le climat.",
+      " une averse isolée."
+    ],
+    "answer": 0,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "Les climats et la météo",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 3065,
+        "bytes": 526,
+        "split": "train",
+        "sha256": "d3ea1b01ce0212c0518acaa3e1be4bc0a05152b5422393adcd4254d19f4840c7",
+        "indexed_bytes_sha256": "719d431df6bfb3a4770c64b1370300282fc1ede43e7f0118b59154f995b1ce94"
+      }
+    ],
+    "relation_id": "climat",
+    "rationale": "Climat : longues périodes ; météo : état local à un moment donné."
+  },
+  {
+    "id": "iles_fait",
+    "category": "knowledge",
+    "prompt": "Un ensemble d’îles forme",
+    "choices": [
+      " un continent.",
+      " un archipel."
+    ],
+    "answer": 1,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "Les îles et les archipels",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 5655,
+        "bytes": 499,
+        "split": "train",
+        "sha256": "eb30fdb00b3c315af28859d96181fd6158b834bc20368169c9ecdd7d4ee65a81",
+        "indexed_bytes_sha256": "cb0c5047dbd5e287945e038d3fa66bed36022a11461ef384818db84af26b3a5d"
+      }
+    ],
+    "relation_id": "iles",
+    "rationale": "Un archipel est un ensemble d’îles."
+  },
+  {
+    "id": "iles_reformulation",
+    "category": "reformulation",
+    "prompt": "Plusieurs îles constituant un ensemble géographique forment",
+    "choices": [
+      " un bassin versant.",
+      " un archipel."
+    ],
+    "answer": 1,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "Les îles et les archipels",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 5655,
+        "bytes": 499,
+        "split": "train",
+        "sha256": "eb30fdb00b3c315af28859d96181fd6158b834bc20368169c9ecdd7d4ee65a81",
+        "indexed_bytes_sha256": "cb0c5047dbd5e287945e038d3fa66bed36022a11461ef384818db84af26b3a5d"
+      }
+    ],
+    "relation_id": "iles",
+    "rationale": "Un archipel est un ensemble d’îles."
+  },
+  {
+    "id": "fleuves_fait",
+    "category": "knowledge",
+    "prompt": "Le point où deux cours d’eau se rejoignent est",
+    "choices": [
+      " une confluence.",
+      " une ligne de partage des eaux."
+    ],
+    "answer": 0,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "Les fleuves et leurs bassins",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 1551,
+        "bytes": 503,
+        "split": "train",
+        "sha256": "4855a1ac777358d78c5d6a61676713c109944432f8c2d8b075427980c9d154fa",
+        "indexed_bytes_sha256": "642a2342b9e08be93e95baf2cb4a1a11fd28b1359e87130597cf170355e64a5b"
+      }
+    ],
+    "relation_id": "fleuves",
+    "rationale": "Les affluents rejoignent un cours d’eau à une confluence."
+  },
+  {
+    "id": "fleuves_reformulation",
+    "category": "reformulation",
+    "prompt": "La rencontre d’un affluent avec un autre cours d’eau s’appelle",
+    "choices": [
+      " une confluence.",
+      " une frontière politique."
+    ],
+    "answer": 0,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "Les fleuves et leurs bassins",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 1551,
+        "bytes": 503,
+        "split": "train",
+        "sha256": "4855a1ac777358d78c5d6a61676713c109944432f8c2d8b075427980c9d154fa",
+        "indexed_bytes_sha256": "642a2342b9e08be93e95baf2cb4a1a11fd28b1359e87130597cf170355e64a5b"
+      }
+    ],
+    "relation_id": "fleuves",
+    "rationale": "Les affluents rejoignent un cours d’eau à une confluence."
+  },
+  {
+    "id": "continents_fait",
+    "category": "knowledge",
+    "prompt": "L’Europe et l’Asie appartiennent à la masse continentale appelée",
+    "choices": [
+      " Océanie.",
+      " Eurasie."
+    ],
+    "answer": 1,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "Les continents et les océans",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 1026,
+        "bytes": 525,
+        "split": "train",
+        "sha256": "2fe9d63e125f085920a4371b498c3f58732e338e2515aa7a0833dc839c7073eb",
+        "indexed_bytes_sha256": "5ac4b42cd5b4f93fb956d5f62efefa6e607f79bd4c6ed86687046dcac0ae82d1"
+      }
+    ],
+    "relation_id": "continents",
+    "rationale": "L’Europe et l’Asie appartiennent à l’Eurasie."
+  },
+  {
+    "id": "continents_reformulation",
+    "category": "reformulation",
+    "prompt": "La masse de terres qui réunit l’Asie et l’Europe porte le nom de",
+    "choices": [
+      " Océanie.",
+      " Eurasie."
+    ],
+    "answer": 1,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "Les continents et les océans",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 1026,
+        "bytes": 525,
+        "split": "train",
+        "sha256": "2fe9d63e125f085920a4371b498c3f58732e338e2515aa7a0833dc839c7073eb",
+        "indexed_bytes_sha256": "5ac4b42cd5b4f93fb956d5f62efefa6e607f79bd4c6ed86687046dcac0ae82d1"
+      }
+    ],
+    "relation_id": "continents",
+    "rationale": "L’Europe et l’Asie appartiennent à l’Eurasie."
+  },
+  {
+    "id": "algebre_fait",
+    "category": "knowledge",
+    "prompt": "L’algèbre linéaire étudie notamment",
+    "choices": [
+      " les espaces vectoriels.",
+      " les classifications animales."
+    ],
+    "answer": 0,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "Algèbre linéaire",
+        "file": "train/fr-00001.txt",
+        "offset": 7117,
+        "bytes": 12433,
+        "split": "train",
+        "sha256": "0c2e0a61c68f837bb1b74c8c42708aacc6c97387e53769bee33dbb3479c91b66",
+        "indexed_bytes_sha256": "1308ee949519fed058b5fd4e71f96d9e01294bf63a074d9dd85678203b000158"
+      }
+    ],
+    "relation_id": "algebre",
+    "rationale": "Le début du document définit le domaine par les espaces vectoriels et transformations linéaires."
+  },
+  {
+    "id": "algebre_reformulation",
+    "category": "reformulation",
+    "prompt": "La branche des mathématiques qui étudie les espaces vectoriels est",
+    "choices": [
+      " l’algèbre linéaire.",
+      " la géologie."
+    ],
+    "answer": 0,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "Algèbre linéaire",
+        "file": "train/fr-00001.txt",
+        "offset": 7117,
+        "bytes": 12433,
+        "split": "train",
+        "sha256": "0c2e0a61c68f837bb1b74c8c42708aacc6c97387e53769bee33dbb3479c91b66",
+        "indexed_bytes_sha256": "1308ee949519fed058b5fd4e71f96d9e01294bf63a074d9dd85678203b000158"
+      }
+    ],
+    "relation_id": "algebre",
+    "rationale": "Le début du document définit le domaine par les espaces vectoriels et transformations linéaires."
+  },
+  {
+    "id": "addition_fait",
+    "category": "knowledge",
+    "prompt": "En langage C, l’opérateur + entre deux nombres effectue",
+    "choices": [
+      " une multiplication.",
+      " une addition."
+    ],
+    "answer": 1,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "Documentation avancée — C — docs/c-language/addition-plus.md — partie 1",
+        "file": "complements/programmation-avancee/train-001.txt",
+        "offset": 655,
+        "bytes": 1482,
+        "split": "train",
+        "sha256": "37046630fd7faac04696afc453cd1054e0de908aec80ef036a10e52f033bd963",
+        "indexed_bytes_sha256": "806690b80381d8c78d6d8504208ed196628d7ceb4f4142fc36990c1e4a379797"
+      }
+    ],
+    "relation_id": "addition",
+    "rationale": "La documentation décrit + comme l’addition des deux opérandes."
+  },
+  {
+    "id": "addition_reformulation",
+    "category": "reformulation",
+    "prompt": "En C, pour calculer la somme de deux nombres, on utilise",
+    "choices": [
+      " l’opérateur *.",
+      " l’opérateur +."
+    ],
+    "answer": 1,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "Documentation avancée — C — docs/c-language/addition-plus.md — partie 1",
+        "file": "complements/programmation-avancee/train-001.txt",
+        "offset": 655,
+        "bytes": 1482,
+        "split": "train",
+        "sha256": "37046630fd7faac04696afc453cd1054e0de908aec80ef036a10e52f033bd963",
+        "indexed_bytes_sha256": "806690b80381d8c78d6d8504208ed196628d7ceb4f4142fc36990c1e4a379797"
+      }
+    ],
+    "relation_id": "addition",
+    "rationale": "La documentation décrit + comme l’addition des deux opérandes."
+  },
+  {
+    "id": "desert_froid",
+    "category": "concept",
+    "prompt": "Un désert reçoit peu de précipitations. La région N est froide et très sèche. Selon ce critère, N est",
+    "choices": [
+      " un désert.",
+      " une région nécessairement humide."
+    ],
+    "answer": 0,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "Les déserts",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 3591,
+        "bytes": 514,
+        "split": "train",
+        "sha256": "613528667945250d4d0b63df0b1cc6fc7de86fcb0f2b6a715616d074b2307f5a",
+        "indexed_bytes_sha256": "ece4e46468472df071db4f2c45bc5e193e77cd5742a9d765d8a2b600748f58fb"
+      }
+    ],
+    "rationale": "Application à un exemple inédit ; la règle est fournie dans l’énoncé."
+  },
+  {
+    "id": "densite_surfaces",
+    "category": "concept",
+    "prompt": "La densité vaut habitants divisés par surface. A et B ont autant d’habitants, mais A est deux fois plus grand. La densité est plus élevée dans",
+    "choices": [
+      " A.",
+      " B."
+    ],
+    "answer": 1,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "La densité de population",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 7201,
+        "bytes": 551,
+        "split": "train",
+        "sha256": "e9e5b3107ff1aee76dcccbcd8897294a4894fd729dcbdfa745f0b06fc5790418",
+        "indexed_bytes_sha256": "e7d2f32d31c96d4b415c74f920dad9ca67c95eff80a225a1bdc0d608466cee76"
+      }
+    ],
+    "rationale": "Application à un exemple inédit ; la règle est fournie dans l’énoncé."
+  },
+  {
+    "id": "carte_symbole",
+    "category": "concept",
+    "prompt": "La légende associe un trait bleu à une rivière. Un trait bleu traverse le village sur cette carte. Il représente",
+    "choices": [
+      " une rivière.",
+      " une route."
+    ],
+    "answer": 0,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "Lire une carte",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 514,
+        "bytes": 512,
+        "split": "train",
+        "sha256": "5c4279952dc906cf517b42c14c7b7f0a6f6d05de65af162cf1de5f54c70b4a6b",
+        "indexed_bytes_sha256": "303ceb5db601fc9ed80d914933868832a9f4972e9f51d51613d6bc749606fe07"
+      }
+    ],
+    "rationale": "Application à un exemple inédit ; la règle est fournie dans l’énoncé."
+  },
+  {
+    "id": "climat_observation",
+    "category": "concept",
+    "prompt": "La météo décrit un moment ; le climat, de longues périodes. « Il pleut ce matin » décrit",
+    "choices": [
+      " le climat à long terme.",
+      " la météo."
+    ],
+    "answer": 1,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "Les climats et la météo",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 3065,
+        "bytes": 526,
+        "split": "train",
+        "sha256": "d3ea1b01ce0212c0518acaa3e1be4bc0a05152b5422393adcd4254d19f4840c7",
+        "indexed_bytes_sha256": "719d431df6bfb3a4770c64b1370300282fc1ede43e7f0118b59154f995b1ce94"
+      }
+    ],
+    "rationale": "Application à un exemple inédit ; la règle est fournie dans l’énoncé."
+  },
+  {
+    "id": "archipel_application",
+    "category": "concept",
+    "prompt": "Un archipel est un ensemble d’îles. Les terres A, B et C sont trois îles voisines. Ensemble, elles forment",
+    "choices": [
+      " un archipel.",
+      " une seule île."
+    ],
+    "answer": 0,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "Les îles et les archipels",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 5655,
+        "bytes": 499,
+        "split": "train",
+        "sha256": "eb30fdb00b3c315af28859d96181fd6158b834bc20368169c9ecdd7d4ee65a81",
+        "indexed_bytes_sha256": "cb0c5047dbd5e287945e038d3fa66bed36022a11461ef384818db84af26b3a5d"
+      }
+    ],
+    "rationale": "Application à un exemple inédit ; la règle est fournie dans l’énoncé."
+  },
+  {
+    "id": "latitude_application",
+    "category": "concept",
+    "prompt": "Une latitude nulle situe un lieu sur l’équateur. Le lieu L a une latitude nulle. L est sur",
+    "choices": [
+      " le pôle Sud.",
+      " l’équateur."
+    ],
+    "answer": 1,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "La latitude et la longitude",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 0,
+        "bytes": 514,
+        "split": "train",
+        "sha256": "71b361da0101e5e2c61795a21cae8077dbabc77819f30482db9b6067ce96338d",
+        "indexed_bytes_sha256": "17c7eb7efa18a48194969b49aee6c3ad3170492d1550836fd3d1a6e25790fda1"
+      }
+    ],
+    "rationale": "Application à un exemple inédit ; la règle est fournie dans l’énoncé."
+  },
+  {
+    "id": "vecteur_application",
+    "category": "concept",
+    "prompt": "Un vecteur peut représenter un déplacement. Un mobile va deux mètres vers l’est. Pour représenter ce déplacement, on peut employer",
+    "choices": [
+      " un vecteur.",
+      " une classification animale."
+    ],
+    "answer": 0,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "Algèbre linéaire",
+        "file": "train/fr-00001.txt",
+        "offset": 7117,
+        "bytes": 12433,
+        "split": "train",
+        "sha256": "0c2e0a61c68f837bb1b74c8c42708aacc6c97387e53769bee33dbb3479c91b66",
+        "indexed_bytes_sha256": "1308ee949519fed058b5fd4e71f96d9e01294bf63a074d9dd85678203b000158"
+      }
+    ],
+    "rationale": "Application à un exemple inédit ; la règle est fournie dans l’énoncé."
+  },
+  {
+    "id": "addition_application",
+    "category": "concept",
+    "prompt": "En C, + additionne deux nombres. Avec a = 4 et b = 3, a + b vaut",
+    "choices": [
+      " 12.",
+      " 7."
+    ],
+    "answer": 1,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "Documentation avancée — C — docs/c-language/addition-plus.md — partie 1",
+        "file": "complements/programmation-avancee/train-001.txt",
+        "offset": 655,
+        "bytes": 1482,
+        "split": "train",
+        "sha256": "37046630fd7faac04696afc453cd1054e0de908aec80ef036a10e52f033bd963",
+        "indexed_bytes_sha256": "806690b80381d8c78d6d8504208ed196628d7ceb4f4142fc36990c1e4a379797"
+      }
+    ],
+    "rationale": "Application à un exemple inédit ; la règle est fournie dans l’énoncé."
+  },
+  {
+    "id": "carte_double",
+    "category": "generalization",
+    "prompt": "Une carte représente 1 km par centimètre. Deux villages sont séparés de 3 cm sur la carte. Leur distance réelle est",
+    "choices": [
+      " 3 km.",
+      " 300 km."
+    ],
+    "answer": 0,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "Lire une carte",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 514,
+        "bytes": 512,
+        "split": "train",
+        "sha256": "5c4279952dc906cf517b42c14c7b7f0a6f6d05de65af162cf1de5f54c70b4a6b",
+        "indexed_bytes_sha256": "303ceb5db601fc9ed80d914933868832a9f4972e9f51d51613d6bc749606fe07"
+      }
+    ],
+    "rationale": "Petit transfert avec prémisses explicites ; ce test ne prouve pas une connaissance hors contexte."
+  },
+  {
+    "id": "densite_calcul",
+    "category": "generalization",
+    "prompt": "La densité vaut habitants divisés par km². Une île de 4 km² compte 120 habitants. Sa densité est",
+    "choices": [
+      " 480 habitants par km².",
+      " 30 habitants par km²."
+    ],
+    "answer": 1,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "La densité de population",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 7201,
+        "bytes": 551,
+        "split": "train",
+        "sha256": "e9e5b3107ff1aee76dcccbcd8897294a4894fd729dcbdfa745f0b06fc5790418",
+        "indexed_bytes_sha256": "e7d2f32d31c96d4b415c74f920dad9ca67c95eff80a225a1bdc0d608466cee76"
+      },
+      {
+        "title": "Les îles et les archipels",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 5655,
+        "bytes": 499,
+        "split": "train",
+        "sha256": "eb30fdb00b3c315af28859d96181fd6158b834bc20368169c9ecdd7d4ee65a81",
+        "indexed_bytes_sha256": "cb0c5047dbd5e287945e038d3fa66bed36022a11461ef384818db84af26b3a5d"
+      }
+    ],
+    "rationale": "Petit transfert avec prémisses explicites ; ce test ne prouve pas une connaissance hors contexte."
+  },
+  {
+    "id": "densite_changement",
+    "category": "generalization",
+    "prompt": "La densité vaut habitants divisés par surface. La population double et la surface double aussi. La densité",
+    "choices": [
+      " reste identique.",
+      " double."
+    ],
+    "answer": 0,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "La densité de population",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 7201,
+        "bytes": 551,
+        "split": "train",
+        "sha256": "e9e5b3107ff1aee76dcccbcd8897294a4894fd729dcbdfa745f0b06fc5790418",
+        "indexed_bytes_sha256": "e7d2f32d31c96d4b415c74f920dad9ca67c95eff80a225a1bdc0d608466cee76"
+      }
+    ],
+    "rationale": "Petit transfert avec prémisses explicites ; ce test ne prouve pas une connaissance hors contexte."
+  },
+  {
+    "id": "bassin_transitif",
+    "category": "generalization",
+    "prompt": "L’eau de A coule vers B, puis de B vers C. Une pollution peut être transportée avec l’eau. Depuis A, elle peut atteindre",
+    "choices": [
+      " aucun lieu en aval.",
+      " C."
+    ],
+    "answer": 1,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "Les fleuves et leurs bassins",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 1551,
+        "bytes": 503,
+        "split": "train",
+        "sha256": "4855a1ac777358d78c5d6a61676713c109944432f8c2d8b075427980c9d154fa",
+        "indexed_bytes_sha256": "642a2342b9e08be93e95baf2cb4a1a11fd28b1359e87130597cf170355e64a5b"
+      }
+    ],
+    "rationale": "Petit transfert avec prémisses explicites ; ce test ne prouve pas une connaissance hors contexte."
+  },
+  {
+    "id": "carte_inverse",
+    "category": "generalization",
+    "prompt": "Une carte représente 2 km par centimètre. Deux lieux distants de 8 km sont séparés sur la carte de",
+    "choices": [
+      " 4 cm.",
+      " 16 cm."
+    ],
+    "answer": 0,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "Lire une carte",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 514,
+        "bytes": 512,
+        "split": "train",
+        "sha256": "5c4279952dc906cf517b42c14c7b7f0a6f6d05de65af162cf1de5f54c70b4a6b",
+        "indexed_bytes_sha256": "303ceb5db601fc9ed80d914933868832a9f4972e9f51d51613d6bc749606fe07"
+      }
+    ],
+    "rationale": "Petit transfert avec prémisses explicites ; ce test ne prouve pas une connaissance hors contexte."
+  },
+  {
+    "id": "climat_limite",
+    "category": "generalization",
+    "prompt": "Le climat résume de longues périodes. Une journée froide ne suffit pas pour décrire trente ans. Déduire ce climat de cette seule journée est",
+    "choices": [
+      " suffisant.",
+      " insuffisant."
+    ],
+    "answer": 1,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "Les climats et la météo",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 3065,
+        "bytes": 526,
+        "split": "train",
+        "sha256": "d3ea1b01ce0212c0518acaa3e1be4bc0a05152b5422393adcd4254d19f4840c7",
+        "indexed_bytes_sha256": "719d431df6bfb3a4770c64b1370300282fc1ede43e7f0118b59154f995b1ce94"
+      }
+    ],
+    "rationale": "Petit transfert avec prémisses explicites ; ce test ne prouve pas une connaissance hors contexte."
+  },
+  {
+    "id": "addition_transfert",
+    "category": "generalization",
+    "prompt": "En C, + additionne et * multiplie. Avec a = 2 et b = 5, (a + b) * 2 vaut",
+    "choices": [
+      " 14.",
+      " 20."
+    ],
+    "answer": 0,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "Documentation avancée — C — docs/c-language/addition-plus.md — partie 1",
+        "file": "complements/programmation-avancee/train-001.txt",
+        "offset": 655,
+        "bytes": 1482,
+        "split": "train",
+        "sha256": "37046630fd7faac04696afc453cd1054e0de908aec80ef036a10e52f033bd963",
+        "indexed_bytes_sha256": "806690b80381d8c78d6d8504208ed196628d7ceb4f4142fc36990c1e4a379797"
+      }
+    ],
+    "rationale": "Petit transfert avec prémisses explicites ; ce test ne prouve pas une connaissance hors contexte."
+  },
+  {
+    "id": "latitude_inconnue",
+    "category": "generalization",
+    "prompt": "La latitude indique le nord ou le sud ; la longitude, l’est ou l’ouest. Deux lieux ont la même latitude. Leur longitude est",
+    "choices": [
+      " nécessairement identique.",
+      " indéterminée par cette seule information."
+    ],
+    "answer": 1,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "La latitude et la longitude",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 0,
+        "bytes": 514,
+        "split": "train",
+        "sha256": "71b361da0101e5e2c61795a21cae8077dbabc77819f30482db9b6067ce96338d",
+        "indexed_bytes_sha256": "17c7eb7efa18a48194969b49aee6c3ad3170492d1550836fd3d1a6e25790fda1"
+      }
+    ],
+    "rationale": "Petit transfert avec prémisses explicites ; ce test ne prouve pas une connaissance hors contexte."
+  },
+  {
+    "id": "iles_extrait",
+    "category": "memorization",
+    "prompt": "Une île est une terre entourée d'eau ; un archipel est",
+    "choices": [
+      " un ensemble d'îles.",
+      " une étendue de glace."
+    ],
+    "answer": 0,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "Les îles et les archipels",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 5655,
+        "bytes": 499,
+        "split": "train",
+        "sha256": "eb30fdb00b3c315af28859d96181fd6158b834bc20368169c9ecdd7d4ee65a81",
+        "indexed_bytes_sha256": "cb0c5047dbd5e287945e038d3fa66bed36022a11461ef384818db84af26b3a5d"
+      }
+    ],
+    "relation_id": "iles",
+    "rationale": "Préférence pour la continuation exacte d’un passage du split train ; ne prouve pas que le passage a déjà été vu."
+  },
+  {
+    "id": "continents_extrait",
+    "category": "memorization",
+    "prompt": "L'Europe et l'Asie appartiennent à la même masse continentale,",
+    "choices": [
+      " l’Océanie.",
+      " l'Eurasie."
+    ],
+    "answer": 1,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "Les continents et les océans",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 1026,
+        "bytes": 525,
+        "split": "train",
+        "sha256": "2fe9d63e125f085920a4371b498c3f58732e338e2515aa7a0833dc839c7073eb",
+        "indexed_bytes_sha256": "5ac4b42cd5b4f93fb956d5f62efefa6e607f79bd4c6ed86687046dcac0ae82d1"
+      }
+    ],
+    "relation_id": "continents",
+    "rationale": "Préférence pour la continuation exacte d’un passage du split train ; ne prouve pas que le passage a déjà été vu."
+  },
+  {
+    "id": "climat_extrait",
+    "category": "memorization",
+    "prompt": "La météo décrit l'état de l'atmosphère à un endroit et à",
+    "choices": [
+      " un moment donnés.",
+      " une époque antique."
+    ],
+    "answer": 0,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "Les climats et la météo",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 3065,
+        "bytes": 526,
+        "split": "train",
+        "sha256": "d3ea1b01ce0212c0518acaa3e1be4bc0a05152b5422393adcd4254d19f4840c7",
+        "indexed_bytes_sha256": "719d431df6bfb3a4770c64b1370300282fc1ede43e7f0118b59154f995b1ce94"
+      }
+    ],
+    "relation_id": "climat",
+    "rationale": "Préférence pour la continuation exacte d’un passage du split train ; ne prouve pas que le passage a déjà été vu."
+  },
+  {
+    "id": "latitude_extrait",
+    "category": "memorization",
+    "prompt": "Un lieu de latitude nulle se trouve sur",
+    "choices": [
+      " le pôle Nord",
+      " l'équateur"
+    ],
+    "answer": 1,
+    "suite_version": "pretraining-fr-2026-11-17-v1",
+    "sources": [
+      {
+        "title": "La latitude et la longitude",
+        "file": "complements/connaissances-fr/train.txt",
+        "offset": 0,
+        "bytes": 514,
+        "split": "train",
+        "sha256": "71b361da0101e5e2c61795a21cae8077dbabc77819f30482db9b6067ce96338d",
+        "indexed_bytes_sha256": "17c7eb7efa18a48194969b49aee6c3ad3170492d1550836fd3d1a6e25790fda1"
+      }
+    ],
+    "relation_id": "latitude",
+    "rationale": "Préférence pour la continuation exacte d’un passage du split train ; ne prouve pas que le passage a déjà été vu."
+  }
+]

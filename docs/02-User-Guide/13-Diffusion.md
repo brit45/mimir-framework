@@ -54,7 +54,7 @@ Astuce: commence par un VAE conv petit et valide le save/load avant d’attaquer
 
 ## Lumen : régler la génération avant de lancer
 
-`scripts/inferences/lumen_text2img.lua` utilise un checkpoint Lumen natif et son
+`scripts/inferences/lumen_text2img_generate.lua` utilise un checkpoint Lumen natif et son
 VAEConv entraîné. Il vérifie la géométrie et la calibration VAE enregistrées, et
 charge le tokenizer du checkpoint par défaut. Avec une interface Viz utilisable,
 il attend une action **Générer** après édition du prompt, de la seed, du nombre
@@ -65,7 +65,7 @@ Exemple à adapter à un checkpoint existant (ce chemin d’exemple n’est pas 
 fixture de test fournie avec le dépôt) :
 
 ```bash
-./run_mimir.sh --lua scripts/inferences/lumen_text2img.lua -- \
+./run_mimir.sh --lua scripts/inferences/lumen_text2img_generate.lua -- \
   --checkpoint checkpoint/lumen --prompt "un paysage" \
   --seed 1337 --steps 30 --guidance 5 --out outputs/lumen.ppm
 ```

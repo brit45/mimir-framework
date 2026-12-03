@@ -11,6 +11,11 @@ Comprendre le fonctionnement interne exact des composants runtime.
 
 Cette page documente la classe C++ `Model` : ce qu’elle stocke, quelles méthodes font quoi, et comment ça correspond à l’API Lua.
 
+La section [Doctypes C/C++](../09-Doctypes/00-INDEX.md) explique la notation des
+prototypes, les types de retour et les durées de vie. Son
+[catalogue complet](../09-Doctypes/catalogue/index.md) couvre aussi les classes
+internes, les structures imbriquées et les autres composants du projet.
+
 Source de vérité :
 
 - Déclaration : `src/Model.hpp`
@@ -20,15 +25,15 @@ Source de vérité :
 
 ## Sur cette page
 
-- [Vue rapide (Lua → C++)](#vue-rapide-lua-c)
+- [Vue rapide (Lua → C++)](#vue-rapide-lua--c)
 - [Les grandes responsabilités de Model](#les-grandes-responsabilités-de-model)
 - [API C++ principale (méthodes clés)](#api-c-principale-méthodes-clés)
 - [Créer un modèle via le framework (héritage de Model)](#créer-un-modèle-via-le-framework-héritage-de-model)
 - [AMP et entraînement distribué](#amp-et-entraînement-distribué)
 - [Construire un graphe manuellement avec push()](#construire-un-graphe-manuellement-avec-push)
-- [Routing (wiring) : inputs / output](#routing-wiring-inputs-output)
+- [Routing (wiring) : inputs / output](#routing-wiring--inputs--output)
 - [Paramétrer les paramètres internes des layers (C++)](#paramétrer-les-paramètres-internes-des-layers-c)
-- [Exemple (C++) — squelette minimal](#exemple-c-squelette-minimal)
+- [Exemple (C++) — squelette minimal](#exemple-c--squelette-minimal)
 - [Points d’attention](#points-dattention)
 - [Étapes suivantes](#étapes-suivantes)
 
@@ -107,8 +112,10 @@ Deux modes d’instanciation de cette même classe sont possibles :
 - **Approche B** : instancier directement la classe dérivée et appeler sa routine
   de construction, par exemple `buildFromConfig`.
 
-Ces deux modes ne changent pas le langage de définition du graphe. Les scripts
-et JSON pilotent les instances. MPK est l’autre voie de description, encore
+Ces deux modes utilisent une classe native. Les scripts et JSON pilotent ses
+instances. JavaScript permet aussi de composer une topologie avec `nn.Module` ;
+`ScriptedGraphModel` valide et construit le graphe natif. MPK transporte
+la description d’architecture, encore
 expérimentale et pas entièrement exploitable en production ; voir le
 [contrat des architectures](../07-Devs/08-Architecture-Contract.md).
 

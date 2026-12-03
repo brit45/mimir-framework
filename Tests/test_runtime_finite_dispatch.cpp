@@ -46,6 +46,24 @@ int main() {
                         check(!reference(data,count));check(!allFiniteDispatched(data,count));data[index]=saved;
                     }
                 }
+            check(Mimir::RuntimeChecks::allFiniteSumDispatched(nullptr,nullptr,0));
+            check(!Mimir::RuntimeChecks::allFiniteSumDispatched(nullptr,nullptr,1));
+            for(size_t count:{1u,7u,31u,32u,33u,65u,257u}) {
+                std::vector<float> a(count+2,.5f),b(count+2,-.25f);
+                auto verify=[&] {
+                    bool expected=true;
+                    for(size_t i=0;i<count;++i){const float sum=a[i+1]+b[i+1];expected&=std::isfinite(sum);}
+                    check(Mimir::RuntimeChecks::allFiniteSumDispatched(a.data()+1,b.data()+1,count)==expected);
+                };
+                verify();
+                for(size_t i=0;i<count;++i) {
+                    a[i+1]=std::numeric_limits<float>::max();b[i+1]=a[i+1];verify();
+                    b[i+1]=-a[i+1];verify();
+                    a[i+1]=std::numeric_limits<float>::quiet_NaN();verify();
+                    a[i+1]=std::numeric_limits<float>::denorm_min();b[i+1]=-a[i+1];verify();
+                    a[i+1]=.5f;b[i+1]=-.25f;
+                }
+            }
             // Independent std::isfinite classification across every exponent,
             // both signs and normal/subnormal/NaN mantissa boundaries.
             std::vector<float> data(65,.5f);size_t index=0;

@@ -7,11 +7,17 @@ on:
 
 jobs:
   linux:
-    runs-on: ubuntu-latest
+    # Explicit image: actions/runner-images#14748 migrates ubuntu-latest to 26.04.
+    runs-on: ubuntu-26.04
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -36,7 +42,6 @@ jobs:
       - name: Install runtime bridge dependencies
         run: |
           set -euo pipefail
-          dotnet tool install -g dotnet-script
           echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
@@ -73,11 +78,16 @@ jobs:
             build/CTestTestfile.cmake
 
   linux-cross-windows:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
 
       - name: Read project version
         id: version
@@ -103,17 +113,23 @@ jobs:
           "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
           echo "VCPKG_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
 
+      - name: Prepare verified Lua download mirror
+        run: |
+          python3 scripts/ci/prepare_vcpkg_lua_mirror.py \
+            --vcpkg-root "$VCPKG_ROOT" --overlay "$RUNNER_TEMP/mimir-vcpkg-overlays"
+
       - name: Install Windows target dependencies (vcpkg)
         run: |
-          "$VCPKG_ROOT/vcpkg" install lua lz4 --triplet x64-mingw-dynamic
+          "$VCPKG_ROOT/vcpkg" install lua lz4 sqlite3 --triplet x64-mingw-dynamic \
+            --overlay-ports="$RUNNER_TEMP/mimir-vcpkg-overlays"
 
-      # The synchronous JS/Rust transport is POSIX-only; Lua/C# remain compiled.
+      # External synchronous bridges are POSIX-only; Lua remains compiled.
       - name: Configure (CMake explicit cross build)
         run: |
           ./config.sh --gui NONE --non-interactive --build-dir build_win_cross_tests \
             --generator Ninja --enable MIMIR_ENABLE_TESTS \
             --disable ENABLE_SCRIPTING_JS --disable ENABLE_SCRIPTING_RUST \
-            --enable ENABLE_SCRIPTING_CSHARP \
+            --disable ENABLE_SCRIPTING_CSHARP \
             --disable ENABLE_VULKAN --disable ENABLE_OPENCL --disable ENABLE_FFMPEG \
             --cmake-arg -DCMAKE_SYSTEM_NAME=Windows \
             --cmake-arg -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc \

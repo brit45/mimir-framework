@@ -58,18 +58,15 @@ def rounded(x):
 
 
 def gelu(x):
-    return .5*x*(1+jnp.tanh(math.sqrt(2/math.pi)*(x+.044715*x*x*x)))
+    # Saturated tails are exact in F32. Bound the polynomial before AD so
+    # an inactive branch cannot form zero times an overflowing derivative.
+    bounded=jnp.where(jnp.abs(x)>10.,0.,x)
+    value=.5*bounded*(1+jnp.tanh(math.sqrt(2/math.pi)*(bounded+.044715*bounded**3)))
+    return jnp.where(x>10.,x,jnp.where(x < -10.,0.,value))
 
 
-@jax.custom_jvp
 def protected_divisor(x):
     return jnp.where(jnp.abs(x)<1e-8, jnp.where(x>=0, 1e-8, -1e-8), x)
-
-
-@protected_divisor.defjvp
-def divisor_jvp(primals, tangents):
-    # CPU differentiates using the protected divisor, even inside the clamp.
-    return protected_divisor(primals[0]), tangents[0]
 
 
 def activation(x, kind, param=0.01):
@@ -129,6 +126,7 @@ def norm_affine(y, w, l, dim, channel_axis=-1, beta=True, partial=False):
 
 def normalize(x, w, l, training):
     t=l["type"];eps=l["eps"]
+    if eps<0 or not math.isfinite(eps):raise ValueError("invalid normalization epsilon")
     if t in ("LayerNorm","RMSNorm"):
         d=l["in_features"]
         if t=="RMSNorm" and d<=0:
@@ -155,12 +153,12 @@ def normalize(x, w, l, training):
     c=l["in_channels"] or (3 if t=="InstanceNorm2d" else 64)
     h,width=spatial(l,x.size,c)
     groups=c if t=="InstanceNorm2d" else l["num_groups"]
-    a=x.reshape((groups,-1));z=a-jnp.mean(a,axis=1,keepdims=True)
-    y=(z*lax.rsqrt(jnp.mean(z*z,axis=1,keepdims=True)+eps)).reshape((c,h,width))
+    a=x.reshape((-1,groups,c//groups*h*width));z=a-jnp.mean(a,axis=-1,keepdims=True)
+    y=(z*lax.rsqrt(jnp.mean(z*z,axis=-1,keepdims=True)+eps)).reshape((-1,c,h,width))
     # InstanceNorm's CPU forward always reads beta when affine is true.
     cfg=dict(l)
     if t=="InstanceNorm2d":cfg["use_bias"]=True
-    return norm_affine(y,w,cfg,c,0).ravel()
+    return norm_affine(y,w,cfg,c,1).ravel()
 
 
 def convolution(x,w,l):
@@ -174,17 +172,17 @@ def convolution(x,w,l):
             tuple((p,p) for p in g["padding"]),rhs_dilation=tuple(g["dilation"]),
             dimension_numbers=dims,feature_group_count=groups,precision=lax.Precision.HIGHEST)
     elif t=="Conv1d":
-        ci=l["in_channels"] or 1;co=l["out_channels"] or 1;k=l["kernel_h"] or 3
-        s=l["stride_h"] if l["stride_h"]>0 else 1;p=max(0,l["pad_h"])
+        ci=l["in_channels"] or 1;co=l["out_channels"] or 1;k=l["kh"]
+        s=l["sh"] if l["stride_h"]>0 else 1;p=max(0,l["ph"])
         count=co*ci*k
         y=lax.conv_general_dilated(x.reshape((1,ci,-1)),w[:count].reshape((co,ci,k)),(s,),((p,p),),dimension_numbers=("NCH","OIH","NCH"),precision=lax.Precision.HIGHEST)
     else:
         depth=t=="DepthwiseConv2d"
         ci=l["in_channels"] or (3 if depth else 1);co=ci if depth else l["out_channels"] or 1
         h,width=spatial(l,x.size,ci,infer=not depth,default=0 if not depth else 32)
-        k=l["kernel_h"] or (3 if depth else l["kh"])
-        s=(l["stride_h"] or 1) if depth else l["sh"]
-        p=max(0,l["pad_h"]) if depth else l["ph"]
+        k=l["kh"]
+        s=(l["sh"] if l["stride_h"]>0 else 1) if depth else l["sh"]
+        p=max(0,l["ph"]) if depth else l["ph"]
         count=co*(1 if depth else ci)*k*k
         a=x.reshape((1,ci,h,width));kernel=w[:count].reshape((co,1 if depth else ci,k,k))
         if t=="ConvTranspose2d":
@@ -207,12 +205,12 @@ def pooling(x,l):
     one=t.endswith("1d");avg=t.startswith("Avg")
     c=l["in_channels"] or (1 if one or not avg else 64)
     if one:
-        h=1;width=x.size//c;kh=1;kw=l["kernel_h"] or 2
-        sh=1;sw=l["stride_h"] if l["stride_h"]>0 else kw;ph=0;pw=max(0,l["pad_h"])
+        h=1;width=x.size//c;kh=1;kw=l["kernel_h"] or l.get("kernel_size",0) or 2
+        sh=1;sw=l["sh"] if l["stride_h"]>0 else kw;ph=0;pw=max(0,l["ph"])
     else:
         h,width=spatial(l,x.size,c,default=32 if avg else 1)
-        kh=l["kh"];kw=l["kw"] if avg else kh
-        sh=l["sh"];sw=l["sw"] if avg else sh;ph=l["ph"];pw=l["pw"] if avg else ph
+        kh=l["kh"];kw=l["kw"]
+        sh=l["sh"];sw=l["sw"];ph=l["ph"];pw=l["pw"]
     oh=(h+2*ph-kh)//sh+1;ow=(width+2*pw-kw)//sw+1
     if min(oh,ow,sh,sw)<=0:raise ValueError("invalid pooling shape")
     # Explicit gather ensures max ties choose the first valid element, as CPU.
@@ -276,7 +274,7 @@ def attention(xs,w,l):
         q,k,v=jnp.split(qkv,3,axis=1);ow=w[a:b].reshape((d,d))
     q=q.reshape((-1,heads,hd)).transpose((1,0,2));k=k.reshape((-1,heads,hd)).transpose((1,0,2));v=v.reshape((-1,heads,hd)).transpose((1,0,2))
     score=(q@k.transpose((0,2,1)))/math.sqrt(hd)
-    if l["causal"]:score=jnp.where(jnp.arange(k.shape[1])[None,:]>jnp.arange(q.shape[1])[:,None],-1e9,score)
+    if l["causal"]:score=jnp.where(jnp.arange(k.shape[1])[None,:]>jnp.arange(q.shape[1])[:,None],-jnp.inf,score)
     a=(jax.nn.softmax(score,axis=-1)@v).transpose((1,0,2)).reshape((-1,d))
     # CPU output projection uses row-major [in,out].
     return (a@ow+bias).ravel()
@@ -298,14 +296,10 @@ def recurrent(x,w,l):
             cn=jax.nn.sigmoid(fg)*cp+jax.nn.sigmoid(ig)*jnp.tanh(gg)
             hn=jax.nn.sigmoid(og)*jnp.tanh(cn);return (hn,cn,rprev),hn
         r=jax.nn.sigmoid(xi[:h]+hh[:h]);zg=jax.nn.sigmoid(xi[h:2*h]+hh[h:2*h])
-        # Mirror the CPU forward's ordered reset updates (including previous
-        # time step values above the current hidden index).
-        def hidden(k,carry):
-            reset,ns=carry;reset=reset.at[k].set(r[k])
-            sn=xi[2*h+k]+wh[2*h+k]@(reset*hp)+bh[2*h+k]
-            return reset,ns.at[k].set(jnp.tanh(sn))
-        reset,ns=lax.fori_loop(0,h,hidden,(rprev,z))
-        hn=(1-zg)*ns+zg*hp;return (hn,cp,reset),hn
+        # Compute every reset gate from the complete previous state before
+        # applying the candidate recurrent matrix (reset-before formulation).
+        ns=jnp.tanh(xi[2*h:]+wh[2*h:]@(r*hp)+bh[2*h:])
+        hn=(1-zg)*ns+zg*hp;return (hn,cp,r),hn
     return lax.scan(step,(z,z,z),x.reshape((n,i)))[1].ravel()
 
 
@@ -439,91 +433,38 @@ def forward(xs,w,l,training,noise,fused=False):
     return (y,)
 
 
-def bias_gradient(gw,l):
+def bias_gradient(gw,l,input_size=0):
     """Mirror CPU's separate grad_bias view; packed biases stay in gw too."""
     t=l["type"]
+    if t=="InstanceNorm2d" and l["affine"]:
+        d=l["in_channels"] or 3
+        return gw[d:2*d] if gw.size>=2*d else jnp.empty((0,),jnp.float32)
+    if t in ("SelfAttention","MultiHeadAttention","CrossAttention"):
+        d=l["embed_dim"] or (l["head_dim"]*(l["num_heads"] or 1) if t=="CrossAttention" else input_size)
+        main=2*d*d+2*(l["in_features"] or d)*d if t=="CrossAttention" else 4*d*d
+        start=main+3*d if t!="CrossAttention" and gw.size>=main+4*d else main
+        return gw[start:start+d] if d and gw.size>=start+d else jnp.empty((0,),jnp.float32)
     if not l["use_bias"]:return jnp.empty((0,),jnp.float32)
-    if t=="Linear":d=l["out_features"]
-    elif t=="Bilinear":d=l["embed_dim"] or l["target_shape"][0]
-    elif t in ("Conv1d","Conv2d","Conv3d","Conv4d","ConvTranspose2d"):d=l["out_channels"] or 1
-    elif t=="DepthwiseConv2d":d=l["in_channels"] or 3
-    elif t in ("LayerNorm","RMSNorm"):d=l["in_features"]
-    elif t in ("GroupNorm","InstanceNorm2d"):d=l["in_channels"]
+    if t in ("LayerNorm","GroupNorm","InstanceNorm2d") and not l["affine"]:return jnp.empty((0,),jnp.float32)
+    if t=="Linear":
+        d=l["out_features"];start=(l["in_features"] or input_size)*d
+    elif t=="Bilinear":
+        d=l["embed_dim"] or l["target_shape"][0];start=l["in_features"]*l["out_features"]*d
+    elif t in ("Conv3d","Conv4d"):
+        d=l["out_channels"];start=d*(l["in_channels"]//l["groups"])*math.prod(l["conv_nd"]["kernel"])
+    elif t in ("Conv1d","Conv2d","ConvTranspose2d"):
+        d=l["out_channels"] or 1;start=d*(l["in_channels"] or 1)*l["kh"]**(1 if t=="Conv1d" else 2)
+    elif t=="DepthwiseConv2d":
+        d=l["in_channels"] or 3;start=d*l["kh"]**2
+    elif t=="LayerNorm":d=l["in_features"] or input_size;start=d
+    elif t=="GroupNorm":d=l["in_channels"] or 64;start=d
+    elif t=="InstanceNorm2d":d=l["in_channels"] or 3;start=d
     else:return jnp.empty((0,),jnp.float32)
-    return gw[-d:] if d and gw.size>=d else jnp.empty((0,),jnp.float32)
-
-
-def gru_backward(x,w,go,l):
-    # CPU backward reconstructs GRU state with a scalar reset for each row,
-    # then uses the vector-reset adjoint. Preserve both conventions verbatim.
-    h=l["out_features"];i=l["in_features"];t=l["seq_len"];a=3*h*i;b=a+3*h*h
-    wi=w[:a].reshape((3*h,i));wh=w[a:b].reshape((3*h,h))
-    bi=w[b:b+3*h] if l["use_bias"] else jnp.zeros((3*h,),jnp.float32)
-    bh=w[b+3*h:b+6*h] if l["use_bias"] else jnp.zeros((3*h,),jnp.float32)
-    zero=jnp.zeros((h,),jnp.float32)
-    def step(hp,xt):
-        xi=wi@xt+bi;hh=wh@hp+bh
-        r=jax.nn.sigmoid(xi[:h]+hh[:h]);z=jax.nn.sigmoid(xi[h:2*h]+hh[h:2*h])
-        n=jnp.tanh(xi[2*h:]+r*(wh[2*h:]@hp)+bh[2*h:])
-        hn=(1-z)*n+z*hp
-        return hn,(hp,r,z,n,xt)
-    _,states=lax.scan(step,zero,x.reshape((t,i)))
-    def reverse(carry,item):
-        dhnext,gwi,gwh,gbi=carry
-        hp,r,z,n,xt,g=item
-        dh=g+dhnext;dn=dh*(1-z)*(1-n*n);dz=dh*(hp-n)*z*(1-z)
-        drh=wh[2*h:].T@dn;dr=drh*hp*r*(1-r)
-        da=jnp.concatenate((dr,dz,dn))
-        dhp=dh*z+drh*r+wh[:h].T@dr+wh[h:2*h].T@dz
-        dw=jnp.concatenate((jnp.outer(dr,hp),jnp.outer(dz,hp),jnp.outer(dn,r*hp)),axis=0)
-        return (dhp,gwi+jnp.outer(da,xt),gwh+dw,gbi+da),da@wi
-    init=(zero,jnp.zeros_like(wi),jnp.zeros_like(wh),jnp.zeros((3*h,),jnp.float32))
-    (_,gwi,gwh,gb),gx=lax.scan(reverse,init,(*states,go.reshape((t,h))),reverse=True)
-    gw=jnp.zeros_like(w).at[:a].set(gwi.ravel()).at[a:b].set(gwh.ravel())
-    if l["use_bias"]:gw=gw.at[b:b+3*h].set(gb).at[b+3*h:b+6*h].set(gb)
-    return (gx.ravel(),),gw
-
-
-def lstm_backward(x,w,go,l):
-    # The existing CPU backward reconstructs hidden components in place within
-    # each time step. Its subsequent BPTT uses the previous complete state.
-    h=l["out_features"];i=l["in_features"];t=l["seq_len"];a=4*h*i;b=a+4*h*h
-    wi=w[:a].reshape((4*h,i));wh=w[a:b].reshape((4*h,h))
-    bias=w[b:b+4*h]+w[b+4*h:b+8*h] if l["use_bias"] else jnp.zeros((4*h,),jnp.float32)
-    zero=jnp.zeros((h,),jnp.float32)
-    def step(state,xt):
-        hp,cp=state;oldh=hp;oldc=cp;xi=wi@xt+bias
-        def hidden(k,carry):
-            hp,cp,gates=carry;ix=jnp.array([k,h+k,2*h+k,3*h+k])
-            v=xi[ix]+wh[ix]@hp
-            ig=jax.nn.sigmoid(v[0]);fg=jax.nn.sigmoid(v[1]);gg=jnp.tanh(v[2]);og=jax.nn.sigmoid(v[3])
-            cn=fg*cp[k]+ig*gg;hn=og*jnp.tanh(cn)
-            return hp.at[k].set(hn),cp.at[k].set(cn),gates.at[:,k].set(jnp.array([ig,fg,gg,og]))
-        hn,cn,gates=lax.fori_loop(0,h,hidden,(hp,cp,jnp.zeros((4,h),jnp.float32)))
-        return (hn,cn),(oldh,oldc,cn,gates,xt)
-    _,states=lax.scan(step,(zero,zero),x.reshape((t,i)))
-    def reverse(carry,item):
-        dhnext,dcnext,gwi,gwh,gb=carry;hp,cp,cn,gates,xt,g=item
-        ig,fg,gg,og=gates;dh=g+dhnext;tc=jnp.tanh(cn);dc=dcnext+dh*og*(1-tc*tc)
-        da=jnp.concatenate((dc*gg*ig*(1-ig),dc*cp*fg*(1-fg),dc*ig*(1-gg*gg),dh*tc*og*(1-og)))
-        return (da@wh,dc*fg,gwi+jnp.outer(da,xt),gwh+jnp.outer(da,hp),gb+da),da@wi
-    init=(zero,zero,jnp.zeros_like(wi),jnp.zeros_like(wh),jnp.zeros((4*h,),jnp.float32))
-    (_,_,gwi,gwh,gb),gx=lax.scan(reverse,init,(*states,go.reshape((t,h))),reverse=True)
-    gw=jnp.zeros_like(w).at[:a].set(gwi.ravel()).at[a:b].set(gwh.ravel())
-    if l["use_bias"]:gw=gw.at[b:b+4*h].set(gb).at[b+4*h:b+8*h].set(gb)
-    return (gx.ravel(),),gw
+    return gw[start:start+d] if d and gw.size>=start+d else jnp.empty((0,),jnp.float32)
 
 
 def backward(xs,w,gos,saved,mask,l,training):
     t=l["type"];x=xs[0] if xs else jnp.empty((0,),jnp.float32);go=gos[0]
-    if t=="GRU":return gru_backward(x,w,go,l)
-    if t=="LSTM":return lstm_backward(x,w,go,l)
-    if t=="LogSoftmax":
-        shape,axis=axis_shape(l,x.size)
-        logy=jax.nn.log_softmax(x.reshape(shape),axis=axis)
-        # CPU uses log probabilities directly in this backward formula.
-        g=go.reshape(shape)
-        return ((g-logy*jnp.sum(g,axis=axis,keepdims=True)).ravel(),),jnp.zeros_like(w)
     if t=="NMS":return tuple(jnp.zeros_like(a) for a in xs),jnp.zeros_like(w)
     if t=="Reparameterize":
         z=saved if saved.size else xs[2] if len(xs)>2 else jnp.empty((0,),jnp.float32)
@@ -541,29 +482,15 @@ def backward(xs,w,gos,saved,mask,l,training):
         else:keep=jnp.ones_like(x,dtype=jnp.bool_)
         return (jnp.where(keep,go*a,0.),),jnp.zeros_like(w)
     if t=="Constant" and not l["trainable_parameter"]:return (),jnp.zeros_like(w)
-    # CpuRuntime's normalization backward always uses batch statistics, including
-    # inference. Reproduce that contract rather than differentiating running stats.
-    back_training=True if t in ("BatchNorm1d","BatchNorm2d") else training
-    if t in ("SelfAttention","MultiHeadAttention","CrossAttention"):
-        d=l["embed_dim"] or l["head_dim"]*(l["num_heads"] or 1) or x.size
-        kd=l["in_features"] or d
-        limit=2*d*d+2*kd*d if t=="CrossAttention" else 4*d*d
-        # CPU backward reconstructs attention without projection/output biases
-        # and leaves their parameter gradients zero.
-        fn=lambda args,weights:(attention(args,weights[:limit],l),)
-    else:fn=lambda args,weights:forward(args,weights,l,back_training,jnp.zeros_like(x),False)
+    # Differentiate the same forward used to produce the result: running
+    # statistics in inference, all attention biases, and complete RNN states.
+    fn=lambda args,weights:forward(args,weights,l,training,jnp.zeros_like(x),False)
     _,pullback=jax.vjp(fn,tuple(xs),w)
     gx,gw=pullback(tuple(gos))
     if t in ("Conv2d","Conv3d","Conv4d","ConvTranspose2d") and l["activation"]:
         raw=forward(tuple(xs),w,l,training,jnp.zeros_like(x),False)[0]
         _,gate=jax.vjp(lambda z:activation(z,l["activation"],l["activation_param"]),raw)
         gated=gate(go)[0];gx,gw=pullback((gated,))
-    if t=="InstanceNorm2d" and l["affine"] and not l["use_bias"]:
-        dim=l["in_channels"] or 3
-        gw=gw.at[dim:].set(0.)
-    if t=="RMSNorm" and l["affine"] and l["use_bias"]:
-        dim=l["in_features"] or x.size
-        if w.size>=2*dim:gw=gw.at[-dim:].add(go.reshape((-1,dim)).sum(axis=0))
     return gx,gw
 
 
@@ -839,7 +766,7 @@ class Engine:
         if cmd=="backward":
             ng=req["grad_outputs"];gos=xs[n+1:n+1+ng];saved,mask=xs[-2:]
             gx,gw=self.compiled((cmd,config,training),lambda a,b,c,d,e:backward(a,b,c,d,e,l,training))(inputs,w,gos,saved,mask)
-            gb=bias_gradient(gw,l)
+            gb=bias_gradient(gw,l,x.size)
             return {"grad_inputs":len(gx)},list(gx)+[gw,gb]
         raise ValueError("unknown command")
 

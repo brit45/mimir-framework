@@ -1,4 +1,6 @@
 #include "PointwiseFusion.hpp"
+#include "CpuLowPrecision.hpp"
+#include "CpuMemory.hpp"
 #include "runtimes/cpu/CpuRuntime.hpp"
 
 #include "SIMD_Ops.hpp"
@@ -36,6 +38,33 @@ bool linearForwardAutocast(const std::vector<const std::vector<float>*>& inputs,
     const size_t required = weight_count + (layer.use_bias ? static_cast<size_t>(out_features) : 0);
     if (layer.getWeightsSize() < required) return false;
     std::vector<float> master_weights(layer.getWeights(), layer.getWeights() + required);
+    const auto kind=dtype==Mimir::DType::BF16?RuntimeCpuLowPrecision::Kind::BF16:RuntimeCpuLowPrecision::Kind::F16;
+    const char* native=RuntimeCpuLowPrecision::selectedBackend(kind,batch,out_features,in_features);
+    if(std::strcmp(native,"scalar")!=0){
+        std::vector<uint16_t> a(input.size()),b(required);
+        if(dtype==Mimir::DType::BF16){
+            HardwareOpt::fp32_to_bf16(a.data(),input.data(),a.size());
+            HardwareOpt::fp32_to_bf16(b.data(),master_weights.data(),b.size());
+        }else{
+            RuntimeSimd::fp32ToFp16(a.data(),input.data(),a.size());
+            RuntimeSimd::fp32ToFp16(b.data(),master_weights.data(),b.size());
+        }
+        std::vector<float> result(static_cast<size_t>(batch)*out_features);
+        const int workers=Mimir::Planning::ExecutionPolicy::cpuWorkers(result.size());
+        if(dtype==Mimir::DType::BF16)RuntimeCpuLowPrecision::matmulBf16(a.data(),a.size(),b.data(),b.size(),result.data(),result.size(),batch,out_features,in_features,workers);
+        else RuntimeCpuLowPrecision::matmulF16(a.data(),a.size(),b.data(),b.size(),result.data(),result.size(),batch,out_features,in_features,workers);
+        if(layer.use_bias){
+            float bias=0;
+            for(int o=0;o<out_features;++o){
+                if(dtype==Mimir::DType::BF16)HardwareOpt::bf16_to_fp32(&bias,b.data()+weight_count+o,1);
+                else RuntimeSimd::fp16ToFp32(&bias,b.data()+weight_count+o,1);
+                for(int row=0;row<batch;++row)result[static_cast<size_t>(row)*out_features+o]+=bias;
+            }
+        }
+        auto staged=roundToDType(result,dtype);
+        if(staged.size()!=result.size())return false;
+        outputs={std::move(staged)};return true;
+    }
     const auto rounded_input = roundToDType(input, dtype);
     const auto rounded_weights = roundToDType(master_weights, dtype);
     if (rounded_input.size() != input.size() || rounded_weights.size() != required) return false;
@@ -58,6 +87,7 @@ bool linearForwardAutocast(const std::vector<const std::vector<float>*>& inputs,
 
 bool CpuRuntime::initialize(const RuntimeConfig& cfg) {
     // CPU est toujours disponible; on conserve cfg pour homogénéité.
+    Mimir::CpuMemory::validatePolicies();
     config_ = cfg;
     initialized_ = true;
     return true;
@@ -125,6 +155,22 @@ bool CpuRuntime::linearForwardTyped(
     if (bias && (bias->dtype() != input.dtype() ||
                  bias->shape() != std::vector<int>({out_f})))
         return false;
+
+    // Exact signed integer accumulation, including -128 tails. Floating typed
+    // tensors keep their existing high-precision contract; mixed arithmetic is
+    // requested explicitly through autocast above.
+    if(input.dtype()==Mimir::DType::I8 && batch>0 && out_f>0 && in_f>0){
+        const auto& a=input.values<int8_t>();const auto& b=weights.values<int8_t>();
+        std::vector<int64_t> result(static_cast<size_t>(batch)*out_f);
+        RuntimeCpuLowPrecision::matmulInt8(a.data(),a.size(),b.data(),b.size(),result.data(),result.size(),batch,out_f,in_f,
+            Mimir::Planning::ExecutionPolicy::cpuWorkers(result.size()));
+        for(int row=0;row<batch;++row)for(int out=0;out<out_f;++out){
+            const auto index=static_cast<size_t>(row)*out_f+out;
+            const long double sum=static_cast<long double>(result[index])+(bias?bias->get(out):0.0);
+            output.set(index,static_cast<double>(sum));
+        }
+        return true;
+    }
 
     for (int row = 0; row < batch; ++row) {
         for (int out = 0; out < out_f; ++out) {

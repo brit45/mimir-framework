@@ -17,7 +17,7 @@ Expliquer le rôle des dossiers `scripts/`, choisir le bon point de départ et u
 - [5. Templates](#5-templates)
 - [6. Outils d’inspection](#6-outils-dinspection)
 - [7. Conversion de checkpoints](#7-conversion-de-checkpoints)
-- [8. MPK : packaging d’architecture](#8-mpk-packaging-darchitecture)
+- [8. MPK : packaging d’architecture](#8-mpk--packaging-darchitecture)
 - [9. Scripts d’inférence](#9-scripts-dinférence)
 - [10. Scripts d’entraînement](#10-scripts-dentraînement)
 - [11. Modules réutilisables](#11-modules-réutilisables)
@@ -340,8 +340,8 @@ la voie native est une classe C++ dérivée de `Model`, selon le
 Le dossier contient :
 
 - génération et chat natifs `causal_lm_generate.lua` ;
-- encodage/décodage et édition d'image `infer_vae_conv.lua` et `edit_vae_conv.lua` ;
-- génération Lumen `lumen_text2img.lua` et détection `detect_medical_anomalies.lua` ;
+- encodage/décodage et édition d'image `infer_vae_conv_generate.lua` et `generate_edit_vae_conv.lua` ;
+- génération Lumen `lumen_text2img_generate.lua` et détection `generate_detect_medical_anomalies.lua` ;
 - encodeurs texte CLIP 1 et 2 ;
 - bloc transformer SDXL ;
 - décodeur VAE Hugging Face ;

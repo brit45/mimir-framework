@@ -1,4 +1,4 @@
-#include "runtimes/FiniteCheck.hpp"
+#include "runtimes/cpu/FiniteCheckDispatch.hpp"
 #include "runtimes/optimizers/OptimizerDispatch.hpp"
 #include "runtimes/AbstractRuntime.hpp"
 
@@ -7,6 +7,7 @@
 #include "runtimes/LayerOps.hpp"
 #include "runtimes/ConvolutionND.hpp"
 #include "runtimes/CausalSequenceGeometry.hpp"
+#include "runtimes/HybridAttentionGeometry.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -19,7 +20,7 @@
 namespace {
 static bool tensors_are_finite(const std::vector<std::vector<float>>& tensors) {
     for (const auto& tensor : tensors) {
-        if (!Mimir::RuntimeChecks::allFinite(tensor.data(), tensor.size())) return false;
+        if (!Mimir::RuntimeChecks::allFiniteDispatched(tensor.data(), tensor.size())) return false;
     }
     return true;
 }
@@ -112,14 +113,33 @@ RuntimeConfig RuntimeConfig::fromEnv(const char* backend_upper) {
     return cfg;
 }
 
+bool AbstractRuntime::applyLatentNoiseScale(
+    const std::vector<const std::vector<float>*>& inputs,
+    std::vector<std::vector<float>>& outputs, float scale
+) {
+    if (!validLatentNoiseScale(scale) || inputs.empty() || !inputs[0] ||
+        outputs.size() != 1 || outputs[0].size() != inputs[0]->size()) return false;
+    if (scale == 1.f) return true;
+    const auto& mu = *inputs[0];
+    if (scale == 0.f) outputs[0] = mu;
+    else for (size_t i=0; i<mu.size(); ++i)
+        outputs[0][i] = mu[i] + scale * (outputs[0][i] - mu[i]);
+    return true;
+}
+
 bool AbstractRuntime::forwardLayerWithContext(
     const std::vector<const std::vector<float>*>& inputs,
     std::vector<std::vector<float>>& outputs, const Layer& layer, bool training,
     const RuntimeForwardContext& context
 ) {
+    if (layer.type_enum == LayerType::Reparameterize && !validLatentNoiseScale(context.latent_noise_scale))
+        return false;
     if (context.output_mask) context.output_mask->clear();
-    const bool sample = training && (layer.type_enum != LayerType::Reparameterize || context.stochastic_latent);
+    const bool sample = training && (layer.type_enum != LayerType::Reparameterize ||
+        (context.stochastic_latent && context.latent_noise_scale > 0.f));
     if (!forwardLayer(inputs, outputs, layer, sample)) return false;
+    if (layer.type_enum == LayerType::Reparameterize &&
+        !applyLatentNoiseScale(inputs, outputs, context.latent_noise_scale)) return false;
     if ((layer.type_enum == LayerType::Conv2d || layer.type_enum == LayerType::ConvTranspose2d ||
          layer.type_enum == LayerType::Conv3d || layer.type_enum == LayerType::Conv4d) &&
         layer.activation != ActivationType::NONE && !outputs.empty())
@@ -315,6 +335,17 @@ RuntimeCapabilityLevel AbstractRuntime::queryConfiguredForwardOperationCapabilit
             return first.size() == a_size && inputs[1]->size() == b_size &&
                     meets(work, config_.linear_min_ops)
                 ? capability : RuntimeCapabilityLevel::Unsupported;
+        }
+        case LayerType::GatedDeltaNet:
+        case LayerType::GatedQueryAttention: {
+            if(!config_.attention_enabled)return RuntimeCapabilityLevel::Unsupported;
+            try {
+                const auto geometry=RuntimeHybridAttention::geometry(layer);
+                return !first.empty() && first.size()%size_t(geometry.model)==0 &&
+                    (layer.seq_len<=0 || first.size()/size_t(geometry.model)==size_t(layer.seq_len)) &&
+                    layer.getWeightsSize()==geometry.parameters && has_weights(geometry.parameters)
+                    ? capability:RuntimeCapabilityLevel::Unsupported;
+            } catch(...) {return RuntimeCapabilityLevel::Unsupported;}
         }
         case LayerType::CausalDepthwiseConv1d: {
             if (!config_.conv_enabled) return RuntimeCapabilityLevel::Unsupported;

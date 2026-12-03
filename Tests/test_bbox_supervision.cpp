@@ -6,6 +6,32 @@
 int main() {
     using namespace BBoxSupervision;
     using nlohmann::json;
+    // Exact parity with the historical per-point even/odd rasterizer, including
+    // concave/self-intersecting contours, vertices on samples and subpixel masks.
+    const std::vector<Polygon> contours={
+        {{.1,.1},{.9,.1},{.9,.9},{.1,.9}},
+        {{0.,0.},{1.,1.},{0.,1.},{.75,0.}},
+        {{.0625,.0625},{.9375,.0625},{.5,.5},{.9375,.9375},{.0625,.9375}},
+        {{.23,.18},{.75,.19},{.68,.62},{.82,.81},{.2,.72},{.38,.47}},
+        {{.001,.001},{.002,.001},{.002,.002}}
+    };
+    for(const auto& polygon:contours)for(int width:{1,8,17})for(int height:{1,9,16}) {
+        json points=json::array();for(const auto& p:polygon)points.push_back({p[0],p[1]});
+        json mask={{"entities",json::array({{{"id","mask"},{"role","object"},{"mask",{{"type","polygon"},{"points",points}}}}})}};
+        std::vector<double> fractions(size_t(width)*height);double total=0;
+        for(int y=0;y<height;++y)for(int x=0;x<width;++x) {
+            int count=0;for(int sy=0;sy<8;++sy)for(int sx=0;sx<8;++sx)
+                count+=contains(polygon,(x+(sx+.5)/8)/width,(y+(sy+.5)/8)/height);
+            fractions[size_t(y)*width+x]=count/64.;total+=count/64.;
+        }
+        if(total==0){fractions[size_t(std::clamp(int(polygon[0][1]*height),0,height-1))*width+std::clamp(int(polygon[0][0]*width),0,width-1)]=1;total=1;}
+        const auto actual=makeWeights(&mask,width,height,1,Layout::HWC,.7f);
+        const double scale=double(width*height)/total;
+        for(size_t i=0;i<fractions.size();++i) {
+            const float expected=float((1.+double(.7f)*(fractions[i]*scale))/(1.+double(.7f)));
+            TASSERT_NEAR(actual.values[i],expected,0.f);
+        }
+    }
     json a={{"entities", {{{"bbox",{0.,0.,0.5,1.}}}}}};
     const auto hwc=makeWeights(&a,4,2,3,Layout::HWC);
     const auto chw=makeWeights(&a,4,2,3,Layout::CHW);

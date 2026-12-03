@@ -11,19 +11,18 @@ Implémenter ou modifier des briques techniques sans casser le contrat global.
 
 Ce chapitre formalise le contrat API systeme que tous les bridges de scripting doivent respecter.
 
-Les bridges pilotent des architectures définies en C/C++ dans des classes
-dérivées de `Model`. Ils ne définissent pas le graphe DL. MPK reste l’alternative
-expérimentale, pas entièrement exploitable en production, conformément au
+Les bridges pilotent les architectures natives et peuvent transmettre un
+descripteur validé à `Model.create_from_graph`. JavaScript propose aussi une
+composition objet avec `Mimir.nn` ; le calcul et les gradients restent dans les
+runtimes C++. MPK transporte l’architecture sans les poids, conformément au
 [contrat des architectures](08-Architecture-Contract.md).
 
-## Etat des bindings
+## État des bindings
 
-- Lua est le bridge de reference et reste le seul contrat complet et stable aujourd'hui.
-- JS expose désormais la surface des callbacks natifs de référence par des appels synchrones Node.js vers C++ ; voir [le contrat JS et ses limites](../03-API-Reference/21-JavaScript-API.md).
-- Rust utilise le même transport synchrone et les callbacks de référence ; voir [le contrat Rust](../03-API-Reference/23-Rust-API.md).
-- Le binding C# reste incomplet.
-- La parite progresse par morceaux: certaines APIs sont disponibles, d'autres renvoient encore une erreur explicite ou une sortie partielle.
-- Toute documentation ou demo pour un bridge non-Lua doit le signaler clairement.
+- Lua définit le registre de référence et les conventions des callbacks natifs.
+- [JavaScript](../03-API-Reference/21-JavaScript-API.md), [Rust](../03-API-Reference/23-Rust-API.md) et [C#](../03-API-Reference/24-CSharp-API.md) exposent ce registre par le transport natif synchrone commun.
+- La parité porte sur les callbacks enregistrés, pas sur les bibliothèques standard ou modules applicatifs de chaque langage.
+- Les références des bridges précisent leurs dépendances, plateformes, conventions de résultats et limites de transport. Les tests de parité couvrent les parcours exécutés.
 
 ## 1. Pourquoi un contrat commun
 
@@ -126,7 +125,7 @@ Exemple de commande (bridge Lua actuel) :
 
 Si un bridge ne passe pas cette matrice, il n'est pas pret pour un workflow metier stable.
 
-La matrice de contrat JS est couverte par `BridgeTest.API`, avec configuration également injectable par `--conf`. Rust est couvert par `BridgeTest.RustParity` et `BridgeTest.RustConf`. C# reste à valider séparément. Les limites des transports sont documentées dans leurs références API.
+La matrice de contrat JS est couverte par `BridgeTest.API`, avec configuration également injectable par `--conf`. Rust est couvert par `BridgeTest.RustParity` et `BridgeTest.RustConf`. C# est couvert par `BridgeTest.CSharpParity` et `BridgeTest.CSharpConf`. Les limites des transports sont documentées dans leurs références API.
 
 ## 9. Regle d'evolution API
 

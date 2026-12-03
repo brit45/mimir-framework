@@ -57,7 +57,7 @@ inline void forward(const std::vector<float>& x,std::vector<float>& y,const floa
     // CHW 1x1 is already a matrix: no im2col, temporary rows or layout copy.
     // The planner compares this variant against the packed reference; shape
     // eligibility is mathematical, not a size-based performance preference.
-    if(kernel==1 && stride==1 && pad==0 && (Mimir::Planning::ExecutionPolicy::cpuChoice().algorithm==Mimir::Planning::ExecutionPolicy::CpuAlgorithm::PointwiseConvolution)) {
+    if(kernel==1 && stride==1 && pad==0 && (Mimir::Planning::ExecutionPolicy::vaeCpuOptimizations() || Mimir::Planning::ExecutionPolicy::cpuChoice().algorithm==Mimir::Planning::ExecutionPolicy::CpuAlgorithm::PointwiseConvolution)) {
         y.resize(static_cast<size_t>(out_c)*spatial);
         multiply(y.data(),weights,x.data(),out_c,spatial,in_c,false);
         if(bias) for(int c=0;c<out_c;++c) {
@@ -66,19 +66,45 @@ inline void forward(const std::vector<float>& x,std::vector<float>& y,const floa
         }
         return;
     }
-    RuntimeScratch::FloatBuffer scratch;
-    scratch.resizeUninitialized(static_cast<size_t>(tile)*(size_t(k)+out_c)+16);
-    float* col=scratch.data();
-    // Offset scratch regions by one cache line to avoid power-of-two aliases.
-    float* rows=col+static_cast<size_t>(tile)*k+16;
     y.resize(static_cast<size_t>(out_c)*spatial);
-    for(int start=0;start<spatial;start+=tile) {
+    int workers=Mimir::Planning::ExecutionPolicy::vaeCpuOptimizations()
+        ? Mimir::Planning::ExecutionPolicy::vaeMatmulWorkers(spatial,out_c,k) : 1;
+    if(workers>1) {
+        const auto& guard=MemoryGuard::instance();
+        const size_t limit=guard.getLimit(),used=guard.getCurrentBytes();
+        const size_t bytes=(static_cast<size_t>(tile)*(size_t(k)+out_c)+16)*sizeof(float);
+        if(limit) workers=int(std::min(size_t(workers),std::max(size_t(1),(limit-std::min(limit,used))/bytes)));
+    }
+    const auto run_tile=[&](int start,float* col,float* rows) {
         const int count=std::min(tile,spatial-start);
         pack(x.data(),col,start,count,h,w,in_c,kernel,stride,pad,dilation,ow);
         multiply(rows,col,weights,count,out_c,k,true);
         for(int r=0;r<count;++r) for(int c=0;c<out_c;++c)
             y[static_cast<size_t>(c)*spatial+start+r]=rows[static_cast<size_t>(r)*out_c+c]+(bias?bias[c]:0.0f);
+    };
+    // Parallelize independent spatial tiles once per convolution. Each thread
+    // owns its scratch; GEMMs inside the team remain serial and ordered.
+#ifdef _OPENMP
+    if(workers>1 && spatial>tile) {
+        // Allocate before entering OpenMP so MemoryGuard failures propagate
+        // normally, and all leases return to the calling thread's scratch pool.
+        std::vector<RuntimeScratch::FloatBuffer> buffers(workers);
+        for(auto& buffer:buffers)
+            buffer.resizeUninitialized(static_cast<size_t>(tile)*(size_t(k)+out_c)+16);
+#pragma omp parallel num_threads(workers)
+        {
+            float* col=buffers[omp_get_thread_num()].data();
+#pragma omp for schedule(static)
+            for(int start=0;start<spatial;start+=tile)
+                run_tile(start,col,col+static_cast<size_t>(tile)*k+16);
+        }
+        return;
     }
+#endif
+    RuntimeScratch::FloatBuffer scratch;
+    scratch.resizeUninitialized(static_cast<size_t>(tile)*(size_t(k)+out_c)+16);
+    for(int start=0;start<spatial;start+=tile)
+        run_tile(start,scratch.data(),scratch.data()+static_cast<size_t>(tile)*k+16);
 }
 
 // CHW transposed convolution with weights laid out [out_c, in_c, kernel, kernel].

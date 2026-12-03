@@ -1,4 +1,5 @@
 #include "Planning/FusionCalibration.hpp"
+#include "Planning/ExecutionCalibration.hpp"
 #include "runtimes/tpu/TpuRuntime.hpp"
 #include "runtimes/fpga/FpgaSession.hpp"
 #include "runtimes/fpga/FpgaRuntime.hpp"
@@ -37,6 +38,7 @@
 #include "Serialization/LayerMetadata.hpp"
 #include "runtimes/ConvolutionND.hpp"
 #include "runtimes/CausalSequenceGeometry.hpp"
+#include "runtimes/HybridAttentionGeometry.hpp"
 #include "runtimes/cpu/SimdDispatch.hpp"
 #include <fstream>
 #include <iomanip>
@@ -56,7 +58,7 @@
 #include <mutex>
 #include <atomic>
 
-void framework_log_write_file_only(const char *data, size_t size);
+#include "FrameworkLog.hpp"
 
 // Racine de capture par thread. Elle reste active jusqu'a consumeVizTaps(),
 // ce qui permet aux sous-modeles executes apres le forward principal (VAE,
@@ -260,7 +262,11 @@ Model::Model()
     RuntimeRouter::instance().activateAvailableRuntimes();
 }
 
-Model::~Model() = default;
+Model::~Model()
+{
+    // The capture root is borrowed and thread-local, never an owning reference.
+    if (g_viz_capture_root == this) g_viz_capture_root = nullptr;
+}
 
 void Model::setDefaultDType(const std::string &dtype)
 {
@@ -459,6 +465,7 @@ bool Model::initializeComputeEngine()
     RuntimeConfig cfg = RuntimeConfig::fromEnv("VULKAN");
     cfg.linear_enabled = env_flag_true("MIMIR_VULKAN_LINEAR", true);
     cfg.conv_enabled = env_flag_true("MIMIR_VULKAN_CONV", true);
+    cfg.attention_enabled = env_flag_true("MIMIR_VULKAN_ATTENTION", true);
     if (cfg.disabled || !any_runtime_fastpath_enabled(cfg))
     {
         g_compute_available = false;
@@ -472,6 +479,12 @@ bool Model::initializeComputeEngine()
     {
         g_compute_engine = std::make_unique<VulkanRuntime>();
         g_compute_available = g_compute_engine->initialize(cfg);
+        // A CPU software driver is useful for tests, not a second hardware
+        // accelerator. Keep native CPU math unless the user opts into emulation.
+        if(g_compute_available && !g_compute_engine->usesPhysicalGpu() && !env_flag_true("MIMIR_ALLOW_SOFTWARE_GPU",false)) {
+            g_compute_engine->shutdown();g_compute_available=false;
+        }
+
         refresh_runtime_router_bindings();
 
         if (g_compute_available)
@@ -543,6 +556,7 @@ bool Model::initializeOpenCLComputeEngine()
 
     RuntimeConfig cfg = RuntimeConfig::fromEnv("OPENCL");
     cfg.linear_enabled = env_flag_true("MIMIR_OPENCL_LINEAR", true);
+    cfg.attention_enabled = env_flag_true("MIMIR_OPENCL_ATTENTION", true);
     if (cfg.disabled || !cfg.linear_enabled)
     {
         g_opencl_available = false;
@@ -556,6 +570,12 @@ bool Model::initializeOpenCLComputeEngine()
     {
         g_opencl_engine = std::make_unique<OpenCLRuntime>();
         g_opencl_available = g_opencl_engine->initialize(cfg);
+        // A CPU software driver is useful for tests, not a second hardware
+        // accelerator. Keep native CPU math unless the user opts into emulation.
+        if(g_opencl_available && !g_opencl_engine->usesPhysicalGpu() && !env_flag_true("MIMIR_ALLOW_SOFTWARE_GPU",false)) {
+            g_opencl_engine->shutdown();g_opencl_available=false;
+        }
+
         refresh_runtime_router_bindings();
         if (g_opencl_available)
         {
@@ -1096,7 +1116,16 @@ const std::vector<float> &Model::forwardPassView(const std::vector<int> &input_i
     {
         input_f.push_back(static_cast<float>(v));
     }
-    return forwardPassView(input_f, training);
+    const auto& output = forwardPassView(input_f, training);
+    auto& usage = modelConfig["token_usage"];
+    if (!usage.is_object()) usage = json::object();
+    const char* key = training ? "training_processed_tokens" : "evaluation_processed_tokens";
+    const int pad = modelConfig.is_object()
+        ? modelConfig.value("padding_idx", tokenizer.getPadId()) : tokenizer.getPadId();
+    const auto count = std::count_if(input_ids.begin(), input_ids.end(),
+        [&](int id) { return id != pad; });
+    usage[key] = usage.value(key, uint64_t{0}) + static_cast<uint64_t>(count);
+    return output;
 }
 
 // === Forward pass (multi-entrées: floats + tokens int) ===
@@ -1202,6 +1231,7 @@ mimir::viz::NeuronNetworkSnapshot Model::captureNeuronNetworkSnapshot() const
             case LayerType::Embedding: case LayerType::EmbeddingBag:
                 return input ? std::pair<size_t, std::string>{0, "identifiants de tokens"} :
                     std::pair<size_t, std::string>{positive(layer.embed_dim > 0 ? layer.embed_dim : layer.out_features), "composante embedding"};
+            case LayerType::GatedDeltaNet: case LayerType::GatedQueryAttention:
             case LayerType::SelfAttention: case LayerType::MultiHeadAttention:
             case LayerType::CrossAttention:
                 return {positive(layer.embed_dim), "composante"};
@@ -1406,6 +1436,7 @@ mimir::viz::LiveWeightNetworkSnapshot Model::captureLiveWeightNetworkSnapshot() 
         std::vector<VisibleRow> rows;
         std::vector<size_t> biases;
         size_t matrix_candidates = 0;
+        std::vector<size_t> kernel_shape;
     };
     std::vector<Source> sources;
     std::unordered_set<std::string> names;
@@ -1456,6 +1487,8 @@ mimir::viz::LiveWeightNetworkSnapshot Model::captureLiveWeightNetworkSnapshot() 
                     const auto geometry = RuntimeConvolutionND::checkedGeometry(layer);
                     source.in = geometry.in_channels; source.out = geometry.out_channels;
                     source.kernel = geometry.kernel_spatial; source.groups = geometry.groups;
+                    for (int axis = 0; axis < geometry.rank; ++axis)
+                        source.kernel_shape.push_back(static_cast<size_t>(geometry.kernel[axis]));
                     convolution = true;
                     break;
                 }
@@ -1464,6 +1497,7 @@ mimir::viz::LiveWeightNetworkSnapshot Model::captureLiveWeightNetworkSnapshot() 
                     const auto geometry = RuntimeCausalSequence::checkedGeometry(layer, positive(layer.in_features));
                     source.in = source.out = geometry.channels;
                     source.groups = geometry.channels; source.kernel = geometry.kernel;
+                    source.kernel_shape = {static_cast<size_t>(geometry.kernel)};
                     convolution = causal = true;
                     break;
                 }
@@ -1471,6 +1505,7 @@ mimir::viz::LiveWeightNetworkSnapshot Model::captureLiveWeightNetworkSnapshot() 
                     if (layer.groups != 1) break;
                     source.in = positive(layer.in_channels); source.out = positive(layer.out_channels);
                     source.kernel = positive(layer.kernel_h > 0 ? layer.kernel_h : 3);
+                    source.kernel_shape = {source.kernel};
                     convolution = true;
                     break;
                 case LayerType::Conv2d: case LayerType::ConvTranspose2d:
@@ -1479,6 +1514,7 @@ mimir::viz::LiveWeightNetworkSnapshot Model::captureLiveWeightNetworkSnapshot() 
                     if (layer.groups != 1 || (layer.kernel_w > 0 && layer.kernel_w != layer.get_kernel_h())) break;
                     source.in = positive(layer.in_channels); source.out = positive(layer.out_channels);
                     source.kernel = product(positive(layer.get_kernel_h()), positive(layer.get_kernel_h()));
+                    source.kernel_shape = {positive(layer.get_kernel_h()), positive(layer.get_kernel_h())};
                     convolution = true;
                     break;
                 case LayerType::DepthwiseConv2d:
@@ -1486,6 +1522,8 @@ mimir::viz::LiveWeightNetworkSnapshot Model::captureLiveWeightNetworkSnapshot() 
                     source.groups = source.in;
                     source.kernel = product(positive(layer.kernel_h > 0 ? layer.kernel_h : 3),
                                             positive(layer.kernel_h > 0 ? layer.kernel_h : 3));
+                    source.kernel_shape = {positive(layer.kernel_h > 0 ? layer.kernel_h : 3),
+                                           positive(layer.kernel_h > 0 ? layer.kernel_h : 3)};
                     convolution = true;
                     break;
                 default: break;
@@ -1600,6 +1638,15 @@ mimir::viz::LiveWeightNetworkSnapshot Model::captureLiveWeightNetworkSnapshot() 
                 sample.label += " · W[" + std::to_string(sample.output_unit) + "," + std::to_string(sample.input_unit);
                 if (source.kernel > 1) sample.label += "; tap=" + std::to_string(parameter % source.kernel);
                 sample.label += "]";
+                if (!source.kernel_shape.empty()) {
+                    sample.kernel_shape = source.kernel_shape;
+                    sample.kernel_coordinate.resize(source.kernel_shape.size());
+                    size_t offset = parameter % source.kernel;
+                    for (size_t axis = source.kernel_shape.size(); axis-- > 0;) {
+                        sample.kernel_coordinate[axis] = offset % source.kernel_shape[axis];
+                        offset /= source.kernel_shape[axis];
+                    }
+                }
             } else if (source.bias && parameter >= source.main && parameter - source.main < source.out) {
                 sample.is_bias = true; sample.output_unit = parameter - source.main;
                 sample.label += " · biais[" + std::to_string(sample.output_unit) + "]";
@@ -1650,6 +1697,7 @@ mimir::viz::LatentSpaceRawSnapshot Model::captureLatentSpaceSnapshot(
         std::string label, axis;
         bool sequence = false, tokens = false;
         std::vector<size_t> row_indices;
+        const std::vector<int>* token_ids = nullptr;
     };
     std::vector<Source> parameter_sources, activation_sources;
     // Endpoints are included without multiplying two potentially large sizes.
@@ -1686,6 +1734,10 @@ mimir::viz::LatentSpaceRawSnapshot Model::captureLatentSpaceSnapshot(
         last_producer[layers[index].output.empty() ? "x" : layers[index].output] = index;
         parameter_owners.insert(layers[index].name);
     }
+
+    std::vector<std::vector<int>> recovered_token_ids(layers.size());
+    std::vector<const std::vector<int>*> layer_tokens(layers.size(),nullptr);
+    std::unordered_map<std::string,const std::vector<int>*> sequence_tokens;
 
     auto add_activation = [&](const Layer& layer, size_t index, const std::vector<float>& values,
                               bool output, const std::string& label) {
@@ -1730,7 +1782,7 @@ mimir::viz::LatentSpaceRawSnapshot Model::captureLatentSpaceSnapshot(
             if (features > 0 && values.size() % static_cast<size_t>(features) == 0) {
                 width = features; sequence = true;
             }
-        } else if (type == LayerType::SelfAttention || type == LayerType::MultiHeadAttention ||
+        } else if (RuntimeHybridAttention::supported(type) || type == LayerType::SelfAttention || type == LayerType::MultiHeadAttention ||
                    type == LayerType::CrossAttention || type == LayerType::PatchEmbed) {
             if (layer.embed_dim > 0 && values.size() % static_cast<size_t>(layer.embed_dim) == 0) {
                 width = layer.embed_dim; sequence = true;
@@ -1765,13 +1817,57 @@ mimir::viz::LatentSpaceRawSnapshot Model::captureLatentSpaceSnapshot(
         }
         if (!width) width = values.size();
         if (sequence && group != Group::LatentActivation) group = Group::SequenceActivation;
-        add_source(activation_sources, values.data(), values.size(), 0, values.size()/width,
+        const bool added = add_source(activation_sources, values.data(), values.size(), 0, values.size()/width,
                    width, width, 1, activation_limit, static_cast<int>(index), group,
                    label, sequence ? "position" : width == values.size() ? "vecteur plat" : "tranche", sequence);
+        if(added && sequence && layer_tokens[index] &&
+            layer_tokens[index]->size()==values.size()/width)
+            activation_sources.back().token_ids=layer_tokens[index];
     };
 
     for (size_t index = 0; index < layers.size(); ++index) {
         const Layer& layer = layers[index];
+        const auto input_names=Mimir::Planning::planner_inputs_for(layer);
+        const std::vector<int>* aligned_tokens=nullptr;
+        if(layer.type_enum==LayerType::Embedding || layer.type_enum==LayerType::EmbeddingBag) {
+            if(!input_names.empty() && hasTensorInt(input_names.front()))
+                aligned_tokens=&getTensorInt(input_names.front());
+            else if(!input_names.empty()) {
+                const std::vector<float>* values=nullptr;
+                if(forward_state.is_valid && index<forward_state.layer_inputs_multi.size() &&
+                    !forward_state.layer_inputs_multi[index].empty())values=&forward_state.layer_inputs_multi[index].front();
+                else if(hasTensor(input_names.front()))values=&getTensor(input_names.front());
+                if(values && values->size()<=2048) {
+                    auto& ids=recovered_token_ids[index];bool valid=true;
+                    for(float value:*values) {
+                        if(!std::isfinite(value) || value<0.f || double(value)>=layer.vocab_size || std::floor(value)!=value) {valid=false;break;}
+                        ids.push_back(static_cast<int>(value));
+                    }
+                    if(valid && !ids.empty())aligned_tokens=&ids;
+                }
+            }
+        } else {
+            switch(layer.type_enum) {
+                case LayerType::Linear: case LayerType::RMSNorm: case LayerType::LayerNorm:
+                case LayerType::GatedDeltaNet: case LayerType::GatedQueryAttention:
+                case LayerType::MultiHeadAttention: case LayerType::SelfAttention: case LayerType::CrossAttention:
+                case LayerType::CausalDepthwiseConv1d: case LayerType::SwiGLU:
+                case LayerType::SiLU: case LayerType::GELU: case LayerType::ReLU:
+                case LayerType::Add: case LayerType::Multiply: case LayerType::Identity:
+                case LayerType::Dropout:
+                    for(const auto& name:input_names) {
+                        const auto found=sequence_tokens.find(name);
+                        if(found==sequence_tokens.end() || !found->second)continue;
+                        if(aligned_tokens && aligned_tokens!=found->second) {aligned_tokens=nullptr;break;}
+                        aligned_tokens=found->second;
+                        if(layer.type_enum==LayerType::CrossAttention)break; // query positions only
+                    }
+                    break;
+                default: break; // no guessed alignment through reshaping/pooling
+            }
+        }
+        layer_tokens[index]=aligned_tokens;
+        sequence_tokens[layer.output.empty()?"x":layer.output]=aligned_tokens;
         const std::string prefix = "L" + std::to_string(index) + " " + layer.name + " [" +
             LayerRegistry::type_to_string(layer.type_enum) + "]";
         if (layer.rope_theta > 0.f) snapshot.position_encoding = "RoPE";
@@ -1975,11 +2071,38 @@ mimir::viz::LatentSpaceRawSnapshot Model::captureLatentSpaceSnapshot(
         sample.original_dimension = source.width;
         sample.feature_offset = (source.width-width)/2;
         sample.label = source.label + " " + source.axis + " " + std::to_string(row);
-        if (source.tokens && row < getTokenizer().getVocabSize() && row <= static_cast<size_t>(std::numeric_limits<int>::max())) {
-            std::string token = getTokenizer().getTokenById(static_cast<int>(row));
-            for (char& character : token) if (static_cast<unsigned char>(character) <= 32) character = ' ';
-            if (token.size() > 96) token = token.substr(0,96) + "…";
-            sample.label += " · " + token;
+        int token_id=-1;
+        if(source.tokens && row<=static_cast<size_t>(std::numeric_limits<int>::max()))token_id=static_cast<int>(row);
+        else if(source.token_ids && row<source.token_ids->size())token_id=(*source.token_ids)[row];
+        if(token_id>=0 && static_cast<size_t>(token_id)<getTokenizer().getVocabSize()) {
+            sample.token.id=token_id;
+            sample.token.term=getTokenizer().getTokenById(token_id);
+            for(char& character:sample.token.term)if(static_cast<unsigned char>(character)<=32)character=' ';
+            if(sample.token.term.size()>96)sample.token.term=sample.token.term.substr(0,96)+"…";
+            sample.label+=" · "+sample.token.term;
+        }
+        // Predictive entropy is available only for an identified token-major
+        // final vocabulary projection. Feature-energy entropy is kept separate.
+        if(sample.token.id>=0 && source.token_ids && !layers.empty()) {
+            const auto& final=layers.back();
+            const auto name=final.output.empty()?"x":final.output;
+            const int vocabulary=modelConfig.value("vocab_size",0);
+            if(final.type_enum==LayerType::Linear && vocabulary>1 && final.out_features==vocabulary && hasTensor(name)) {
+                const auto& logits=getTensor(name);
+                if(source.token_ids->size()<=std::numeric_limits<size_t>::max()/size_t(vocabulary) &&
+                    logits.size()==source.token_ids->size()*size_t(vocabulary)) {
+                    const float* scores=logits.data()+row*size_t(vocabulary);
+                    const float maximum=*std::max_element(scores,scores+vocabulary);
+                    double total=0.,weighted=0.;bool finite=std::isfinite(maximum);
+                    for(int index=0;index<vocabulary;++index) {
+                        finite=finite && std::isfinite(scores[index]);
+                        const double shifted=double(scores[index])-maximum;
+                        const double probability=std::exp(shifted);
+                        total+=probability;weighted+=probability*shifted;
+                    }
+                    if(finite && total>0.)sample.token.prediction_entropy_bits=float((std::log(total)-weighted/total)/std::log(2.));
+                }
+            }
         }
         if (width != source.width) sample.label += " · fenêtre [" + std::to_string(sample.feature_offset) + "," +
             std::to_string(sample.feature_offset+width) + ") sur " + std::to_string(source.width);
@@ -2126,6 +2249,7 @@ mimir::viz::LatentCorrelationObservation Model::captureLatentCorrelationObservat
                     layer.type_enum == LayerType::RNN || layer.type_enum == LayerType::LSTM || layer.type_enum == LayerType::GRU)) return result;
                 break;
             case LayerType::Embedding: case LayerType::EmbeddingBag:
+            case LayerType::GatedDeltaNet: case LayerType::GatedQueryAttention:
             case LayerType::SelfAttention: case LayerType::MultiHeadAttention:
             case LayerType::CrossAttention: case LayerType::PatchEmbed:
                 if (feature_last(layer.embed_dim > 0 ? layer.embed_dim : layer.out_features, true)) return result;
@@ -2430,33 +2554,38 @@ const std::vector<float> &Model::forwardPassNamedView(
     pending_float_inputs_ = float_inputs;
     pending_int_inputs_ = int_inputs;
 
-    auto itx = float_inputs.find("x");
-    if (itx != float_inputs.end())
-    {
-        return forwardPassView(itx->second, training);
-    }
-
-    // Fallback: si "x" absent, utiliser __input__ si présent, sinon vecteur vide.
-    auto iti = float_inputs.find("__input__");
-    if (iti != float_inputs.end())
-    {
-        return forwardPassView(iti->second, training);
-    }
-
-    // Compat: beaucoup de tests/unités injectent une seule entrée nommée (ex: x0)
-    // sans alias explicite vers "x". Utiliser cette unique entrée comme ancre du forward.
-    if (float_inputs.size() == 1)
-    {
-        return forwardPassView(float_inputs.begin()->second, training);
-    }
-
+    // Select the same float anchor as the single-input forward.
     static const std::vector<float> empty;
-    return forwardPassView(empty, training);
+    const std::vector<float>* anchor = &empty;
+    const auto x = float_inputs.find("x");
+    const auto input = float_inputs.find("__input__");
+    if (x != float_inputs.end()) anchor = &x->second;
+    else if (input != float_inputs.end()) anchor = &input->second;
+    else if (float_inputs.size() == 1) anchor = &float_inputs.begin()->second;
+    const auto& output = forwardPassView(*anchor, training);
+    // Only token input channels are counted: labels, masks, positions and image
+    // indices must never inflate text consumption. Repeated forwards count again.
+    uint64_t count = 0;
+    const int pad = modelConfig.is_object()
+        ? modelConfig.value("padding_idx", tokenizer.getPadId()) : tokenizer.getPadId();
+    for (const char* name : {"__input__", "text_ids", "input_ids", "decoder_input_ids"}) {
+        const auto it = int_inputs.find(name);
+        if (it != int_inputs.end())
+            count += static_cast<uint64_t>(std::count_if(it->second.begin(), it->second.end(),
+                [&](int id) { return id != pad; }));
+    }
+    if (count) {
+        auto& usage = modelConfig["token_usage"];
+        if (!usage.is_object()) usage = json::object();
+        const char* key = training ? "training_processed_tokens" : "evaluation_processed_tokens";
+        usage[key] = usage.value(key, uint64_t{0}) + count;
+    }
+    return output;
 }
 
 std::optional<Model::TrainStepResult> Model::trainStep(const TrainStepRequest &request)
 {
-    applyRuntimeConfiguration();
+    applyRuntimeConfiguration(request.optimizer);
     if (request.optimizer == nullptr || request.target == nullptr)
         return std::nullopt;
 
@@ -2722,8 +2851,16 @@ size_t Model::totalParamCount() const
 
 void Model::allocateParams()
 {
+    training_forward_started_ = false;
+    training_backward_started_ = false;
     distributed_parameters_synced_ = false;
     for (auto& layer : layers) {
+        if(RuntimeHybridAttention::supported(layer.type_enum)) {
+            const auto geometry=RuntimeHybridAttention::geometry(layer);
+            if(layer.params_count && layer.params_count!=geometry.parameters)
+                throw std::invalid_argument("Hybrid attention packed parameter count mismatch: "+layer.name);
+            layer.params_count=geometry.parameters;continue;
+        }
         if (layer.type_enum == LayerType::CausalDepthwiseConv1d) {
             const auto geometry = RuntimeCausalSequence::checkedGeometry(layer);
             if (layer.params_count && layer.params_count != geometry.parameter_size)
@@ -2858,6 +2995,19 @@ void Model::initializeWeights(const std::string &method, unsigned int seed)
             fan_in = layer.in_features;
             fan_out = layer.out_features;
         }
+        else if ((layer.type_enum == LayerType::Embedding || layer.type_enum == LayerType::EmbeddingBag ||
+                  layer.type_enum == LayerType::Constant) && layer.embed_dim > 0)
+        {
+            // Token tables and learned queries do not contain a bias tail.
+            fan_in = fan_out = layer.embed_dim;
+        }
+        else if ((layer.type_enum == LayerType::SelfAttention ||
+                  layer.type_enum == LayerType::MultiHeadAttention ||
+                  layer.type_enum == LayerType::CrossAttention) && layer.embed_dim > 0)
+        {
+            fan_in = layer.embed_dim;
+            fan_out = layer.type_enum == LayerType::CrossAttention ? layer.embed_dim : 3 * layer.embed_dim;
+        }
         else if (layer.type_enum == LayerType::CausalDepthwiseConv1d)
         {
             const auto geometry = RuntimeCausalSequence::checkedGeometry(layer);
@@ -2898,7 +3048,38 @@ void Model::initializeWeights(const std::string &method, unsigned int seed)
         const size_t num_weights = layer.params_count;
         size_t num_pure_weights = num_weights;
 
-        if (layer.type_enum == LayerType::Linear && layer.in_features > 0 && layer.out_features > 0)
+        if (RuntimeHybridAttention::supported(layer.type_enum)) {
+            num_pure_weights=num_weights;
+        }
+        else if (layer.type_enum == LayerType::Constant || layer.type_enum == LayerType::Embedding ||
+            layer.type_enum == LayerType::EmbeddingBag)
+        {
+            num_pure_weights = num_weights;
+        }
+        else if ((layer.type_enum == LayerType::SelfAttention ||
+                  layer.type_enum == LayerType::MultiHeadAttention) && layer.embed_dim > 0)
+        {
+            const size_t dimension = static_cast<size_t>(layer.embed_dim);
+            size_t projection_weights = 4 * dimension * dimension;
+            if (layer.type_enum == LayerType::MultiHeadAttention && layer.num_kv_heads > 0 &&
+                layer.rope_theta > 0 && layer.num_heads > 0 && layer.embed_dim % layer.num_heads == 0)
+            {
+                const size_t key_dimension = static_cast<size_t>(layer.num_kv_heads) *
+                    (dimension / static_cast<size_t>(layer.num_heads));
+                projection_weights = dimension * (2 * dimension + 2 * key_dimension);
+            }
+            // The native attention layouts place optional biases after all
+            // projection matrices; never zero the last matrix rows as bias.
+            num_pure_weights = std::min(num_weights, projection_weights);
+        }
+        else if (layer.type_enum == LayerType::CrossAttention && layer.embed_dim > 0)
+        {
+            const size_t dimension = static_cast<size_t>(layer.embed_dim);
+            const size_t key_dimension = layer.in_features > 0 ?
+                static_cast<size_t>(layer.in_features) : dimension;
+            num_pure_weights = std::min(num_weights, 2 * dimension * dimension + 2 * key_dimension * dimension);
+        }
+        else if (layer.type_enum == LayerType::Linear && layer.in_features > 0 && layer.out_features > 0)
         {
             const size_t expected_w = static_cast<size_t>(layer.in_features) * static_cast<size_t>(layer.out_features);
             const size_t expected_b = layer.use_bias ? static_cast<size_t>(layer.out_features) : 0;
@@ -2937,14 +3118,53 @@ void Model::initializeWeights(const std::string &method, unsigned int seed)
         if (!weights_data)
             continue;
 
+        if (layer.type_enum == LayerType::LayerNorm || layer.type_enum == LayerType::RMSNorm)
+        {
+            // An affine norm starts as normalization alone. Random near-zero
+            // scales attenuate every Transformer residual branch and random
+            // offsets introduce a text-independent signal before learning.
+            size_t normalized = layer.in_features > 0 ? static_cast<size_t>(layer.in_features) :
+                layer.embed_dim > 0 ? static_cast<size_t>(layer.embed_dim) :
+                layer.type_enum == LayerType::LayerNorm && layer.use_bias ? num_weights / 2 : num_weights;
+            normalized = std::min(normalized, num_weights);
+            std::fill_n(weights_data, num_weights, 0.0f);
+            std::fill_n(weights_data, normalized, 1.0f);
+            layer.weight_block->releaseStreamedPages();
+            continue;
+        }
+
         // Keep the RNG stream independent of tensor size and worker count.
         std::normal_distribution<float> dist(0.0f, std_dev);
-        for (size_t i = 0; i < num_weights; ++i)
-        {
-            float value = (i >= num_pure_weights) ? 0.0f : dist(gen);
-            value = std::clamp(value, -3.0f, 3.0f); // ±3σ capture 99.7%
-            weights_data[i] = value;
+        auto initialize_chunk = [&](float* chunk, size_t offset, size_t count) {
+            for (size_t local = 0; local < count; ++local) {
+                const size_t i = offset + local;
+                float value = (i >= num_pure_weights) ? 0.0f : dist(gen);
+                value = std::clamp(value, -3.0f, 3.0f); // Same RNG and rounding order.
+                chunk[local] = value;
+            }
+        };
+        if (layer.weight_block->isStreamed()) layer.weight_block->forEachChunk(initialize_chunk);
+        else initialize_chunk(weights_data, 0, num_weights);
+        if(RuntimeHybridAttention::supported(layer.type_enum)) {
+            const auto geometry=RuntimeHybridAttention::geometry(layer);
+            std::normal_distribution<float> projection(0.f,.02f);
+            for(size_t i=0;i<num_weights;++i)weights_data[i]=projection(gen);
+            if(layer.type_enum==LayerType::GatedDeltaNet) {
+                std::fill_n(weights_data+geometry.conv,geometry.mix_width*size_t(geometry.kernel),0.f);
+                for(size_t c=0;c<geometry.mix_width;++c)weights_data[geometry.conv+c*size_t(geometry.kernel)]=1.f;
+                std::fill_n(weights_data+geometry.decay,geometry.heads,0.f);
+                std::fill_n(weights_data+geometry.dt,geometry.heads,-2.f);
+                std::fill_n(weights_data+geometry.norm,geometry.value_dim,1.f);
+            } else std::fill_n(weights_data+geometry.norm,2*size_t(geometry.key_dim),1.f);
         }
+        if ((layer.type_enum == LayerType::Embedding || layer.type_enum == LayerType::EmbeddingBag) &&
+            layer.embed_dim > 0 && layer.padding_idx >= 0)
+        {
+            const size_t first = static_cast<size_t>(layer.padding_idx) * static_cast<size_t>(layer.embed_dim);
+            if (first <= num_weights && static_cast<size_t>(layer.embed_dim) <= num_weights - first)
+                std::fill_n(weights_data + first, static_cast<size_t>(layer.embed_dim), 0.0f);
+        }
+        layer.weight_block->releaseStreamedPages();
     }
 
     std::cerr << "✓ Weights initialized (" << layers.size() << " layers, " << totalParamCount() << " parameters)" << std::endl;
@@ -3165,7 +3385,16 @@ void Model::restoreOptimizerState(Optimizer &opt) const
         }
         auto it = std::find_if(layers.begin(), layers.end(), [&](const Layer &l)
                                { return l.name == entry.name; });
-        if (it == layers.end() || !it->weight_block || it->getWeightsSize() != entry.size)
+        const size_t previous_vocab = modelConfig.value("dataset_previous_vocab_size", size_t{0});
+        const size_t embedding_dim = modelConfig.value("d_model", size_t{0});
+        const bool appended_embedding = it != layers.end() && it->weight_block &&
+            modelConfig.value("type", std::string{}) == "causal_lm" &&
+            modelConfig.value("dataset_append_only_vocab", false) &&
+            entry.name == "causal_lm/token_embedding" && embedding_dim > 0 && previous_vocab > 0 &&
+            entry.size == previous_vocab * embedding_dim && it->getWeightsSize() > entry.size &&
+            it->getWeightsSize() % embedding_dim == 0;
+        if (it == layers.end() || !it->weight_block ||
+            (it->getWeightsSize() != entry.size && !appended_embedding))
         {
             throw std::runtime_error("Optimizer checkpoint topology mismatch: " + entry.name);
         }
@@ -3180,7 +3409,7 @@ void Model::restoreOptimizerState(Optimizer &opt) const
     {
         const auto it = std::find_if(layers.begin(), layers.end(), [&](const Layer &l)
                                      { return l.name == entry.name; });
-        auto &block = opt.ensureMomentsFor(it->weight_block->getData(), entry.size);
+        auto &block = opt.ensureMomentsFor(it->weight_block->getData(), it->getWeightsSize());
         if (opt.usesFirstMoment())
             std::copy_n(opt.m.begin() + entry.offset, entry.size, block.m.begin());
         if (opt.usesSecondMoment())
@@ -3213,6 +3442,7 @@ void Model::applyParamUpdate(float learning_rate)
 // Multi-optimizer step
 void Model::optimizerStep(Optimizer &opt, float learning_rate, const Gradients *gradients)
 {
+    Mimir::Planning::Calibration::PassBudgetScope calibration_budget(opt.step == 0);
     if (params_frozen_)
     {
         throw std::runtime_error("Model::optimizerStep: parameters are frozen");
@@ -3395,6 +3625,8 @@ void Model::optimizerStep(Optimizer &opt, float learning_rate, const Gradients *
         AbstractRuntime *optimizer_runtime = nullptr;
         if (n && !RuntimeRouter::instance().dispatchOptimizer(update, &optimizer_runtime))
             throw std::runtime_error("No runtime completed optimizer update");
+
+        layer.weight_block->releaseStreamedPages();
 
         // NOTE: ne pas réinitialiser ici.
         // Les boucles d'entraînement modernes appellent zeroGradients() en début de step.
@@ -4054,6 +4286,21 @@ std::vector<float> Model::forwardPass(const std::vector<float> &input, bool trai
 
 const std::vector<float> &Model::forwardPassView(const std::vector<float> &input, bool training)
 {
+    // A failed/partial forward must never leave a previous training graph usable.
+    forward_state.is_valid = false;
+    struct ForwardValidityGuard {
+        bool& valid;
+        Model* owner;
+        bool completed = false;
+        ~ForwardValidityGuard() {
+            if (!completed) {
+                valid = false;
+                if (g_viz_capture_root == owner) g_viz_capture_root = nullptr;
+            }
+        }
+    } forward_validity{forward_state.is_valid, this};
+    Mimir::Planning::Calibration::PassBudgetScope calibration_budget(!training_forward_started_, training);
+    if (training) training_forward_started_ = true;
     auto &distributed = Mimir::DistributedRuntime::instance();
     if (distributed.initialized() && distributed.worldSize() > 1 &&
         !distributed_parameters_synced_)
@@ -4148,11 +4395,21 @@ const std::vector<float> &Model::forwardPassView(const std::vector<float> &input
     // INITIALIZATION: TensorStore + Validation
     // ========================================================================
 
-    // Clear et initialiser TensorStore avec l'input principal
+    // Public views may be passed back as input. Own such an input before
+    // clearing the store that owns it; external inputs keep the no-copy path.
+    std::vector<float> owned_input;
+    const std::vector<float>* stable_input = &input;
+    for (const auto& entry : tensor_store) {
+        if (&entry.second == &input) {
+            owned_input = input;
+            stable_input = &owned_input;
+            break;
+        }
+    }
     clearTensorStore();
-    storeTensor("x", input);
-    // Alias immuable de l'entrée (utile si le graphe réutilise le nom "x" pour la sortie avec une taille différente)
-    storeTensor("__input__", input);
+    storeTensor("x", *stable_input);
+    // Keep the original input independently of graphs overwriting x.
+    storeTensor("__input__", *stable_input);
 
     // Injection optionnelle d'entrées nommées (forwardPassNamed)
     if (pending_int_inputs_.has_value())
@@ -4644,10 +4901,10 @@ const std::vector<float> &Model::forwardPassView(const std::vector<float> &input
     if (!planner_enabled)
         RuntimeRouter::instance().planForwardLayerRoutes(layers);
 
-    // État du forward
+    // Inference replaces TensorStore too, so old backward snapshots are invalid.
+    forward_state.clear();
     if (training)
     {
-        forward_state.clear();
         forward_state.skip_connections_enabled = skip_connections_enabled;
         forward_state.is_valid = true;
     }
@@ -4732,6 +4989,9 @@ const std::vector<float> &Model::forwardPassView(const std::vector<float> &input
     // qui ne renseignent pas output_width/output_height (ex: activations).
     int viz_last_w = 0;
     int viz_last_h = 0;
+    // Shape-only records from this forward, keyed by the actual graph tensor.
+    // They never infer a cube from a flattened length or retain activations.
+    std::unordered_map<std::string, mimir::viz::LayerSpatialSnapshot> viz_spatial_metadata;
 
     auto record_fused_inputs = [&](const Layer &layer, const std::vector<const std::vector<float> *> &inputs,
                                    std::vector<float> *movable = nullptr)
@@ -4779,6 +5039,9 @@ const std::vector<float> &Model::forwardPassView(const std::vector<float> &input
                 context.stochastic_latent = modelConfig["stochastic_latent"].get<bool>();
             else if (modelConfig.contains("vae_stochastic_latent"))
                 context.stochastic_latent = modelConfig["vae_stochastic_latent"].get<bool>();
+            context.stochastic_latent = context.stochastic_latent &&
+                modelConfig.value("posterior_sampling_effective", true);
+            context.latent_noise_scale = modelConfig.value("posterior_noise_scale_effective", 1.f);
         }
         if (training)
             context.output_mask = &forward_state.layer_output_masks.back();
@@ -4895,8 +5158,13 @@ const std::vector<float> &Model::forwardPassView(const std::vector<float> &input
             continue;
         }
 
-        const auto layer_profile_start = std::chrono::steady_clock::now();
+        const auto layer_profile_start = layer_profile ? std::chrono::steady_clock::now()
+                                                     : std::chrono::steady_clock::time_point{};
         auto &layer = layers[layer_idx];
+        struct StreamedWeightsRelease {
+            tensor*& block;
+            ~StreamedWeightsRelease() { if (block) block->releaseStreamedPages(); }
+        } streamed_release{layer.weight_block};
         if (!layer.shared_weights_from.empty())
         {
             Layer *owner = getLayerByName(layer.shared_weights_from);
@@ -5174,6 +5442,9 @@ const std::vector<float> &Model::forwardPassView(const std::vector<float> &input
                     {
                     }
                 }
+                context.stochastic_latent = context.stochastic_latent &&
+                    modelConfig.value("posterior_sampling_effective", true);
+                context.latent_noise_scale = modelConfig.value("posterior_noise_scale_effective", 1.f);
             }
             if (training)
                 context.output_mask = &forward_state.layer_output_masks.back();
@@ -5340,7 +5611,10 @@ const std::vector<float> &Model::forwardPassView(const std::vector<float> &input
                 case LayerType::ReduceProd:
                 case LayerType::LowerTriangular:
                     return true;
-                // Spatial ops (déjà supportés)
+                // Spatial and volumetric operations.
+                case LayerType::Conv1d:
+                case LayerType::Conv3d:
+                case LayerType::Conv4d:
                 case LayerType::Conv2d:
                 case LayerType::ConvTranspose2d:
                 case LayerType::DepthwiseConv2d:
@@ -5383,6 +5657,8 @@ const std::vector<float> &Model::forwardPassView(const std::vector<float> &input
 
                 // Attention (affichage best-effort; utile pour diagnostiquer la mémoire K/V)
                 case LayerType::SelfAttention:
+                case LayerType::GatedDeltaNet:
+                case LayerType::GatedQueryAttention:
                 case LayerType::MultiHeadAttention:
                 case LayerType::CrossAttention:
 
@@ -5437,6 +5713,22 @@ const std::vector<float> &Model::forwardPassView(const std::vector<float> &input
                     return model_key + "/blocks/" + layer_key + "/" +
                            type_to_string(layer.type_enum);
                 };
+
+                const mimir::viz::LayerSpatialSnapshot* spatial_input = nullptr;
+                if (!input_names.empty()) {
+                    const auto found = viz_spatial_metadata.find(input_names.front());
+                    if (found != viz_spatial_metadata.end()) spatial_input = &found->second;
+                }
+                auto spatial_snapshot = mimir::viz::captureLayerSpatialGeometry(layer, layer_output,
+                    !inputs.empty() && inputs.front() ? inputs.front()->size() : 0, spatial_input);
+                const std::string spatial_output = resident_chain_executed ? resident_final_output_name :
+                    (layer.output.empty() ? "x" : layer.output);
+                // Retain axes only between nodes, without copying or keeping
+                // capacity for hundreds of sampled coordinate vectors.
+                auto spatial_samples = std::move(spatial_snapshot.samples);
+                auto spatial_metadata = spatial_snapshot;
+                spatial_snapshot.samples = std::move(spatial_samples);
+                viz_spatial_metadata[spatial_output] = std::move(spatial_metadata);
 
                 auto resize_viz_frame_nearest = [&](VizFrame &vf, int target_w, int target_h)
                 {
@@ -5891,6 +6183,7 @@ const std::vector<float> &Model::forwardPassView(const std::vector<float> &input
                         const int vh = std::max(1, oh / sy);
 
                         VizFrame vf;
+                        vf.spatial = spatial_snapshot;
 
                         auto sample_value = [&](int sample_c, size_t base) -> float
                         {
@@ -5930,6 +6223,9 @@ const std::vector<float> &Model::forwardPassView(const std::vector<float> &input
                             std::vector<float> map;
                             map.resize(static_cast<size_t>(vw) * static_cast<size_t>(vh) * 3, 0.0f);
 
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static) num_threads(std::min(4, omp_get_max_threads())) if(static_cast<size_t>(vw) * vh >= 16384 && !omp_in_parallel())
+#endif
                             for (int y = 0; y < vh; ++y)
                             {
                                 const int yy = y * sy;
@@ -5990,6 +6286,9 @@ const std::vector<float> &Model::forwardPassView(const std::vector<float> &input
                             px.resize(map.size());
                             if (image_like_preview)
                             {
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static) num_threads(std::min(4, omp_get_max_threads())) if(map.size() >= 49152 && !omp_in_parallel())
+#endif
                                 for (size_t i = 0; i < map.size(); ++i)
                                 {
                                     const float s = map[i] * inv;
@@ -6000,6 +6299,9 @@ const std::vector<float> &Model::forwardPassView(const std::vector<float> &input
                             }
                             else
                             {
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static) num_threads(std::min(4, omp_get_max_threads())) if(map.size() >= 49152 && !omp_in_parallel())
+#endif
                                 for (size_t i = 0; i < map.size(); i += 3)
                                 {
                                     const float signed_mean = map[i + 0] * inv;
@@ -6045,6 +6347,9 @@ const std::vector<float> &Model::forwardPassView(const std::vector<float> &input
                                         for (int cc = 0; cc < std::min(c, 3); ++cc)
                                             real_max = std::max(real_max, std::fabs(sample_value(cc, base)));
                                     }
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static) num_threads(std::min(4, omp_get_max_threads())) if(static_cast<size_t>(vw) * vh >= 16384 && !omp_in_parallel())
+#endif
                                 for (int y = 0; y < vh; ++y)
                                     for (int x = 0; x < vw; ++x)
                                     {
@@ -6172,6 +6477,7 @@ const std::vector<float> &Model::forwardPassView(const std::vector<float> &input
                     const float inv = 1.0f / (max_abs + 1e-6f);
 
                     VizFrame vf;
+                    vf.spatial = spatial_snapshot;
                     vf.pixels.resize(map.size());
                     for (size_t i = 0; i < map.size(); ++i)
                     {
@@ -6634,6 +6940,7 @@ const std::vector<float> &Model::forwardPassView(const std::vector<float> &input
     const auto& completed_output = getTensor(forward_output_name);
     observeCompletedForwardCorrelations(training);
     if (!training) captureRequestedLatentSpace(latent_space_optimizer_step_);
+    forward_validity.completed = true;
     return completed_output;
 }
 
@@ -6652,6 +6959,14 @@ std::vector<float> Model::forwardPromptImageSeed(const std::vector<float> &promp
 }
 
 Gradients Model::backwardPass(const std::vector<float> &loss_gradient)
+{
+    const std::string output = modelConfig.is_object()
+        ? modelConfig.value("forward_output_tensor", std::string("x")) : "x";
+    return backwardPassFromTensor(loss_gradient, output);
+}
+
+Gradients Model::backwardPassFromTensor(const std::vector<float> &loss_gradient,
+                                      const std::string& output_tensor)
 {
     const auto model_dtype = Mimir::parse_dtype(default_dtype_);
     if (!Mimir::dtype_is_floating(model_dtype))
@@ -6679,6 +6994,13 @@ Gradients Model::backwardPass(const std::vector<float> &loss_gradient)
         return grads;
     }
 
+    if (output_tensor.empty() || !hasTensor(output_tensor))
+        throw std::invalid_argument("Model::backwardPassFromTensor: unknown output tensor '" + output_tensor + "'");
+    if (getTensor(output_tensor).size() != loss_gradient.size())
+        throw std::invalid_argument("Model::backwardPassFromTensor: gradient size mismatch for '" + output_tensor + "'");
+
+    Mimir::Planning::Calibration::PassBudgetScope calibration_budget(!training_backward_started_);
+    training_backward_started_ = true;
     auto accumulate_grad = [](std::vector<float> &dst, const std::vector<float> &src)
     {
         if (dst.empty())
@@ -6693,10 +7015,26 @@ Gradients Model::backwardPass(const std::vector<float> &loss_gradient)
     };
     std::unordered_map<std::string, std::vector<float>> grad_store;
     grad_store.reserve(layers.size() + 2);
-    grad_store["x"] = loss_gradient;
+    grad_store[output_tensor] = loss_gradient;
+    // Containers live for one backward pass; their pointer/string capacity is
+    // reused across layers. Tensor ownership and accumulation order stay local
+    // to each operation, exactly as before.
+    std::vector<std::vector<float>> owned_grad_outputs, shape_only_inputs, grad_inputs;
+    std::vector<std::string> consumed_outputs;
+    std::vector<const std::vector<float> *> inputs, grad_outputs;
     for (size_t index = layers.size(); index-- > 0;)
     {
+        owned_grad_outputs.clear();
+        consumed_outputs.clear();
+        shape_only_inputs.clear();
+        inputs.clear();
+        grad_outputs.clear();
+        grad_inputs.clear();
         Layer &layer = layers[index];
+        struct StreamedWeightsRelease {
+            tensor*& block;
+            ~StreamedWeightsRelease() { if (block) block->releaseStreamedPages(); }
+        } streamed_release{layer.weight_block};
         if (!layer.shared_weights_from.empty())
         {
             Layer *owner = getLayerByName(layer.shared_weights_from);
@@ -6741,8 +7079,6 @@ Gradients Model::backwardPass(const std::vector<float> &loss_gradient)
             }
         }
         const bool split = layer.type_enum == LayerType::Split || layer.type_enum == LayerType::Chunk;
-        std::vector<std::vector<float>> owned_grad_outputs;
-        std::vector<std::string> consumed_outputs;
         if (split)
         {
             const bool explicit_split = layer.type_enum == LayerType::Split && !layer.split_sizes.empty();
@@ -6781,8 +7117,6 @@ Gradients Model::backwardPass(const std::vector<float> &loss_gradient)
         const auto &input_names = forward_state.layer_input_names.at(index);
         const auto &snapshots = forward_state.layer_inputs_multi.at(index);
         const auto &sizes = forward_state.layer_input_sizes_multi.at(index);
-        std::vector<std::vector<float>> shape_only_inputs;
-        std::vector<const std::vector<float> *> inputs, grad_outputs;
         if (snapshots.size() == input_names.size())
         {
             for (const auto &value : snapshots)
@@ -6830,7 +7164,6 @@ Gradients Model::backwardPass(const std::vector<float> &loss_gradient)
             context.output = &saved_output;
         if (!saved_mask.empty())
             context.output_mask = &saved_mask;
-        std::vector<std::vector<float>> grad_inputs;
         if (!RuntimeRouter::instance().dispatchBackwardLayer(inputs, grad_outputs, grad_inputs, layer, true, nullptr, context))
             throw std::runtime_error("Runtime backward failed for layer '" + layer.name + "' (" + layer.type + ")");
         // Runtime grad_bias is a compatibility view of packed gradients.

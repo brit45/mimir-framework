@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <mutex>
 #include "runtimes/portable/PortableStaging.hpp"
+#include "runtimes/portable/DeviceSelection.hpp"
 
 namespace VulkanCompute {
 
@@ -125,6 +126,7 @@ private:
     VkQueue computeQueue;
     uint32_t queueFamilyIndex;
     bool initialized;
+    int device_index_ = 0;
 
     // Resources for Linear kernel
     bool linear_ready_ = false;
@@ -217,8 +219,16 @@ public:
     ~ComputeEngine() {
         cleanup();
     }
+    bool deviceIsGpu() const {
+        if(!initialized || physicalDevice==VK_NULL_HANDLE)return false;
+        VkPhysicalDeviceProperties p{};vkGetPhysicalDeviceProperties(physicalDevice,&p);
+        return p.deviceType==VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU || p.deviceType==VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+    }
+
     
-    bool initialize() {
+    bool initialize(int device_index=0) {
+        if(initialized && device_index_==device_index)return true;
+        if(instance!=VK_NULL_HANDLE)cleanup();
         // 1. Create Vulkan instance
         VkApplicationInfo appInfo = {};
         appInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
@@ -239,7 +249,7 @@ public:
         
         // 2. Select physical device with compute capability
         uint32_t deviceCount = 0;
-        vkEnumeratePhysicalDevices(instance, &deviceCount, nullptr);
+        if(vkEnumeratePhysicalDevices(instance, &deviceCount, nullptr)!=VK_SUCCESS)return false;
         
         if (deviceCount == 0) {
             std::cerr << "No Vulkan devices found" << std::endl;
@@ -247,9 +257,10 @@ public:
         }
         
         std::vector<VkPhysicalDevice> devices(deviceCount);
-        vkEnumeratePhysicalDevices(instance, &deviceCount, devices.data());
+        if(vkEnumeratePhysicalDevices(instance, &deviceCount, devices.data())!=VK_SUCCESS)return false;
         
-        // Pick first device with compute queue
+        std::vector<PortableStaging::DeviceCandidate> candidates;
+        std::vector<uint32_t> compute_families;
         for (const auto& dev : devices) {
             uint32_t queueFamilyCount = 0;
             vkGetPhysicalDeviceQueueFamilyProperties(dev, &queueFamilyCount, nullptr);
@@ -257,21 +268,25 @@ public:
             std::vector<VkQueueFamilyProperties> queueFamilies(queueFamilyCount);
             vkGetPhysicalDeviceQueueFamilyProperties(dev, &queueFamilyCount, queueFamilies.data());
             
+            uint32_t compute_family=queueFamilyCount;
             for (uint32_t i = 0; i < queueFamilyCount; ++i) {
-                if (queueFamilies[i].queueFlags & VK_QUEUE_COMPUTE_BIT) {
-                    physicalDevice = dev;
-                    queueFamilyIndex = i;
+                if (queueFamilies[i].queueCount && (queueFamilies[i].queueFlags & VK_QUEUE_COMPUTE_BIT)) {
+                    compute_family=i;
                     break;
                 }
             }
             
-            if (physicalDevice != VK_NULL_HANDLE) break;
+            VkPhysicalDeviceProperties properties{};vkGetPhysicalDeviceProperties(dev,&properties);
+            candidates.push_back({properties.deviceType==VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ||
+                properties.deviceType==VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU,compute_family<queueFamilyCount});
+            compute_families.push_back(compute_family);
         }
-        
-        if (physicalDevice == VK_NULL_HANDLE) {
+        const auto selected=PortableStaging::selectDevice(candidates,device_index);
+        if (!selected) {
             std::cerr << "No compute-capable device found" << std::endl;
             return false;
         }
+        physicalDevice=devices[*selected];queueFamilyIndex=compute_families[*selected];device_index_=device_index;
         
         // 3. Create logical device
         float queuePriority = 1.0f;
@@ -337,6 +352,8 @@ public:
             instance = VK_NULL_HANDLE;
         }
         initialized = false;
+        physicalDevice=VK_NULL_HANDLE;
+        computeQueue=VK_NULL_HANDLE;
     }
     
     bool isInitialized() const { return initialized; }
@@ -537,7 +554,7 @@ public:
         std::lock_guard<std::recursive_mutex> lk(linear_mutex_);
         if (!initialized || !a || !b || !c || B <= 0 || M <= 0 || K <= 0 || N <= 0) return false;
         using namespace PortableStaging;
-        DeviceScope scope("VULKAN");
+        DeviceScope scope("VULKAN",device_index_);
         portable_device_ = scope.device;
         struct StagedBuffer {
             float* data = nullptr;

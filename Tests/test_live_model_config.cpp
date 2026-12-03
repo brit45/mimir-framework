@@ -14,6 +14,52 @@ struct AsyncMonitorPreviewTestAccess {
         monitor.processHtopKey('D');
     }
     static void key(AsyncMonitor& monitor, char key) { monitor.processHtopKey(key); }
+    static void liveReport() {
+        const auto directory=std::filesystem::temp_directory_path()/("mimir-live-report-"+
+            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        Model model;
+        model.modelConfig={{"type","basic_mlp"},{"checkpoint_dir",directory.string()},
+            {"training_state",{{"global_step",7}}},{"optimizer","sgd"},{"recon_loss","mse"}};
+        model.push("linear","Linear",1);auto& layer=model.getMutableLayers().back();
+        layer.in_features=layer.out_features=1;layer.use_bias=false;layer.inputs={"__input__"};layer.output="x";
+        model.allocateParams();layer.getWeights()[0]=1.f;
+        Optimizer optimizer;optimizer.type=OptimizerType::SGD;optimizer.step=7;
+        model.publishRuntimeConfiguration(&optimizer);
+        AsyncMonitor monitor;
+        monitor.bindRuntimeConfiguration(model.runtimeConfiguration());
+        monitor.configureLatentSpace(model.modelConfig);
+        model.bindLatentSpaceControl(monitor.latentSpaceControl());
+        monitor.configureMetricsCsv("",false);
+        AsyncMonitor::Metrics metrics;metrics.epoch=1;metrics.batch=7;metrics.loss=0.5f;metrics.lr=0.001f;
+        monitor.updateMetrics(metrics);
+        monitor.configureGraphReport(model.modelConfig);
+        const auto control=monitor.graph_report_control_;
+        if(control->state.load()!=GraphReportControl::State::Ready)throw std::runtime_error(control->messageSnapshot());
+        control->requested.store(true);monitor.graph_report_worker_cv_.notify_one();
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(15);
+        while(std::chrono::steady_clock::now()<deadline) {
+            // Only this owner thread may capture weights and optimizer moments.
+            model.applyRuntimeOptimizerConfiguration(optimizer);
+            const auto state=control->state.load(std::memory_order_acquire);
+            if(state==GraphReportControl::State::Complete || state==GraphReportControl::State::Failed)break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        monitor.stop();
+        if(control->state.load()!=GraphReportControl::State::Complete)throw std::runtime_error(control->messageSnapshot());
+        std::ifstream input(directory/"basic_mlp_graph_report.html");
+        const std::string html((std::istreambuf_iterator<char>(input)),{});
+        const std::string marker="<script type=\"application/json\" id=\"model-debug-data\">";
+        const auto start=html.find(marker);
+        if(start==std::string::npos)throw std::runtime_error("live HTML report missing model snapshot");
+        const auto data_start=start+marker.size();
+        const auto dump=json::parse(html.substr(data_start,html.find("</script>",data_start)-data_start));
+        if(dump.at("visualizations_3d").size()!=6 ||
+           dump.at("model_config").at("training_state").at("global_step")!=7)
+            throw std::runtime_error("live report lost current step or 3D views");
+        if(layer.getWeights()[0]!=1.f || optimizer.step!=7)throw std::runtime_error("live report changed training state");
+        std::filesystem::remove_all(directory);
+        std::cout<<"LIVE_GRAPH_REPORT_OK step=7 views=6 owner_thread_snapshot=1"<<std::endl;
+    }
     static bool independentKlControls() {
         AsyncMonitor monitor;
         auto config=std::make_shared<LiveModelConfig>();
@@ -34,6 +80,36 @@ struct AsyncMonitorPreviewTestAccess {
             if(e.key=="kl_logvar_weight" && (!e.pending || std::abs(e.pending->get<double>()-1.1)>1e-6)) return false;
         return !monitor.live_overrides_enabled_.load();
     }
+    static bool crossEntropyControls() {
+        AsyncMonitor monitor;
+        auto config=std::make_shared<LiveModelConfig>();
+        config->publish({{"recon_loss","ce",LiveModelConfig::Owner::Model,0,0,{"ce"},"token logits",std::nullopt}});
+        monitor.bindRuntimeConfiguration(config);
+        monitor.updateRuntimeTrainParams(0.001f,0,0.001f,1000,"CROSS_ENTROPY");
+        // With overrides disabled the manual slots are intentionally inactive;
+        // the runtime value is what the interfaces display and training uses.
+        const auto effective_loss = [&]() -> std::string {
+            const auto live=monitor.liveTrainParamsSnapshot();
+            return live.overrides_enabled ? live.recon_loss :
+                AsyncMonitor::reconLossName(monitor.runtime_recon_loss_index_.load());
+        };
+        if (effective_loss()!="ce") return false;
+        monitor.live_selected_parameter_=4;
+        monitor.adjustHtopSelectedParameter(1);
+        monitor.adjustHtopSelectedParameter(-1);
+        if (monitor.live_overrides_enabled_.load() || effective_loss()!="ce") return false;
+        std::string error;
+        if (!config->request("recon_loss","XENT",error) || config->request("recon_loss","bce",error)) return false;
+        const auto requested=monitor.liveTrainParamsSnapshot();
+        if (!requested.overrides_enabled || requested.recon_loss!="ce") return false;
+        // Editing an unrelated live value must preserve CE rather than turn it
+        // into MSE through a monitor/Viz conversion with an incomplete enum.
+        monitor.live_selected_parameter_=0;
+        monitor.adjustHtopSelectedParameter(1);
+        if (monitor.liveTrainParamsSnapshot().recon_loss!="ce") return false;
+        monitor.adjustHtopSelectedParameter(-1);
+        return monitor.liveTrainParamsSnapshot().recon_loss=="ce";
+    }
     static bool visible(AsyncMonitor& monitor) { return monitor.htop_->debugJsonVisible(); }
 };
 
@@ -42,8 +118,50 @@ static size_t index_of(const std::shared_ptr<LiveModelConfig>& config, const std
     for (size_t i=0; i<rows.size(); ++i) if(rows[i].key==key) return i;
     throw std::runtime_error("missing row " + key);
 }
+static void reportExportAndDirectory() {
+    Model model;model.modelConfig={{"type","basic_mlp"},{"checkpoint_dir","/tmp/mimir-model-output/checkpoints"}};
+    model.push("linear","Linear",1);auto& layer=model.getMutableLayers().back();
+    layer.in_features=layer.out_features=1;layer.use_bias=false;layer.inputs={"__input__"};layer.output="x";
+    model.allocateParams();layer.getWeights()[0]=1.f;
+    model.publishRuntimeConfiguration();auto config=model.runtimeConfiguration();
+    if(config->debugJsonDirectory()!="/tmp/mimir-model-output/checkpoints")throw std::runtime_error("checkpoint default directory not published");
+    DebugJsonExportDialog dialog;dialog.open(config->debugJsonDirectory());
+    if(dialog.directory!="/tmp/mimir-model-output/checkpoints")throw std::runtime_error("modal default directory");
+    dialog.directory="/tmp/user-chosen-directory";dialog.open(config->debugJsonDirectory());
+    if(dialog.directory!="/tmp/user-chosen-directory")throw std::runtime_error("modal lost user directory");
+    config->setDebugJsonDirectory("/tmp/another-model");dialog.open(config->debugJsonDirectory());
+    if(dialog.directory!="/tmp/another-model")throw std::runtime_error("modal did not follow model change");
+    const auto path=std::filesystem::temp_directory_path()/("mimir-report-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".json");
+    auto request=config->requestReportExport(path.string());
+    if(!request || request->done.load() || config->requestReportExport(path.string()))throw std::runtime_error("report request queue");
+    Optimizer optimizer;optimizer.type=OptimizerType::SGD;optimizer.step=7;
+    model.modelConfig["training_state"]={{"global_step",7}};
+    model.applyRuntimeConfiguration(&optimizer);
+    if(!request->done.load(std::memory_order_acquire) || !request->error.empty())throw std::runtime_error("report export not serviced at model boundary");
+    std::ifstream input(path);json report;input>>report;
+    if(report.at("format")!="mimir_debug_dump" || report.at("visualizations_3d").size()!=6)throw std::runtime_error("rich report snapshot incomplete");
+    if(report.at("visualizations_3d").at(0).at("document").at("model").at("optimizer_step")!=7)throw std::runtime_error("report step mismatch");
+    if(layer.getWeights()[0]!=1.f || optimizer.step!=7)throw std::runtime_error("report changed training state");
+    std::filesystem::remove(path);
+}
 int main(int argc, char** argv) {
+    if(argc>1 && std::string(argv[1])=="--report") {
+        AsyncMonitorPreviewTestAccess::liveReport();return 0;
+    }
+    reportExportAndDirectory();
     TASSERT_TRUE(AsyncMonitorPreviewTestAccess::independentKlControls());
+    TASSERT_TRUE(AsyncMonitorPreviewTestAccess::crossEntropyControls());
+    for (const auto* alias : {"ce", "CE", "cross_entropy", "cross-entropy", "XENT"}) {
+        const int index=mimir::viz::reconstructionLossIndex(alias);
+        TASSERT_TRUE(index==6 && std::string(mimir::viz::reconstructionLossName(index))=="ce");
+    }
+    auto loss_choices=std::make_shared<LiveModelConfig>();
+    loss_choices->publish({{"recon_loss","mse",LiveModelConfig::Owner::Model,0,0,
+        {"mse","mae","huber","charbonnier","gaussian_nll","bce"},"pixels",std::nullopt}});
+    TASSERT_TRUE(mimir::viz::nextReconstructionLoss(5,1,loss_choices)==0);
+    TASSERT_TRUE(mimir::viz::nextReconstructionLoss(0,-1,loss_choices)==5);
+    TASSERT_TRUE(mimir::viz::nextReconstructionLoss(5,1,{})==6);
+    TASSERT_TRUE(mimir::viz::nextReconstructionLoss(6,1,{})==0);
     Model model;
     model.modelConfig = {{"type","basic_mlp"},{"bbox_loss_weight",1.0},{"hidden_dim",16},{"training",{{"epochs",10}}}};
     model.push("linear", "Linear", 1);

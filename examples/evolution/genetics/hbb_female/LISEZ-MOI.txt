@@ -1,0 +1,12 @@
+PROFIL OVARIEN (FEMININ) - MODELE HBB, NON GENOME HUMAIN COMPLET
+
+Contenu : hbb_cds.fasta, protein.faa, genetic-config.json, chromosomes.json.
+Une seule paire de fragments du chromosome 11 est modelisee. Le second homologue est identique par hypothese.
+Le sexe feminin / le profil ovarien n'est PAS encode dans chromosomes.json.
+
+Lancer la partie genetique (depuis la racine du projet) :
+./examples/evolution/run.sh --file hbb_cds.fasta --genetic-config genetic-config.json --proteins protein.faa --chromosomes chromosomes.json --panel chromosomes
+
+Pour activer la production d'ovocytes, il faut utiliser le profil reproducteur ovarien du moteur (exemple cite par votre documentation : examples/evolution/genetics/reproductive_ovarian.json). Son contenu/schema exact n'a pas ete fourni ici ; il faut l'adapter/fusionner avec les annotations HBB sans perdre la correspondance protein_accession et coordonnees.
+
+Ce pack n'est pas un modele XX et ne simule pas 23 paires chromosomiques.

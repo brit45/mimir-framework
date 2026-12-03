@@ -93,7 +93,7 @@ assert(Mimir.Serialization.save(out.."/image_vae", "raw_folder",
         source = root / "text_vae/final/tensors" / source_relative
         assert tensor.read_bytes() == source.read_bytes(), source_relative
         assert tensor.read_bytes() == (root / "resumed/final" / tensor.relative_to(saved)).read_bytes()
-    run(ROOT / "scripts/inferences/lumen_text2img.lua", "--checkpoint", saved,
+    run(ROOT / "scripts/inferences/lumen_text2img_generate.lua", "--checkpoint", saved,
         "--headless", "--prompt", sentence, "--steps", 2, "--out", root / "sample.ppm")
     assert (root / "sample.ppm").read_bytes().startswith(b"P6\n8 8\n255\n")
     print("LUMEN_NATURAL_TEXT_VAE_OK")

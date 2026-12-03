@@ -24,7 +24,8 @@ class ConfigurationMatrix(unittest.TestCase):
     def test_full_factorial_counts_and_unique_identities(self):
         for runtimes, expected in (([], 1536), (['vulkan'], 3072),
                                    (['vulkan', 'opencl'], 6144),
-                                   (['cuda', 'vulkan', 'opencl'], 12288)):
+                                   (['cuda', 'vulkan'], 3072),
+                                   (['cuda', 'vulkan', 'opencl'], 6144)):
             configs = list(matrix.full_factorial(runtimes))
             self.assertEqual(matrix.configuration_count(runtimes), expected)
             self.assertEqual(len(configs), expected)
@@ -64,9 +65,9 @@ class ConfigurationMatrix(unittest.TestCase):
                 matrix.recommended(runtimes)
 
     def test_recommended_matrix_is_compact_and_covers_each_control(self):
-        for runtimes, expected in (([], 12), (['vulkan'], 13),
-                                   (['cuda', 'vulkan'], 15),
-                                   (['cuda', 'vulkan', 'opencl'], 16)):
+        for runtimes, expected, active in (([], 13, []), (['vulkan'], 15, ['vulkan']),
+                                   (['cuda', 'vulkan'], 14, ['cuda']),
+                                   (['cuda', 'vulkan', 'opencl'], 16, ['cuda', 'opencl'])):
             configs = matrix.recommended(runtimes)
             self.assertEqual(len(configs), expected)
             self.assertEqual(matrix.recommended_configuration_count(runtimes), expected)
@@ -75,10 +76,12 @@ class ConfigurationMatrix(unittest.TestCase):
             baseline = next(c for c in configs
                             if c['mimir_options']['planner_enabled']
                             and c['mimir_options']['planner_mode'] == 'cost'
-                            and c['environment']['OMP_WAIT_POLICY'] == 'active'
+                            and c['environment']['OMP_WAIT_POLICY'] == 'passive'
                             and all(c['environment'][flag] == '1'
-                                    for flag in (matrix.GPU_FLAGS[r] for r in runtimes)))
+                                    for flag in (matrix.GPU_FLAGS[r] for r in active)))
             baseline_env = baseline['environment']
+            self.assertEqual(baseline_env['MIMIR_CPU_ISA'], 'auto')
+            self.assertEqual(baseline_env['MIMIR_GPU_SHARED_MEMORY'], 'auto')
             self.assertEqual(baseline['mimir_options']['planner_dump'], False)
             self.assertEqual(baseline['mimir_options']['device_residency'], True)
             if runtimes:
@@ -100,12 +103,67 @@ class ConfigurationMatrix(unittest.TestCase):
                                if c['environment'][flag] == str(1 - default)
                                and c['mimir_options']['planner_mode'] == 'cost'
                                and c['mimir_options']['planner_enabled']
-                               and c['environment']['OMP_WAIT_POLICY'] == 'active'
+                               and c['environment']['OMP_WAIT_POLICY'] == 'passive'
                                and all(c['environment'][gpu_flag] == baseline_env[gpu_flag]
                                        for gpu_flag in matrix.GPU_FLAGS.values()))
                 changed = {key for key in baseline_env
                            if baseline_env[key] != variant['environment'][key]}
                 self.assertEqual(changed, {flag, 'MIMIR_PLANNER_JSON'})
+
+    def test_hardware_diagnostics_are_bounded_and_preserve_workload_precision(self):
+        for runtimes in ([], ['cuda'], ['opencl'], ['vulkan'], ['cuda', 'vulkan']):
+            configs = matrix.recommended(runtimes)
+            baseline = configs[0]['environment']
+            cpu_auto = next(c['environment'] for c in configs
+                            if c['environment']['MIMIR_CPU_ISA'] == 'auto'
+                            and c['mimir_options']['planner_enabled']
+                            and c['mimir_options']['planner_mode'] == 'cost'
+                            and c['environment']['OMP_WAIT_POLICY'] == 'passive'
+                            and all(c['environment'][flag] == '0'
+                                    for flag in matrix.GPU_FLAGS.values()))
+            scalar = next(c['environment'] for c in configs
+                          if c['environment']['MIMIR_CPU_ISA'] == 'scalar')
+            self.assertTrue(all(scalar[flag] == '0'
+                                for flag in matrix.GPU_FLAGS.values()))
+            if runtimes:
+                self.assertEqual(scalar['MIMIR_DISABLE_CPU'], '0')
+            self.assertEqual({key for key in cpu_auto if cpu_auto[key] != scalar[key]},
+                             {'MIMIR_CPU_ISA', 'MIMIR_PLANNER_JSON'})
+            self.assertTrue(all(c['environment']['MIMIR_CPU_ISA'] in {'auto', 'scalar'}
+                                for c in configs))
+            shared_off = [c['environment'] for c in configs
+                          if c['environment']['MIMIR_GPU_SHARED_MEMORY'] == 'off']
+            self.assertEqual(len(shared_off), int('vulkan' in runtimes and 'cuda' not in runtimes))
+            if shared_off:
+                self.assertEqual({key for key in baseline
+                                  if baseline[key] != shared_off[0][key]},
+                                 {'MIMIR_GPU_SHARED_MEMORY', 'MIMIR_PLANNER_JSON'})
+            # These cases compare the same FP32 workload. They do not introduce
+            # quantized or mixed-precision execution by changing tensor dtype.
+            self.assertTrue(all('dtype' not in key.lower()
+                                for c in configs for key in c['environment']))
+            self.assertEqual({c['environment']['OMP_WAIT_POLICY'] for c in configs},
+                             {'active', 'passive'})
+
+    def test_cuda_excludes_vulkan_from_entire_pool_even_if_a_row_disables_cuda(self):
+        for runtimes in (['cuda', 'vulkan'], ['vulkan', 'cuda'],
+                         ['opencl', 'vulkan', 'cuda']):
+            for profile in ('recommended', 'full'):
+                with self.subTest(runtimes=runtimes, profile=profile):
+                    configs = list(matrix.select(profile, runtimes))
+                    self.assertTrue(configs)
+                    self.assertTrue(any(c['environment']['MIMIR_GPU_CUDA'] == '1' for c in configs))
+                    self.assertTrue(any(c['environment']['MIMIR_GPU_CUDA'] == '0' for c in configs))
+                    for config in configs:
+                        self.assertEqual(config['environment']['MIMIR_GPU_VULKAN'], '0')
+                        self.assertEqual(config['environment']['MIMIR_DISABLE_VULKAN'], '1')
+                    self.assertEqual(configs, list(matrix.select(profile,
+                        ['cuda', 'opencl'] if 'opencl' in runtimes else ['cuda'])))
+        self.assertEqual(matrix._validated_runtimes(['opencl', 'vulkan', 'cuda']),
+                         ('cuda', 'opencl'))
+        for runtimes in (['vulkan'], ['vulkan', 'opencl']):
+            configs = list(matrix.full_factorial(runtimes))
+            self.assertEqual({c['environment']['MIMIR_GPU_VULKAN'] for c in configs}, {'0', '1'})
 
     def test_profile_selector_preserves_exhaustive_matrix(self):
         runtimes = ['cuda', 'vulkan']

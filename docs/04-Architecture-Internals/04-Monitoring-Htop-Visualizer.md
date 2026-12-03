@@ -318,3 +318,13 @@ pour le modèle courant. Voir [l'API Viz/Htop](../03-API-Reference/15-Viz-Htop.m
 - [Page précédente : Backends hardware : CPU / CUDA / ROCm / Vulkan / OpenCL](03-Hardware-Backends.md)
 - [Index de la documentation](../00-INDEX.md)
 - [Page suivante : Internals: AdvancedRAMManager (cache RAM / compression / spill disque)](05-AdvancedRAMManager.md)
+
+## Coût des annotations dans la Viz
+
+`setDatasetSample()` et `setLayerBlockImages()` publient les données brutes et une copie des annotations dans la boîte aux lettres du moniteur. Le thread d’entraînement ne rasterise pas les annotations et ne calcule pas les correspondances de features pour la Viz. La dernière capture complète remplace les captures intermédiaires non consommées.
+
+Le consommateur `takeVizUpdate()` prépare les contours, les cartes de pondération et les correspondances après avoir relâché le mutex du producteur. Il utilise les annotations de la capture terminée, même si l’entraînement a déjà commencé l’image suivante. Les captures brutes et les valeurs des tenseurs restent inchangées. Une même grille de poids est réutilisée entre les blocs de mêmes dimensions ; une correspondance est évaluée une fois par vecteur de features source puis réutilisée lors de son agrandissement.
+
+Pour les masques polygonaux, `BBoxSupervision::makeWeights()` conserve les mêmes 64 sous-échantillons par pixel et la même règle d’appartenance. Les intersections sont calculées par ligne de sous-échantillons au lieu de reparcourir tous les segments pour chaque point. Cette optimisation s’applique aussi à l’entraînement sans Viz : elle ne désactive ni les bbox, ni les masques, ni leur supervision.
+
+`FrameworkTest.BBoxSupervision` compare les poids au rasteriseur point par point, y compris les masques concaves, croisés et plus petits qu’un pixel. `MetricsTest.AsyncHistory` vérifie l’immutabilité, l’association image/annotations, le remplacement des captures et la publication de masques denses sans calcul visuel dans le producteur. Il affiche aussi le coût de publication avec et sans annotations. `VizTest.ButtonEvents` couvre le rendu natif et les cartes d’annotations.

@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 // CPU ISA dispatch is independent of GPU routing. No ISA-specific type escapes
 // this header, including when CPU dispatch headers are parsed by nvcc or HIP.
@@ -22,6 +23,23 @@ const char* isaName(Isa isa);
 Isa selectedIsa();
 bool requestIsa(Isa isa); // Unsupported requests return false, preserving selection.
 void clearIsaRequest();
+
+// Local overrides never override an explicit MIMIR_CPU_ISA or requestIsa().
+// They are nested and thread-local; parallel helpers propagate the chosen ISA
+// to their OpenMP workers instead of mutating the process-wide request.
+class IsaScope {
+    int previous_;
+public:
+    explicit IsaScope(Isa isa);
+    ~IsaScope();
+    IsaScope(const IsaScope&)=delete;
+    IsaScope& operator=(const IsaScope&)=delete;
+};
+bool selectionIsFixed();
+std::vector<Isa> calibrationCandidates();
+using AxpyKernel=void(*)(float*,const float*,float,std::size_t);
+// Select once outside fine-grained loops; the returned pointer remains valid.
+AxpyKernel preparedAxpy(bool fused=false);
 
 // Every output accumulates k in increasing order; SIMD lanes are independent
 // outputs, never a reassociated horizontal reduction. fused=false uses separate
@@ -54,6 +72,10 @@ void mul(float* out,const float* a,const float* b,std::size_t count);
 // out[i] += scale*x[i]; exact in-place aliasing is supported.
 void axpy(float* out,const float* x,float scale,std::size_t count,bool fused=false);
 float dot(const float* a,const float* b,std::size_t count,bool fused=false);
+// Continue a single ordered reduction from a previous accumulator. Strides
+// support convolution rows without packing or changing any FMA rounding.
+float dotContinue(const float* a,const float* b,std::size_t count,float initial,
+                  std::size_t a_step=1,std::size_t b_step=1,bool fused=false);
 void fp32ToFp16(std::uint16_t* dst,const float* src,std::size_t count);
 void fp16ToFp32(float* dst,const std::uint16_t* src,std::size_t count);
 } // namespace RuntimeSimd

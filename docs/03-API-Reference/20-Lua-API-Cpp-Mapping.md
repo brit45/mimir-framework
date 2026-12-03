@@ -3,18 +3,21 @@
 Cette page reflète `LuaScripting::registerAPI()` dans
 `src/scriptings/Lua/luaScripting/LuaScripting.cpp`. Les implémentations sont
 réparties dans `LuaScriptingModelAndRegistry.cpp`,
-`LuaScriptingRuntimeAndViz.cpp` et `LuaScriptingTokenizerDataset.cpp`.
+`LuaScriptingRuntimeAndViz.cpp`, `LuaScriptingTokenizerDataset.cpp`,
+`LuaScriptingGraph.cpp` et `LuaScriptingArchitectureExport.cpp`.
 
 Le stub IDE synchronisé est `ide/lua/mimir-api.lua`.
+La section [Doctypes C/C++](../09-Doctypes/00-INDEX.md) explique les prototypes,
+les types et la propriété des objets derrière ces appels.
 
 ## Modules enregistrés
 
 | Namespace Lua | Surface | Bindings principaux |
 | --- | --- | --- |
-| `Mimir.Model` | cycle de vie, graphe, forward/backward, optimiseur, dtype | `lua_createModel`, `lua_allocateParams`, `lua_forwardPass`, `lua_backwardPass`, `lua_optimizerStep`, `lua_modelDType` |
+| `Mimir.Model` | cycle de vie, graphe validé, identité, forward/backward, optimiseur, dtype | `lua_createModel`, `lua_createModelFromGraph`, `lua_modelInstanceId`, `lua_allocateParams`, `lua_forwardPass`, `lua_backwardPass`, `lua_optimizerStep`, `lua_modelDType` |
 | `Mimir.Architectures` | registre, configs, informations, dtypes | `lua_archAvailable`, `lua_archDefaultConfig`, `lua_archInfo`, `lua_archDtypes` |
 | `Mimir.Layers` | inspection du graphe courant | `lua_layersAvailable`, `lua_layersByType`, filtres `lua_compute*` |
-| `Mimir.Serialization` | save/load/détection/DebugJSON | `lua_saveCheckpoint`, `lua_loadCheckpoint`, `lua_detectFormat`, `lua_saveEnhancedDebugJson` |
+| `Mimir.Serialization` | save/load/détection/DebugJSON/export MPK | `lua_saveCheckpoint`, `lua_loadCheckpoint`, `lua_detectFormat`, `lua_saveEnhancedDebugJson`, `lua_exportArchitectureMpk` |
 | `Mimir.Checkpoint` | alias legacy save/load | `lua_saveCheckpoint`, `lua_loadCheckpoint` |
 | `Mimir.Tokenizer` | vocabulaire, BPE, tokens spéciaux, analyse | bindings `lua_*Tokenizer`, `lua_*Token`, `lua_*BPE` |
 | `Mimir.Dataset` | chargement, accès, séquences | `lua_loadDataset`, `lua_getDataset`, `lua_prepareSequences` |
@@ -35,9 +38,11 @@ enregistrés dans l'API actuelle.
 
 | Appel Lua | Binding C++ | Contrat synthétique |
 | --- | --- | --- |
-| `create(name, cfg?)` | `lua_createModel` | construit via le registre |
+| `create(name, cfg?)` | `lua_createModel` | construit via le registre ; accepte aussi un chemin `.mpk` ou `.mpk.bin` sans charger les poids |
 | `create_empty(name, cfg?)` | `lua_createEmptyModel` | mécanisme bas niveau des tests et imports, pas une voie utilisateur de définition d’architecture |
 | `create_from_config(cfg)` | `lua_createModelFromConfig` | choisit l'architecture depuis une config complète |
+| `create_from_graph(descriptor)` | `lua_createModelFromGraph` | valide et construit un `ScriptedGraphModel` ; retourne `true` ou `(false, err)` sans remplacer le modèle courant si le graphe est invalide |
+| `instance_id()` | `lua_modelInstanceId` | identité de l’instance native courante, non sérialisée ; chaîne ou `(nil, err)` sans modèle actif |
 | `build()` | `lua_buildModel` | no-op moderne, retourne le nombre de paramètres |
 | `allocate_params()` | `lua_allocateParams` | `(true, count)` ou `(false, err)` |
 | `init_weights(method?, seed?)` | `lua_initWeights` | initialise les poids |
@@ -57,6 +62,18 @@ enregistrés dans l'API actuelle.
 
 Les helpers `forward_prompt_image_seed`, `encode_prompt`, `get_optimizer`,
 `set_optimizer` et `reset_optimizer_state` ne sont pas enregistrés.
+
+`create_from_graph` est le point d’entrée natif de `nn.Module.build(...)` en
+JavaScript. Le descripteur indique formes, couches, connexions et sortie ;
+allocation et initialisation restent explicites dans l’API native. Voir
+[le tutoriel JS et MPK](../08-Tuto/18-Tuto-Architecture-JavaScript.md).
+
+Les callbacks ont la signature compatible avec l’API C de Lua
+`int(lua_State*)` : l’entier retourné compte les résultats empilés.
+Ce sont des méthodes statiques privées enregistrées par `LuaScripting`,
+pas une ABI C publique générale du moteur. La
+[fiche scripting et sérialisation](../09-Doctypes/03-Scripting-Serialization.md)
+précise la durée de vie de l’état Lua et les conversions d’erreur.
 
 ## `Mimir.Layers`
 
@@ -92,12 +109,23 @@ assert(decoded, err)
 
 ## Sérialisation
 
-| Appel | Formats/retour |
-| --- | --- |
-| `Serialization.save(path, format?, options?)` | `safetensors`, `raw_folder`, `debug_json` et alias |
-| `Serialization.load(path, format?, options?)` | format explicite ou auto-détection |
-| `Serialization.detect_format(path)` | `SAFETENSORS`, `RAWFOLDER`, `DEBUGJSON` ou `(nil, err)` |
-| `Serialization.save_enhanced_debug(path, options?)` | DebugJSON enrichi |
+| Appel | Binding C++ | Formats/retour |
+| --- | --- | --- |
+| `Serialization.save(path, format?, options?)` | `lua_saveCheckpoint` | `safetensors`, `raw_folder`, `debug_json`, `onnx` et alias ; `true` ou `(false, err)` |
+| `Serialization.load(path, format?, options?)` | `lua_loadCheckpoint` | format explicite, `auto` ou auto-détection si omis ; `true` ou `(false, err)` |
+| `Serialization.detect_format(path)` | `lua_detectFormat` | `SAFETENSORS`, `RAWFOLDER`, `DEBUGJSON`, `ONNX` ou `(nil, err)` |
+| `Serialization.save_enhanced_debug(path, options?)` | `lua_saveEnhancedDebugJson` | DebugJSON enrichi |
+| `Serialization.export_mpk(path, options?)` | `lua_exportArchitectureMpk` | architecture `.mpk`, binaire `.mpk.bin` optionnel ; `true` ou `(false, err)` |
+
+Le chargement ONNX reconstruit les opérations prises en charge ; les limites
+du lecteur et de l’export sont distinctes. DebugJSON reste en écriture
+seulement. Le [contrat de sérialisation](16-Serialization.md) détaille les
+formats et la reconstruction des modèles externes.
+
+`export_mpk` conserve les couches et connexions du modèle courant sans ses
+poids. `options.compile=true` produit aussi `<path>.bin` ; une chaîne choisit
+un autre chemin `.mpk.bin`. Ce callback utilise les codecs MPK partagés sous
+`ROOTWORK` ; MPK n’est pas une valeur de l’enum C++ `CheckpointFormat`.
 
 Les options de chargement effectivement lues sont `load_tokenizer`,
 `load_encoder`, `load_optimizer`, `strict_mode`, `validate_checksums`,
@@ -121,5 +149,6 @@ Il n'existe pas de global `Mimir.Args` : utilisez
 ## Étapes suivantes
 
 - [Vue d'ensemble de l'API](00-API-Overview.md)
+- [Doctypes C/C++](../09-Doctypes/00-INDEX.md)
 - [Stub EmmyLua](../../ide/lua/mimir-api.lua)
 - [`Mimir.IO`](21-IO.md)

@@ -4,10 +4,9 @@ Ce tutoriel prépare un petit corpus synthétique, apprend un BPE et vérifie sa
 sauvegarde. Il progresse de l'inspection de fichiers à la gestion des identifiants
 de tokens dans un entraînement reproductible. Aucun corpus externe n'est requis.
 
-Les exemples Lua manipulent des données et des assets. Ils ne définissent pas
-d'architecture : les graphes natifs sont écrits en C/C++ dans une classe dérivée
-de `Model`. Le format MPK reste une alternative expérimentale, incomplète pour
-un usage de production.
+Les exemples Lua de cet atelier préparent les données et les assets des modèles.
+La composition des architectures est présentée séparément dans les parcours
+[C++](02-Tuto-Ajouter-Modele.md) et [JavaScript](18-Tuto-Architecture-JavaScript.md).
 La règle complète est décrite dans le [contrat d'architecture](../07-Devs/08-Architecture-Contract.md).
 
 ## Prérequis et résultat

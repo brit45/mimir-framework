@@ -4,11 +4,16 @@ module top #(
     parameter integer REQUEST_TIMEOUT_CYCLES = CLOCK_HZ / 10,
     parameter integer LED_FAST_CYCLES = CLOCK_HZ / 12,
     parameter integer LED_SLOW_CYCLES = CLOCK_HZ / 2,
-    parameter integer LED_LEASE_CYCLES = CLOCK_HZ * 5
+    parameter integer LED_LEASE_CYCLES = CLOCK_HZ * 5,
+    parameter integer LED_CONTROL_MAX_SECONDS = 5,
+    parameter integer GPIO_PIN_COUNT = 98,
+    parameter integer GPIO_CONTROL_MAX_SECONDS = 5,
+    parameter integer GPIO_LEASE_CLOCK_HZ = CLOCK_HZ
 ) (
     input wire clk25,
     input wire serial_rx,
     output wire serial_tx,
+    inout wire [GPIO_PIN_COUNT - 1:0] gpio,
     (* LOC="A11", IO_TYPE="LVCMOS33" *) output wire led_green,
     (* LOC="B11", IO_TYPE="LVCMOS33" *) output wire led_red,
     (* LOC="A12", IO_TYPE="LVCMOS33" *) output wire led_blue
@@ -34,21 +39,105 @@ module top #(
     reg [4:0] fifo_write = 0;
     reg [4:0] fifo_read = 0;
     reg [5:0] fifo_count = 0;
+    wire jtag_clk, jtag_tdi, jtag_shift, jtag_update, jtag_reset_n, jtag_enable;
+    wire jtag_tdo, jtag_request_valid, jtag_response_pop, jtag_active;
+    wire [7:0] jtag_request_data;
+    wire [7:0] jtag_response_data = fifo_count != 0 ? tx_fifo[fifo_read] : 0;
+    reg jtag_active_meta = 0;
+    reg jtag_active_sync = 0;
+
+    JTAGG #(.ER1("ENABLED"), .ER2("DISABLED")) jtag_user_register (
+        .TCK(), .TMS(), .TDI(), .TDO(),
+        .JTDO1(jtag_tdo), .JTDO2(1'b0),
+        .JTDI(jtag_tdi), .JTCK(jtag_clk),
+        .JRTI1(), .JRTI2(), .JSHIFT(jtag_shift), .JUPDATE(jtag_update),
+        .JRSTN(jtag_reset_n), .JCE1(jtag_enable), .JCE2()
+    );
+
+    mimir_jtag_bridge jtag_bridge (
+        .sys_clk(clk25),
+        .jtag_clk(jtag_clk),
+        .jtag_enable(jtag_enable),
+        .jtag_shift(jtag_shift),
+        .jtag_update(jtag_update),
+        .jtag_reset_n(jtag_reset_n),
+        .jtag_tdi(jtag_tdi),
+        .jtag_tdo(jtag_tdo),
+        .response_data(jtag_response_data),
+        .response_valid(fifo_count != 0),
+        .request_data(jtag_request_data),
+        .request_valid(jtag_request_valid),
+        .response_pop(jtag_response_pop),
+        .jtag_active(jtag_active)
+    );
+
+    always @(posedge clk25) begin
+        jtag_active_meta <= jtag_active;
+        jtag_active_sync <= jtag_active_meta;
+    end
 
     reg [$clog2(REQUEST_TIMEOUT_CYCLES + 1)-1:0] request_idle = 0;
     reg matrix_valid = 0;
     // Manufacturer's iCESugar-Pro RGB pins are active-high.
     // Mapping is kept here deliberately, so the existing LPF stays unchanged.
     wire led_on, led_active;
-    // Explicit pad cells preserve three separate LOC attributes even though
-    // the white indicator drives all three channels with the same signal.
+    reg [2:0] led_user_rgb = 0;
+    reg led_user_active = 0, led_command_valid = 0;
+    reg [31:0] led_user_remaining = 0;
+    wire led_green_on = led_user_active ? led_user_rgb[1] : led_on;
+    wire led_red_on = led_user_active ? led_user_rgb[0] : led_on;
+    wire led_blue_on = led_user_active ? led_user_rgb[2] : led_on;
+    wire [GPIO_PIN_COUNT - 1:0] gpio_output_enable;
+    wire [GPIO_PIN_COUNT - 1:0] gpio_output_value;
+    wire [GPIO_PIN_COUNT - 1:0] gpio_input;
+    reg gpio_config_strobe = 0;
+    reg [7:0] gpio_pending_pin = 0;
+    reg [7:0] gpio_pending_mode = 0;
+    reg [7:0] gpio_pending_value = 0;
+    reg [7:0] gpio_pending_lease = 0;
+    genvar gpio_index;
+    generate
+        for (gpio_index = 0; gpio_index < GPIO_PIN_COUNT; gpio_index = gpio_index + 1) begin: gpio_pads
+            reg output_enable = 0;
+            reg output_value = 0;
+            reg [26:0] lease_remaining = 0;
+            assign gpio_output_enable[gpio_index] = output_enable;
+            assign gpio_output_value[gpio_index] = output_value;
+            always @(posedge clk25) begin
+                if (gpio_config_strobe && gpio_pending_pin == gpio_index) begin
+                    if (gpio_pending_mode == 0) begin
+                        output_enable <= 0;
+                        output_value <= 0;
+                        lease_remaining <= 0;
+                    end else begin
+                        output_enable <= 1;
+                        output_value <= gpio_pending_value[0];
+                        lease_remaining <= GPIO_LEASE_CLOCK_HZ*gpio_pending_lease;
+                    end
+                end else if (lease_remaining != 0) begin
+                    lease_remaining <= lease_remaining - 1'b1;
+                    if (lease_remaining == 1) begin
+                        output_enable <= 0;
+                        output_value <= 0;
+                    end
+                end
+            end
+            TRELLIS_IO #(.DIR("BIDIR")) pad(
+                .B(gpio[gpio_index]),
+                .I(output_value),
+                .T(~output_enable),
+                .O(gpio_input[gpio_index])
+            );
+        end
+    endgenerate
+    // Explicit pad cells preserve the board's separate RGB channel pins.
     // Match the existing LPF's 3.3 V UART on the shared I/O bank.
     (* LOC="A11", IO_TYPE="LVCMOS33" *) TRELLIS_IO #(.DIR("OUTPUT")) green_pad
-        (.B(led_green), .I(led_on), .T(1'b0), .O());
+        (.B(led_green), .I(led_green_on), .T(1'b0), .O());
     (* LOC="B11", IO_TYPE="LVCMOS33" *) TRELLIS_IO #(.DIR("OUTPUT")) red_pad
-        (.B(led_red), .I(led_on), .T(1'b0), .O());
+        (.B(led_red), .I(led_red_on), .T(1'b0), .O());
     (* LOC="A12", IO_TYPE="LVCMOS33" *) TRELLIS_IO #(.DIR("OUTPUT")) blue_pad
-        (.B(led_blue), .I(led_on), .T(1'b0), .O());
+        (.B(led_blue), .I(led_blue_on), .T(1'b0), .O());
 
     reg [3:0] caps_match = 0;
     reg [2:0] dot_match = 0;
@@ -56,6 +145,12 @@ module top #(
     reg [2:0] exec_match = 0;
     reg [2:0] matrix_load_match = 0;
     reg [2:0] matrix_exec_match = 0;
+    reg [2:0] led_match = 0;
+    reg [2:0] gpio_match = 0;
+    reg [2:0] gpio_state = 0;
+    reg gpio_command_valid = 0;
+    reg [1:0] led_state = 0;
+    reg [7:0] led_pending_color = 0;
     reg [1:0] dot_state = 0;
     reg [6:0] dot_length = 0;
     reg [6:0] dot_index = 0;
@@ -85,7 +180,7 @@ module top #(
     integer matrix_row;
 
     reg response_active = 0;
-    reg [2:0] response_kind = 0;
+    reg [3:0] response_kind = 0;
     reg [9:0] response_index = 0;
     reg [7:0] response_byte = 0;
 
@@ -180,9 +275,12 @@ module top #(
     wire request_pending = dot_state != 0 || load_state != 0 || exec_state != 0 ||
         matrix_load_state != 0 || matrix_exec_state != 0 || caps_match != 0 ||
         dot_match != 0 || load_match != 0 || exec_match != 0 ||
-        matrix_load_match != 0 || matrix_exec_match != 0 || io_match != 0 || io_state != 0 || checkpoint_begin_pending;
+        matrix_load_match != 0 || matrix_exec_match != 0 || led_match != 0 ||
+        led_state != 0 || gpio_match != 0 || gpio_state != 0 ||
+        io_match != 0 || io_state != 0 || checkpoint_begin_pending;
 
-    wire fifo_pop = !tx_busy && fifo_count != 0;
+    wire fifo_pop = (!jtag_active_sync && !tx_busy && fifo_count != 0) ||
+        jtag_response_pop;
     wire fifo_push = response_active && (fifo_count != FIFO_DEPTH || fifo_pop);
 
     wire [8:0] io_read_address = io_state==9 ?
@@ -212,8 +310,8 @@ module top #(
                 6: response_byte = "P";
                 7: response_byte = "G";
                 8: response_byte = 8'd1;
-                9: response_byte = 8'd3;
-                10: response_byte = 8'd15;
+                9: response_byte = 8'd5;
+                10: response_byte = 8'd63;
                 11, 12, 13: response_byte = 8'd0;
                 14: response_byte = 8'd64;
                 default: response_byte = 8'd0;
@@ -283,6 +381,29 @@ module top #(
                     else response_byte=(~checkpoint_crc) >> ((response_index-13)*8);
                 end
             endcase
+        end else if(response_kind==8) begin
+            case(response_index)
+                0: response_byte="L";
+                1: response_byte=led_command_valid ? "A" : "E";
+                2: response_byte=led_command_valid ? "C" : "R";
+                default: response_byte=led_command_valid ? "K" : "R";
+            endcase
+        end else if(response_kind==9) begin
+            case(response_index)
+                0: response_byte="G";
+                1: response_byte=gpio_command_valid ? "A" : "E";
+                2: response_byte=gpio_command_valid ? "C" : "R";
+                default: response_byte=gpio_command_valid ? "K" : "R";
+            endcase
+        end else if(response_kind==10) begin
+            case(response_index)
+                0: response_byte="G";
+                1: response_byte=gpio_command_valid ? "R" : "E";
+                2: response_byte=gpio_command_valid ? "S" : "R";
+                3: response_byte=gpio_command_valid ? "P" : "R";
+                default: response_byte=gpio_command_valid
+                    ? {7'b0,gpio_input[gpio_pending_pin]} : 8'hff;
+            endcase
         end else begin
             case (response_index)
                 0: response_byte = "M";
@@ -294,34 +415,52 @@ module top #(
     end
 
     always @(posedge clk25) begin
-        rx_meta <= serial_rx;
-        rx_sync <= rx_meta;
+        gpio_config_strobe<=0;
+        if(led_user_remaining!=0) begin
+            led_user_remaining<=led_user_remaining-1'b1;
+            if(led_user_remaining==1) led_user_active<=0;
+        end
         rx_ready <= 0;
 
-        if (!rx_busy) begin
-            if (!rx_sync) begin
-                rx_busy <= 1;
-                rx_clock <= CLOCKS_PER_BIT / 2;
-                rx_bit <= 0;
-            end
-        end else if (rx_clock == 0) begin
-            rx_clock <= CLOCKS_PER_BIT - 1;
-            if (rx_bit == 0) begin
-                if (rx_sync) rx_busy <= 0;
-                else rx_bit <= 1;
-            end else if (rx_bit <= 8) begin
-                rx_shift[rx_bit - 1] <= rx_sync;
-                rx_bit <= rx_bit + 1;
+        if (!jtag_active_sync) begin
+            rx_meta <= serial_rx;
+            rx_sync <= rx_meta;
+            if (!rx_busy) begin
+                if (!rx_sync) begin
+                    rx_busy <= 1;
+                    rx_clock <= CLOCKS_PER_BIT / 2;
+                    rx_bit <= 0;
+                end
+            end else if (rx_clock == 0) begin
+                rx_clock <= CLOCKS_PER_BIT - 1;
+                if (rx_bit == 0) begin
+                    if (rx_sync) rx_busy <= 0;
+                    else rx_bit <= 1;
+                end else if (rx_bit <= 8) begin
+                    rx_shift[rx_bit - 1] <= rx_sync;
+                    rx_bit <= rx_bit + 1;
+                end else begin
+                    rx_busy <= 0;
+                    if (rx_sync) rx_ready <= 1;
+                end
             end else begin
-                rx_busy <= 0;
-                if (rx_sync) rx_ready <= 1;
+                rx_clock <= rx_clock - 1'b1;
             end
         end else begin
-            rx_clock <= rx_clock - 1'b1;
+            rx_busy <= 0;
+            rx_meta <= 1;
+            rx_sync <= 1;
+        end
+
+        if (jtag_request_valid) begin
+            rx_shift <= jtag_request_data;
+            rx_ready <= 1;
         end
 
         if (rx_ready && dot_state == 0 && load_state == 0 && exec_state == 0 &&
-            matrix_load_state == 0 && matrix_exec_state == 0 && io_state == 0 && !checkpoint_begin_pending && !response_active) begin
+            matrix_load_state == 0 && matrix_exec_state == 0 && led_state == 0 &&
+            gpio_state == 0 && io_state == 0 && !checkpoint_begin_pending &&
+            !response_active) begin
             case (caps_match)
                 0: caps_match <= (rx_shift == "M") ? 1 : 0;
                 1: caps_match <= (rx_shift == "I") ? 2 : 0;
@@ -411,6 +550,31 @@ module top #(
                 end
                 default: matrix_exec_match <= 0;
             endcase
+            case (led_match)
+                0: led_match <= (rx_shift == "R") ? 1 : 0;
+                1: led_match <= (rx_shift == "G") ? 2 : 0;
+                2: led_match <= (rx_shift == "B") ? 3 : 0;
+                3: begin
+                    led_match <= 0;
+                    if(rx_shift == "!") led_state <= 1;
+                end
+                default: led_match <= 0;
+            endcase
+            case (gpio_match)
+                0: gpio_match <= (rx_shift == "G") ? 1 : 0;
+                1: gpio_match <= (rx_shift == "P") ? 2 : 0;
+                2: gpio_match <= (rx_shift == "I") ? 3 :
+                    ((rx_shift == "R") ? 4 : 0);
+                3: begin
+                    gpio_match <= 0;
+                    if(rx_shift == "!") gpio_state <= 1;
+                end
+                4: begin
+                    gpio_match <= 0;
+                    if(rx_shift == "?") gpio_state <= 5;
+                end
+                default: gpio_match <= 0;
+            endcase
             if(io_match==0) begin
                 if(rx_shift=="@") begin io_command<=32'h40; io_match<=1; end
             end else if(io_match<3) begin
@@ -425,11 +589,61 @@ module top #(
                 caps_match<=0;dot_match<=0;load_match<=0;exec_match<=0;
                 matrix_load_match<=0;matrix_exec_match<=0;
             end
+        end else if(rx_ready && gpio_state!=0) begin
+            case(gpio_state)
+                1: begin gpio_pending_pin<=rx_shift;gpio_state<=2;end
+                2: begin gpio_pending_mode<=rx_shift;gpio_state<=3;end
+                3: begin gpio_pending_value<=rx_shift;gpio_state<=4;end
+                4: begin
+                    gpio_state<=0;
+                    gpio_pending_lease<=rx_shift;
+                    gpio_command_valid<=gpio_pending_pin<GPIO_PIN_COUNT &&
+                        ((gpio_pending_mode==0 && gpio_pending_value==0 && rx_shift==0) ||
+                         (gpio_pending_mode==1 && gpio_pending_value<=1 &&
+                          rx_shift>0 && rx_shift<=GPIO_CONTROL_MAX_SECONDS));
+                    if(gpio_pending_pin<GPIO_PIN_COUNT &&
+                       ((gpio_pending_mode==0 && gpio_pending_value==0 && rx_shift==0) ||
+                        (gpio_pending_mode==1 && gpio_pending_value<=1 &&
+                         rx_shift>0 && rx_shift<=GPIO_CONTROL_MAX_SECONDS))) begin
+                        gpio_config_strobe<=1;
+                    end
+                    response_active<=1;response_kind<=9;response_index<=0;
+                end
+                5: begin
+                    gpio_pending_pin<=rx_shift;
+                    gpio_command_valid<=rx_shift<GPIO_PIN_COUNT;
+                    gpio_state<=0;
+                    response_active<=1;response_kind<=10;response_index<=0;
+                end
+                default: gpio_state<=0;
+            endcase
         end else if(rx_ready && checkpoint_begin_pending) begin
             checkpoint_begin_pending<=0;
             checkpoint_operation<=rx_shift<=2 ? rx_shift : 0;
             checkpoint_bytes<=0; checkpoint_crc<=32'hffffffff;
             response_active<=1;response_kind<=6;response_index<=0;
+        end else if(rx_ready && led_state!=0) begin
+            if(led_state==1) begin
+                led_pending_color<=rx_shift;
+                led_state<=2;
+            end else begin
+                led_state<=0;
+                led_command_valid<=
+                    (led_pending_color==0 && rx_shift==0) ||
+                    (led_pending_color>0 && led_pending_color<=7 &&
+                     rx_shift>0 && rx_shift<=LED_CONTROL_MAX_SECONDS);
+                if(led_pending_color==0 && rx_shift==0) begin
+                    led_user_active<=0;
+                    led_user_remaining<=0;
+                    led_user_rgb<=0;
+                end else if(led_pending_color>0 && led_pending_color<=7 &&
+                            rx_shift>0 && rx_shift<=LED_CONTROL_MAX_SECONDS) begin
+                    led_user_active<=1;
+                    led_user_remaining<=CLOCK_HZ*rx_shift;
+                    led_user_rgb<=led_pending_color[2:0];
+                end
+                response_active<=1;response_kind<=8;response_index<=0;
+            end
         end else if(rx_ready && io_state!=0 && io_state<9) begin
             case(io_state)
                 1: begin io_mode<=rx_shift;io_state<=2;end
@@ -623,13 +837,15 @@ module top #(
             matrix_load_match <= 0; matrix_exec_match <= 0;
             dot_state <= 0; load_state <= 0; exec_state <= 0;
             matrix_load_state <= 0; matrix_exec_state <= 0;
+            gpio_match<=0;gpio_state<=0;
             resident_length <= 0; matrix_valid <= 0;
             io_match<=0;io_state<=0;io_write_count<=0;checkpoint_begin_pending<=0;checkpoint_operation<=0;
+            led_match<=0;led_state<=0;
         end else request_idle <= request_idle + 1'b1;
 
         if (!tx_busy) begin
             tx_line <= 1;
-            if (fifo_count != 0) begin
+            if (!jtag_active_sync && fifo_count != 0) begin
                 tx_shift <= {1'b1, tx_fifo[fifo_read], 1'b0};
                 tx_bit <= 0;
                 tx_clock <= CLOCKS_PER_BIT - 1;
@@ -660,7 +876,10 @@ module top #(
                 (response_kind == 4 && response_index == 3) ||
                 (response_kind == 5 && response_index == io_output_length+10) ||
                 (response_kind == 6 && response_index == 3) ||
-                (response_kind == 7 && response_index == 16)) begin
+                (response_kind == 7 && response_index == 16) ||
+                (response_kind == 8 && response_index == 3) ||
+                (response_kind == 9 && response_index == 3) ||
+                (response_kind == 10 && response_index == 4)) begin
                 response_active <= 0;
             end else begin
                 response_index <= response_index + 1'b1;

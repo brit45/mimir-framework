@@ -50,7 +50,8 @@ using Identity=std::pair<uintptr_t,size_t>;
 using Key=std::tuple<int,size_t,unsigned,unsigned>;
 struct Route {
     std::array<AbstractRuntime*,maxRuntimes> order{};
-    size_t count=0,updates=0;
+    size_t count=0;
+    std::unordered_map<const float*, size_t> updates;
     int cpu_workers=1;
 };
 struct Cache {
@@ -60,6 +61,8 @@ struct Cache {
     std::vector<int> cpu_candidates;
 };
 // Same algorithm variant, state transfer layout and exact block size share a route.
+// Refresh counts belong to parameter blocks, so repeated transformer blocks
+// do not multiply the frequency of expensive timing probes.
 unsigned variant(const Optimizer& o) {
     if(o.type==OptimizerType::ADAFACTOR)
         return unsigned(o.adafactor_beta1>0.f) | (unsigned(o.adafactor_scale_parameter)<<1) |
@@ -138,6 +141,18 @@ bool RuntimeRouter::dispatchOptimizer(const RuntimeOptimizerRequest& request,Abs
         candidates[count]=runtime;identities[count++]={reinterpret_cast<uintptr_t>(runtime),Mimir::Planning::Calibration::configuration(*runtime)};
     }
     static thread_local Cache cache;
+    if(!Mimir::Planning::Calibration::enabled() && cache.routes.empty()) {
+        // The unmeasured route is CPU first. No calibration keys, worker
+        // candidate vectors or refresh bookkeeping are needed until tuning
+        // is enabled. Keep failure staging and the same fallback order.
+        for(bool cpu_pass:{true,false}) for(size_t i=0;i<count;++i) {
+            if(cpu(candidates[i])!=cpu_pass || !update(candidates[i],request,1))continue;
+            ++optimizerCounts()[candidates[i]->name()];
+            if(selected)*selected=candidates[i];
+            return true;
+        }
+        return false;
+    }
     const auto cpu_candidates=Policy::cpuCandidates();
     if(cache.generation!=optimizer_routing_generation_ || cache.available!=identities || cache.cpu_candidates!=cpu_candidates) {
         cache.routes.clear();cache.generation=optimizer_routing_generation_;cache.available=identities;cache.cpu_candidates=cpu_candidates;
@@ -153,12 +168,29 @@ bool RuntimeRouter::dispatchOptimizer(const RuntimeOptimizerRequest& request,Abs
     const unsigned moments=unsigned(request.first_moment!=nullptr) | (unsigned(request.second_moment!=nullptr)<<1);
     const Key key{int(request.optimizer->type),request.count,moments,variant(*request.optimizer)};
     auto found=cache.routes.find(key);
-    if(found==cache.routes.end() || found->second.updates>=refreshUpdates) {
-        Route route=calibrate(request,candidates,count);
-        if(!route.count){cache.routes.erase(key);return false;}
-        // Dynamic block shapes must not grow a thread's cache indefinitely.
-        if(found==cache.routes.end() && cache.routes.size()>=512)cache.routes.erase(cache.routes.begin());
-        found=cache.routes.insert_or_assign(key,route).first;
+    if(found==cache.routes.end() || found->second.updates[request.weights]>=refreshUpdates) {
+        const bool measurement_needed=Mimir::Planning::Calibration::enabled() &&
+            request.count<=Policy::calibrationBudget()/(12*sizeof(float));
+        if (measurement_needed && !Mimir::Planning::Calibration::consumeMeasurement()) {
+            if (found==cache.routes.end()) {
+                // No unmeasured route may enter the cache. Execute one real
+                // update on the safe CPU reference, retaining failure fallback.
+                for (bool cpu_pass : {true,false}) for (size_t i=0;i<count;++i) {
+                    if (cpu(candidates[i])!=cpu_pass || !update(candidates[i],request,1)) continue;
+                    ++optimizerCounts()[candidates[i]->name()];
+                    if (selected) *selected=candidates[i];
+                    return true;
+                }
+                return false;
+            }
+            // A previously measured route remains valid while refresh waits.
+        } else {
+            Route route=calibrate(request,candidates,count);
+            if(!route.count){cache.routes.erase(key);return false;}
+            // Dynamic block shapes must not grow a thread's cache indefinitely.
+            if(found==cache.routes.end() && cache.routes.size()>=512)cache.routes.erase(cache.routes.begin());
+            found=cache.routes.insert_or_assign(key,route).first;
+        }
     }
     auto& route=found->second;
     bool failed=false;
@@ -168,7 +200,8 @@ bool RuntimeRouter::dispatchOptimizer(const RuntimeOptimizerRequest& request,Abs
         ++optimizerCounts()[runtime->name()];
         if(selected)*selected=runtime;
         // A transient failure must not permanently pin the model to its fallback.
-        route.updates=failed?refreshUpdates:route.updates+1;
+        if(failed)cache.routes.erase(found);
+        else ++route.updates[request.weights];
         return true;
     }
     cache.routes.erase(found);

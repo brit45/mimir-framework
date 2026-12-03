@@ -142,6 +142,23 @@ size_t tensor::getSize() const {
     return data.size();
 }
 
+bool tensor::isStreamed() const {
+    return use_dynamic_alloc && dynamic_handle &&
+        bool(static_cast<const DynamicTensorAllocator::TensorHandle*>(dynamic_handle)->streamed);
+}
+
+void tensor::forEachChunk(const std::function<void(float*, size_t, size_t)>& visitor) {
+    float* values = getData();
+    if (isStreamed()) {
+        auto storage = static_cast<DynamicTensorAllocator::TensorHandle*>(dynamic_handle)->streamed;
+        storage->forEachChunk(visitor);
+    } else visitor(values, 0, getSize());
+}
+
+void tensor::releaseStreamedPages() const noexcept {
+    if (isStreamed()) static_cast<const DynamicTensorAllocator::TensorHandle*>(dynamic_handle)->streamed->releasePages();
+}
+
 // TensorSystem is an API facade; all numerical work belongs to a runtime.
 TensorSystem::TensorSystem() = default;
 TensorSystem::~TensorSystem() = default;

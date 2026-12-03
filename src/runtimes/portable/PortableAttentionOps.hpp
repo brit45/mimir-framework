@@ -29,7 +29,7 @@ inline bool attention(const std::vector<const std::vector<float>*>& in,std::vect
             const int offset=!g.cross?part*g.ed*g.ed:(part?g.ed*g.ed+(part-1)*g.ed:0);
             const int lda=g.cross && part?2*g.ed:g.ed;
             if(cublasSgemm(handle,g.cross?CUBLAS_OP_N:CUBLAS_OP_T,CUBLAS_OP_N,g.ed,length,features,&one,w.ptr+offset,lda,input,features,&zero,result,g.ed)!=CUBLAS_STATUS_SUCCESS)return false;
-            if(!dy && !g.cross && g.qbias>=0)launch("attention_add_bias", (n+threads-1)/threads,threads, result,w.ptr,n,g.ed,g.qbias+part*g.ed);
+            if(!g.cross && g.qbias>=0)launch("attention_add_bias", (n+threads-1)/threads,threads, result,w.ptr,n,g.ed,g.qbias+part*g.ed);
         }else launch("attention_project", (n+threads-1)/threads,threads, g.cross && part?kv.ptr:x.ptr,w.ptr,result,g,part,dy!=nullptr,n);
     }
     launch("attention_probabilities", g.heads*g.q,threads, q.ptr,k.ptr,p.ptr,g);
@@ -37,8 +37,8 @@ inline bool attention(const std::vector<const std::vector<float>*>& in,std::vect
         const int width=g.ed/g.heads;
         for(int h=0;h<g.heads;++h)if(cublasSgemm(handle,CUBLAS_OP_N,CUBLAS_OP_N,width,g.q,g.k,&one,v.ptr+h*width,g.ed,p.ptr+static_cast<size_t>(h)*g.q*g.k,g.k,&zero,ctx.ptr+h*width,g.ed)!=CUBLAS_STATUS_SUCCESS)return false;
     }else launch("attention_context", (nq+threads-1)/threads,threads, p.ptr,v.ptr,ctx.ptr,g,nq);
-    // CPU backward recomputes attention without bias and leaves its bias gradients untouched.
-    // Preserve that compatibility contract while forward supports both bias layouts.
+    // Reconstruct the same biased projections used by forward. All packed
+    // bias blocks receive the adjoint of the corresponding broadcast add.
     if(!dy){if(!y.alloc(nq))return false;
         if(handle){if(cublasSgemm(handle,CUBLAS_OP_N,CUBLAS_OP_N,g.ed,g.q,g.ed,&one,w.ptr+g.mainParameters-g.ed*g.ed,g.ed,ctx.ptr,g.ed,&zero,y.ptr,g.ed)!=CUBLAS_STATUS_SUCCESS)return false;
             if(g.obias>=0)launch("attention_add_bias", (nq+threads-1)/threads,threads, y.ptr,w.ptr,nq,g.ed,g.obias);
@@ -52,7 +52,7 @@ inline bool attention(const std::vector<const std::vector<float>*>& in,std::vect
     else launch("attention_output", (nq+threads-1)/threads,threads, ctx.ptr,w.ptr,grad.ptr,dc.ptr,g,nq);
     launch("attention_score_grad", g.heads*g.q,threads, p.ptr,v.ptr,dc.ptr,ds.ptr,g);
     for(int part=0;part<3;++part){const size_t n=part?nk:nq;launch("attention_projected_grad", (n+threads-1)/threads,threads, q.ptr,k.ptr,dc.ptr,p.ptr,ds.ptr,part==0?dq.ptr:(part==1?dk.ptr:dv.ptr),g,part,n);}
-    launch("attention_weight_grad", (g.mainParameters+threads-1)/threads,threads, x.ptr,kv.ptr,ctx.ptr,grad.ptr,dq.ptr,dk.ptr,dv.ptr,weights_grad.ptr,g,g.mainParameters);
+    launch("attention_weight_grad", (l.getWeightsSize()+threads-1)/threads,threads, x.ptr,kv.ptr,ctx.ptr,grad.ptr,dq.ptr,dk.ptr,dv.ptr,weights_grad.ptr,g,l.getWeightsSize());
     launch("attention_input_grad", (in[0]->size()+threads-1)/threads,threads, w.ptr,dq.ptr,dk.ptr,dv.ptr,dx.ptr,g,false,in[0]->size());
     if(g.cross)launch("attention_input_grad", (in[1]->size()+threads-1)/threads,threads, w.ptr,dq.ptr,dk.ptr,dv.ptr,dkv.ptr,g,true,in[1]->size());
     if(!finished())return false;

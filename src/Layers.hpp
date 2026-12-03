@@ -228,6 +228,7 @@ struct Layer {
     int head_dim = 64;            // Dimension par head
     int seq_len = 0;              // Sequence length pour attention
     bool causal = false;          // Causal mask
+    float partial_rotary_factor = 1.0f; // Fraction of head dimensions rotated by native gated attention.
     float rope_theta = 0.0f;      // > 0 applies RoPE to Q and K
 
     // === Custom: PatchEmbed (projection learnable des patches) ===

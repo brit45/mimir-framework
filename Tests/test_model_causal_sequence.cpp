@@ -3,6 +3,7 @@
 #include "Models/Registry/ModelArchitectures.hpp"
 #include "Serialization/LayerMetadata.hpp"
 #include "Serialization/Serialization.hpp"
+#include "runtimes/RuntimeRouter.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -29,9 +30,9 @@ const Layer* find(const Model& model, const std::string& name) {
     return it == layers.end() ? nullptr : &*it;
 }
 json fixture() {
-    return {{"vocab_size", 512}, {"seq_len", 6}, {"d_model", 8}, {"num_layers", 2},
+    return {{"causal_arch_version", 2}, {"local_conv_kernel", 3}, {"vocab_size", 512}, {"seq_len", 6}, {"d_model", 8}, {"num_layers", 2},
             {"num_heads", 2}, {"num_kv_heads", 1}, {"mlp_hidden", 12}, {"latent_dim", 4},
-            {"padding_idx", 0}, {"dtype", "float32"}, {"local_conv_dilation", 2}};
+            {"reflection_steps", 2}, {"padding_idx", 0}, {"dtype", "float32"}, {"local_conv_dilation", 2}};
 }
 void copyWeights(const Model& source, Model& destination) {
     for (auto& layer : destination.getMutableLayers()) {
@@ -130,8 +131,20 @@ void trainAndCompareComposite(Model& model, const json& cfg) {
             for (float value : layer.grad_weights) nonzero = nonzero || std::abs(value) > 1e-9f;
     }
     check(nonzero, "local convolution has no parameter gradient");
+    for (int step = 1; step <= 2; ++step) {
+        for (const auto* branch : {"proposal_in", "proposal_out", "decision"}) {
+            const auto* layer = find(model, "causal_lm/reflection" + std::to_string(step) + "/" + branch);
+            check(layer, "missing reflection/decision parameters");
+            check(std::any_of(layer->grad_weights.begin(), layer->grad_weights.end(),
+                             [](float value) { return std::isfinite(value) && std::abs(value) > 1e-9f; }),
+                  "reflection/decision branch has no gradient");
+        }
+    }
+
     auto* conv = model.getLayerByName("causal_lm/block1/local_conv");
     const std::vector<float> old(conv->getWeights(), conv->getWeights() + conv->getWeightsSize());
+    auto* decision = model.getLayerByName("causal_lm/reflection1/decision");
+    const std::vector<float> old_decision(decision->getWeights(), decision->getWeights() + decision->getWeightsSize());
     Optimizer optimizer; optimizer.type = OptimizerType::SGD; optimizer.decay_strategy = LRDecayStrategy::NONE;
     model.optimizerStep(optimizer, .01f);
     bool updated = false;
@@ -140,6 +153,8 @@ void trainAndCompareComposite(Model& model, const json& cfg) {
         updated = updated || old[i] != conv->getWeights()[i];
     }
     check(updated, "optimizer did not update convolution weights");
+    check(!std::equal(old_decision.begin(), old_decision.end(), decision->getWeights()),
+          "optimizer did not update decision weights");
 }
 
 Tokenizer alphabetTokenizer() {
@@ -154,6 +169,82 @@ Tokenizer alphabetTokenizer() {
     tokenizer.ensureVocabFromText(". , ; : = - ' / ( ) [ ] ! ? + _ %");
     return tokenizer;
 }
+size_t routedLossCalls() {
+    size_t total=0;
+    for (const auto& entry : RuntimeRouter::instance().reconstructionLossDispatchCounts()) total+=entry.second;
+    return total;
+}
+void routedCausalLoss() {
+    auto cfg=fixture();
+    auto model=ModelArchitectures::create("causal_lm",cfg);
+    auto reference=ModelArchitectures::create("causal_lm",cfg);
+    model->allocateParams();model->initializeWeights("xavier",91u);
+    reference->allocateParams();copyWeights(*model,*reference);
+    const std::vector<int> input{1,2,3,4,5,6}, targets{0,3,2,5,6,7}, mask{1,0,1,0,1,0};
+    const auto prediction=logits(*reference,input,true);
+    std::vector<float> gradient(prediction.size(),0.f);
+    double expected_loss=0.;
+    constexpr size_t vocab=512;
+    for(size_t position=0;position<input.size();++position) {
+        if(!mask[position])continue;
+        const float* row=prediction.data()+position*vocab;
+        const float maximum=*std::max_element(row,row+vocab);
+        double sum=0.;for(size_t token=0;token<vocab;++token)sum+=std::exp(double(row[token]-maximum));
+        expected_loss+=std::log(sum)+maximum-row[targets[position]];
+        for(size_t token=0;token<vocab;++token)
+            gradient[position*vocab+token]=float((std::exp(double(row[token]-maximum))/sum-
+                (token==size_t(targets[position])?1.:0.))/3. * .25);
+    }
+    reference->backwardPass(gradient);
+    Optimizer optimizer;
+    Model::TrainStepRequest request;
+    request.int_inputs={{"__input__",&input},{"target_ids",&targets},{"target_mask",&mask}};
+    request.optimizer=&optimizer;request.mode=Model::TrainStepMode::Accumulate;request.grad_scale=.25f;
+    model->zeroGradients();const size_t before=routedLossCalls();
+    const auto result=model->trainStep(request);
+    check(result && std::abs(result->loss-expected_loss/3.)<2e-6,"routed masked CE loss");
+    check(routedLossCalls()==before+1,"causal trainStep bypassed reconstruction router");
+    check(result->metrics.at("active_tokens")==3.f,"routed CE ignored the supervision mask/PAD target");
+    for(const auto& layer:model->getLayers()) {
+        const auto* expected=find(*reference,layer.name);
+        check(expected,"missing reference layer");
+        compare(layer.grad_weights,expected->grad_weights,"routed CE parameter gradient",3e-5f);
+        compare(layer.grad_bias,expected->grad_bias,"routed CE bias gradient",3e-5f);
+    }
+    auto excluded_targets=targets;excluded_targets[1]=19;excluded_targets[3]=21;excluded_targets[5]=23;
+    request.int_inputs["target_ids"]=&excluded_targets;
+    model->zeroGradients();const auto masked=model->trainStep(request);
+    check(masked && masked->loss==result->loss,"masked labels affected routed CE");
+
+    // Native validation runs with training=false. Uniform logits provide an
+    // independent CE oracle for both complete and short final chunks.
+    auto validation_cfg=fixture();validation_cfg["validate_every_steps"]=1;
+    validation_cfg["validate_items"]=1;validation_cfg["validate_holdout"]=false;
+    auto validation_model=ModelArchitectures::create("causal_lm",validation_cfg);
+    auto* causal=dynamic_cast<CausalLMModel*>(validation_model.get());check(causal,"causal validation model");
+    const std::string validation_corpus="alpha beta gamma delta epsilon alpha beta gamma delta";
+    causal->prepareTrainingCorpus(validation_corpus,512,20,"",7,false);
+    const auto framed=causal->getTokenizer().tokenizeBPE("<CONTEXT>"+validation_corpus+"</CONTEXT><FINAL>");
+    const size_t expected_validation_tokens=framed.size()-1; // all content plus EOS, excluding BOS
+    causal->allocateParams();
+    for(auto& layer:causal->getMutableLayers())if(layer.getWeights())
+        std::fill_n(layer.getWeights(),layer.getWeightsSize(),0.f);
+    Optimizer validation_optimizer;validation_optimizer.type=OptimizerType::SGD;
+    validation_optimizer.decay_strategy=LRDecayStrategy::NONE;validation_optimizer.weight_decay=0.f;
+    bool validated=false;const size_t validation_before=routedLossCalls();
+    const int completed=causal->trainCorpus(1,validation_optimizer,.001f,7,
+        [&](int,const Model::TrainStepResult& step,const Optimizer&) {
+            const double expected=std::log(double(causal->getConfig().vocab_size));
+            check(step.metrics.at("validation_performed")==1.f,"native validation did not run");
+            check(std::abs(step.metrics.at("validation_cross_entropy")-expected)<2e-6,"routed validation CE");
+            check(expected_validation_tokens>6 && step.metrics.at("validation_active_tokens")==expected_validation_tokens,
+                "validation omitted or duplicated supervised tokens across chunks");
+            check(routedLossCalls()>validation_before+1,"inference-mode validation bypassed loss router");
+            validated=true;
+        });
+    check(completed==1 && validated,"native routed validation incomplete");
+}
+
 void dynamicGeneration(CausalLMModel& model) {
     model.setTokenizer(alphabetTokenizer());
     const auto before_config = model.modelConfig;
@@ -162,6 +253,7 @@ void dynamicGeneration(CausalLMModel& model) {
     CausalLMModel::GenerationOptions options; options.max_new_tokens = 2; options.top_k = 1;
     options.temperature = 0.f; options.use_memory = false;
     const std::string prompt = "alpha beta alpha beta alpha beta alpha beta alpha beta";
+    const size_t inference_loss_calls=routedLossCalls();
     const auto generated = model.generateTokenIds(prompt, options);
     check(!generated.empty() && generated.back() == model.getTokenizer().getEosId(), "generation did not terminate with EOS");
     check(model.getTensor("causal_lm/block1/local_conv_out").size() > 6 * 8, "long prompt was cropped to training window");
@@ -171,6 +263,7 @@ void dynamicGeneration(CausalLMModel& model) {
     for (size_t i = 0; i < sequence_lengths.size(); ++i)
         check(model.getLayers()[i].seq_len == sequence_lengths[i], "generation did not restore layer sequence length");
     check(generated == model.generateTokenIds(prompt, options), "generation retained stale convolution state");
+    check(routedLossCalls()==inference_loss_calls,"generation computed a loss without targets");
     std::vector<int> tokens{1,2,3,4,5,6}, targets{2,3,4,5,6,7}, mask(6, 1);
     Optimizer optimizer; optimizer.type = OptimizerType::SGD; optimizer.decay_strategy = LRDecayStrategy::NONE;
     Model::TrainStepRequest request;
@@ -216,12 +309,15 @@ void roundtrip(Model& source, bool legacy) {
 }
 void legacyCompatibility() {
     auto old_cfg = fixture();
+    old_cfg.erase("reflection_steps");
+    old_cfg.erase("causal_arch_version");old_cfg.erase("local_conv_kernel");
     old_cfg["type"] = "causal_lm";
     old_cfg.erase("local_conv_dilation");
     auto legacy = ModelArchitectures::create("causal_lm", old_cfg);
     check(legacy->modelConfig.at("local_conv_kernel") == 0 && legacy->modelConfig.at("fused_swiglu") == false,
           "old serialized config activated new operations");
     checkGraph(*legacy, false, false);
+    check(!find(*legacy, "causal_lm/reflection1/decision"), "legacy checkpoint activated reflection");
     auto explicit_cfg = old_cfg;
     explicit_cfg["causal_arch_version"] = 1; explicit_cfg["local_conv_kernel"] = 0;
     explicit_cfg["fused_swiglu"] = false; explicit_cfg["local_conv_dilation"] = 1;
@@ -242,7 +338,7 @@ int main() {
         setTestEnvironment("MIMIR_RUNTIME_AUTOTUNE", "0"); setTestEnvironment("MIMIR_PLANNER_FUSION", "0");
         setTestEnvironment("MIMIR_PLANNER_BUFFER_REUSE", "0");
         const auto defaults = ModelArchitectures::defaultConfig("causal_lm");
-        check(defaults.at("causal_arch_version") == 2 && defaults.at("local_conv_kernel") == 3 &&
+        check(defaults.at("causal_arch_version") == 3 && defaults.at("local_conv_kernel") == 0 &&
               defaults.at("local_conv_dilation") == 1 && defaults.at("fused_swiglu") == true, "new registry defaults");
         auto cfg = fixture();
         auto model = ModelArchitectures::create("causal_lm", cfg);
@@ -250,7 +346,7 @@ int main() {
         model->allocateParams(); model->initializeWeights("xavier", 419u);
         causalPrefix(*model); localDependence(); trainAndCompareComposite(*model, cfg);
         auto* causal = dynamic_cast<CausalLMModel*>(model.get()); check(causal, "native CausalLMModel missing");
-        dynamicGeneration(*causal); roundtrip(*model, false); legacyCompatibility();
+        routedCausalLoss(); dynamicGeneration(*causal); roundtrip(*model, false); legacyCompatibility();
         std::cout << "CAUSAL_SEQUENCE_MODEL_OK\n"; return 0;
     } catch (const std::exception& error) { std::cerr << "CAUSAL_SEQUENCE_MODEL_FAILED: " << error.what() << '\n'; return 1; }
 }

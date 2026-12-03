@@ -23,7 +23,8 @@ namespace fs = std::filesystem;
 enum class CheckpointFormat {
     SafeTensors,    // SafeTensors spec-compliant single-file format
     RawFolder,      // Human-readable folder with JSON manifests
-    DebugJson       // Debug JSON dump (not for production)
+    DebugJson,      // Debug JSON dump (not for production)
+    Onnx            // ONNX inference graph (supported operators only)
 };
 
 enum class DType {
@@ -59,6 +60,7 @@ struct SaveOptions {
     bool include_activations = false;
     bool include_checksums = false;
     bool include_weight_deltas = false;
+    bool include_visualizations = false;
 };
 
 struct LoadOptions {

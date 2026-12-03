@@ -33,13 +33,38 @@ mimir_add_test(LRDecayTest.Boundaries           test_lr_decay_boundaries.cpp)
 mimir_add_test(SerializationTest.RoundTrip      test_serialization_roundtrip.cpp)
 mimir_add_test(SerializationTest.Deterministic  test_serialization_deterministic.cpp)
 mimir_add_test(SerializationTest.CorruptedInput test_serialization_corrupted.cpp)
+mimir_add_test(SerializationTest.WriteFailure test_checkpoint_write_failure.cpp)
+mimir_add_test(SerializationTest.LoadTransaction test_checkpoint_load_transaction.cpp)
+set_tests_properties(SerializationTest.WriteFailure PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+set_tests_properties(SerializationTest.RoundTrip SerializationTest.Deterministic
+    SerializationTest.CorruptedInput SerializationTest.WriteFailure SerializationTest.LoadTransaction PROPERTIES
+    ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_RUNTIME_AUTOTUNE=0;MIMIR_DISABLE_VULKAN=1;MIMIR_DISABLE_OPENCL=1;MIMIR_DISABLE_CUDA=1;MIMIR_DISABLE_ROCM=1")
 
 mimir_add_test(RegistryTest.CfgFromConfig        test_registry_cfg_from_config.cpp)
 mimir_add_test(RegistryTest.CreateFromConfig     test_registry_create_from_config.cpp)
 mimir_add_test(LuaTest.CreateFromConfig          test_lua_create_from_config.cpp)
+mimir_add_test(ModelTest.ScriptedGraph           test_scripted_architecture.cpp)
+mimir_add_test(SerializationTest.ArchitectureMPK test_architecture_mpk_export.cpp)
+set_tests_properties(ModelTest.ScriptedGraph SerializationTest.ArchitectureMPK PROPERTIES
+    TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_RUNTIME_AUTOTUNE=0")
+
+mimir_add_test(FrameworkTest.DatasetIndex          test_dataset_index.cpp)
+mimir_add_test(ModelTest.CausalDatasetStream       test_causal_dataset_stream.cpp)
+set_tests_properties(ModelTest.CausalDatasetStream PROPERTIES TIMEOUT 60
+    ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_RUNTIME_AUTOTUNE=0;MIMIR_DISABLE_VULKAN=1;MIMIR_DISABLE_OPENCL=1;MIMIR_DISABLE_CUDA=1;MIMIR_DISABLE_ROCM=1")
+mimir_add_test(ModelTest.CausalCorpusCoverage test_causal_corpus_coverage.cpp)
+set_tests_properties(ModelTest.CausalCorpusCoverage PROPERTIES TIMEOUT 60
+    ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_RUNTIME_AUTOTUNE=0;MIMIR_DISABLE_VULKAN=1;MIMIR_DISABLE_OPENCL=1;MIMIR_DISABLE_CUDA=1;MIMIR_DISABLE_ROCM=1")
+add_test(NAME LuaTest.CausalDatasetConfig
+    COMMAND $<TARGET_FILE:mimir> --lua scripts/tests/test_causal_dataset_config.lua)
+set_tests_properties(LuaTest.CausalDatasetConfig PROPERTIES
+    TIMEOUT 15 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
 mimir_add_test(FrameworkTest.TokenizerBasics      test_tokenizer_basics.cpp)
 mimir_add_test(FrameworkTest.TokenizerBPE         test_tokenizer_bpe.cpp)
+mimir_add_test(FrameworkTest.TokenizerDiskBPE     test_tokenizer_disk_bpe.cpp)
+set_tests_properties(FrameworkTest.TokenizerDiskBPE PROPERTIES TIMEOUT 120)
+mimir_add_test(FrameworkTest.TokenizerPreparationCache test_tokenizer_preparation_cache.cpp)
 mimir_add_test(FrameworkTest.EncoderBasics        test_encoder_basics.cpp)
 mimir_add_test(FrameworkTest.MemoryGuard          test_memory_guard.cpp)
 mimir_add_test(FrameworkTest.OverrideParsing      test_override_parsing.cpp)
@@ -81,6 +106,20 @@ mimir_add_test(SerializationTest.DebugJsonModel    test_serialization_debug_json
 mimir_add_test(SerializationTest.StrictMissingAssets test_serialization_strict_missing_assets.cpp)
 
 # Bridge API multi-runtime
+if(ENABLE_SCRIPTING_CSHARP)
+    mimir_add_test(BridgeTest.CSharpParity test_csharp_bridge.cpp)
+    set_tests_properties(BridgeTest.CSharpParity PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" ENVIRONMENT "OMP_NUM_THREADS=1")
+    find_program(MIMIR_CSHARP_TEST_DOTNET dotnet)
+    if(MIMIR_CSHARP_TEST_DOTNET)
+        add_test(NAME BridgeTest.CSharpConf
+            COMMAND ${CMAKE_COMMAND} -DMIMIR_BIN=$<TARGET_FILE:mimir>
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/test_csharp_conf.cmake)
+        add_test(NAME BridgeTest.CSharpSmoke COMMAND $<TARGET_FILE:mimir> --csharp scripts/examples/bridge_smoke.csx)
+        set_tests_properties(BridgeTest.CSharpConf BridgeTest.CSharpSmoke PROPERTIES
+            TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    endif()
+endif()
 if(ENABLE_SCRIPTING_RUST)
     find_program(MIMIR_RUST_TEST_COMPILER rustc)
     if(MIMIR_RUST_TEST_COMPILER)
@@ -97,6 +136,24 @@ if(ENABLE_SCRIPTING_RUST)
 endif()
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
+    if(UNIX)
+        add_test(NAME LuaTest.TokenizerPreparationResume COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/scripts/tests/test_tokenizer_preparation_resume.py --binary $<TARGET_FILE:mimir>)
+        set_tests_properties(LuaTest.TokenizerPreparationResume PROPERTIES
+            TIMEOUT 180 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    endif()
+    add_test(NAME LuaTest.ExternalLlamaConversion COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_SOURCE_DIR}/scripts/tests/test_external_llama_conversion.py --binary $<TARGET_FILE:mimir>)
+    set_tests_properties(LuaTest.ExternalLlamaConversion PROPERTIES
+        TIMEOUT 180 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1;MIMIR_DISABLE_VULKAN=1;MIMIR_DISABLE_OPENCL=1;MIMIR_DISABLE_ROCM=1")
+endif()
+if(Python3_Interpreter_FOUND AND UNIX)
+    add_test(NAME FrameworkTest.TokenizerScanProgress COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_SOURCE_DIR}/Tests/test_tokenizer_scan_progress.py)
+    set_tests_properties(FrameworkTest.TokenizerScanProgress PROPERTIES TIMEOUT 30)
+endif()
+if(Python3_Interpreter_FOUND)
     add_test(NAME BridgeTest.IDEHelpers
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/tools/generate_ide_helpers.py
             --binary $<TARGET_FILE:mimir> --check)
@@ -112,6 +169,11 @@ if(ENABLE_SCRIPTING_JS)
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/test_js_conf.cmake)
         add_test(NAME BridgeTest.JSSmoke
             COMMAND $<TARGET_FILE:mimir> --js scripts/examples/bridge_smoke.js)
+        add_test(NAME BridgeTest.JSArchitecture
+            COMMAND $<TARGET_FILE:mimir> --js scripts/tests/test_js_architecture.js)
+        set_tests_properties(BridgeTest.JSArchitecture PROPERTIES TIMEOUT 60
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" PASS_REGULAR_EXPRESSION "JS_ARCHITECTURE_OK"
+            ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_RUNTIME_AUTOTUNE=0")
         set_tests_properties(BridgeTest.JSConf BridgeTest.JSSmoke PROPERTIES
             TIMEOUT 15 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     endif()
@@ -129,6 +191,14 @@ mimir_add_test(ModelTest.WeightBlocks                test_model_weight_blocks.cp
 mimir_add_test(ModelTest.TrainStepFreeze             test_model_train_step_freeze.cpp)
 mimir_add_test(ModelTest.TrainStepDispatch           test_model_train_step_dispatch.cpp)
 mimir_add_test(RuntimeTest.ReconstructionLoss test_reconstruction_runtime.cpp)
+mimir_add_test(RuntimeTest.VAENoiseWarmup test_vae_noise_warmup.cpp)
+set_tests_properties(RuntimeTest.VAENoiseWarmup PROPERTIES TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_RUNTIME_AUTOTUNE=0;MIMIR_DISABLE_VULKAN=1;MIMIR_DISABLE_OPENCL=1;MIMIR_DISABLE_CUDA=1;MIMIR_DISABLE_ROCM=1")
+foreach(backend OPENCL VULKAN)
+    if(ENABLE_${backend})
+        add_test(NAME RuntimeTest.${backend}VAENoiseWarmup COMMAND RuntimeTest.VAENoiseWarmup ${backend})
+        set_tests_properties(RuntimeTest.${backend}VAENoiseWarmup PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120 LABELS "GPU;${backend}")
+    endif()
+endforeach()
 set_tests_properties(RuntimeTest.ReconstructionLoss PROPERTIES TIMEOUT 180)
 foreach(backend OPENCL VULKAN CUDA ROCM)
     if(ENABLE_${backend})
@@ -176,6 +246,9 @@ mimir_add_test(RuntimeTest.LayerOps       test_runtime_layer_ops.cpp)
 mimir_add_test(RuntimeTest.PixelShuffle   test_runtime_pixel_shuffle.cpp)
 mimir_add_test(RuntimeTest.NMS            test_runtime_nms.cpp)
 mimir_add_test(AutogradTest.Numerical     test_autograd_numerical.cpp)
+mimir_add_test(AutogradTest.FormulaAudit  test_cpu_formula_audit.cpp)
+set_tests_properties(AutogradTest.FormulaAudit PROPERTIES
+    TIMEOUT 90 ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_RUNTIME_AUTOTUNE=0")
 mimir_add_test(AutogradTest.RuntimeDispatch test_runtime_autograd_dispatch.cpp)
 mimir_add_test(ModelTest.ReconLosses      test_recon_losses.cpp)
 mimir_add_test(ModelTest.VAEConvContract  test_vae_conv_contract.cpp)
@@ -183,9 +256,27 @@ mimir_add_test(ModelTest.VAEKLControls test_vae_kl_controls.cpp)
 mimir_add_test(ModelTest.VAEConvLogvar test_vae_conv_logvar.cpp)
 set_tests_properties(ModelTest.VAEConvLogvar PROPERTIES TIMEOUT 90 ENVIRONMENT
     "OMP_NUM_THREADS=1;MIMIR_DISABLE_CUDA=1;MIMIR_DISABLE_ROCM=1;MIMIR_DISABLE_VULKAN=1;MIMIR_DISABLE_OPENCL=1;MIMIR_RUNTIME_AUTOTUNE=0")
+mimir_add_test(FrameworkTest.TextTokenCache test_text_token_cache.cpp)
+set_tests_properties(FrameworkTest.TextTokenCache PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_RUNTIME_AUTOTUNE=0;MIMIR_DISABLE_VULKAN=1;MIMIR_DISABLE_OPENCL=1;MIMIR_DISABLE_CUDA=1;MIMIR_DISABLE_ROCM=1")
+mimir_add_test(ModelTest.VAETextInferenceCache test_vae_text_inference_cache.cpp)
+set_tests_properties(ModelTest.VAETextInferenceCache PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_RUNTIME_AUTOTUNE=0;MIMIR_DISABLE_VULKAN=1;MIMIR_DISABLE_OPENCL=1;MIMIR_DISABLE_CUDA=1;MIMIR_DISABLE_ROCM=1")
+mimir_add_test(ModelTest.VAETextStepRng test_vae_text_rng.cpp)
+set_tests_properties(ModelTest.VAETextStepRng PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_RUNTIME_AUTOTUNE=0;MIMIR_DISABLE_VULKAN=1;MIMIR_DISABLE_OPENCL=1;MIMIR_DISABLE_CUDA=1;MIMIR_DISABLE_ROCM=1")
 mimir_add_test(ModelTest.VAETextContext test_vae_text_context.cpp)
+set_tests_properties(ModelTest.VAETextContext PROPERTIES TIMEOUT 60
+    ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_RUNTIME_AUTOTUNE=0;MIMIR_DISABLE_VULKAN=1;MIMIR_DISABLE_OPENCL=1;MIMIR_DISABLE_CUDA=1;MIMIR_DISABLE_ROCM=1")
+mimir_add_test(ModelTest.Initialization test_model_initialization.cpp)
+set_tests_properties(ModelTest.Initialization PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_RUNTIME_AUTOTUNE=0;MIMIR_DISABLE_VULKAN=1;MIMIR_DISABLE_OPENCL=1;MIMIR_DISABLE_CUDA=1;MIMIR_DISABLE_ROCM=1")
+mimir_add_test(ModelTest.VAETextLearning test_vae_text_learning.cpp)
+set_tests_properties(ModelTest.VAETextLearning PROPERTIES TIMEOUT 180 ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_RUNTIME_AUTOTUNE=0;MIMIR_DISABLE_VULKAN=1;MIMIR_DISABLE_OPENCL=1;MIMIR_DISABLE_CUDA=1;MIMIR_DISABLE_ROCM=1")
+mimir_add_test(ModelTest.VAETextStructured test_vae_text_structured.cpp)
+set_tests_properties(ModelTest.VAETextStructured PROPERTIES TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_RUNTIME_AUTOTUNE=0;MIMIR_DISABLE_VULKAN=1;MIMIR_DISABLE_OPENCL=1;MIMIR_DISABLE_CUDA=1;MIMIR_DISABLE_ROCM=1")
+mimir_add_test(ModelTest.VAETextReconLoss test_vae_text_recon_loss.cpp)
+set_tests_properties(ModelTest.VAETextReconLoss PROPERTIES TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_RUNTIME_AUTOTUNE=0;MIMIR_DISABLE_VULKAN=1;MIMIR_DISABLE_OPENCL=1;MIMIR_DISABLE_CUDA=1;MIMIR_DISABLE_ROCM=1")
 mimir_add_test(ModelTest.VAEConvLatentContext test_vae_conv_latent.cpp)
 mimir_add_test(ModelTest.LumenDiffusionStructure test_lumen_diffusion_structure.cpp)
+mimir_add_test(ModelTest.LumenVAETextTokenization test_lumen_vae_text_tokenization.cpp)
+set_tests_properties(ModelTest.LumenVAETextTokenization PROPERTIES TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_RUNTIME_AUTOTUNE=0;MIMIR_DISABLE_VULKAN=1;MIMIR_DISABLE_OPENCL=1;MIMIR_DISABLE_CUDA=1;MIMIR_DISABLE_ROCM=1")
 set_tests_properties(
     ModelTest.VAEConvLatentContext
     ModelTest.LumenDiffusionStructure
@@ -193,6 +284,7 @@ set_tests_properties(
 mimir_add_test(VizTest.TextPayload             test_viz_text_payload.cpp)
 mimir_add_test(MetricsTest.AsyncHistory test_async_monitor_history.cpp)
 mimir_add_test(LuaTest.VAETextVizBridge test_lua_vae_text_viz.cpp)
+set_tests_properties(LuaTest.VAETextVizBridge PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90)
 mimir_add_test(MetricsTest.GradientDiagnostics test_gradient_diagnostics.cpp)
 mimir_add_test(MetricsTest.HtopCsv             test_htop_metrics_csv.cpp)
 if(NOT MIMIR_VIZ_BACKEND STREQUAL "NONE")
@@ -204,6 +296,24 @@ add_executable(VizTest.AnnotationFeatureBounds test_annotation_feature_bounds.cp
 target_include_directories(VizTest.AnnotationFeatureBounds PRIVATE ../src ../src/include)
 add_test(NAME VizTest.AnnotationFeatureBounds COMMAND VizTest.AnnotationFeatureBounds)
 set_tests_properties(VizTest.AnnotationFeatureBounds PROPERTIES TIMEOUT 15)
+
+add_executable(FrameworkTest.AnnotorConventions test_annotor_conventions.cpp)
+target_compile_features(FrameworkTest.AnnotorConventions PRIVATE cxx_std_17)
+target_include_directories(FrameworkTest.AnnotorConventions PRIVATE ../src ../src/include)
+add_test(NAME FrameworkTest.AnnotorConventions COMMAND FrameworkTest.AnnotorConventions)
+set_tests_properties(FrameworkTest.AnnotorConventions PROPERTIES TIMEOUT 15)
+
+add_executable(VizTest.AnnotationConventions test_annotation_conventions_overlay.cpp)
+target_compile_features(VizTest.AnnotationConventions PRIVATE cxx_std_17)
+target_include_directories(VizTest.AnnotationConventions PRIVATE ../src ../src/include)
+add_test(NAME VizTest.AnnotationConventions COMMAND VizTest.AnnotationConventions)
+set_tests_properties(VizTest.AnnotationConventions PROPERTIES TIMEOUT 15)
+
+add_test(NAME LuaTest.AnnotorConventions
+    COMMAND $<TARGET_FILE:mimir> --lua scripts/tests/test_annotor_conventions.lua)
+set_tests_properties(LuaTest.AnnotorConventions PROPERTIES
+    TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_RUNTIME=cpu;MIMIR_RUNTIME_AUTOTUNE=0;MIMIR_DISABLE_VULKAN=1;MIMIR_DISABLE_OPENCL=1;MIMIR_DISABLE_CUDA=1;MIMIR_DISABLE_ROCM=1")
 mimir_add_test(ModelTest.MedicalDetector test_medical_detector_model.cpp)
 
 # Le runtime FPGA n'est pas encore composé dans le routeur global. Ces tests
@@ -276,6 +386,23 @@ set_tests_properties(FrameworkTest.DatasetAnnotations PROPERTIES TIMEOUT 60 ENVI
 
 mimir_add_test(SerializationTest.ActiveState test_checkpoint_active_state.cpp)
 set_tests_properties(SerializationTest.ActiveState PROPERTIES TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1")
+if(Python3_Interpreter_FOUND)
+    add_test(NAME IntegrationTest.CheckpointScriptIntegrity
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/tests/test_checkpoint_script_integrity.py)
+    set_tests_properties(IntegrationTest.CheckpointScriptIntegrity PROPERTIES
+        TIMEOUT 180 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        ENVIRONMENT "MIMIR_TEST_BINARY=$<TARGET_FILE:mimir>")
+    add_test(NAME IntegrationTest.VAECheckpointStop
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/tests/test_vae_checkpoint_stop.py)
+    set_tests_properties(IntegrationTest.VAECheckpointStop PROPERTIES
+        TIMEOUT 180 SKIP_RETURN_CODE 77 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        ENVIRONMENT "MIMIR_TEST_BIN=$<TARGET_FILE:mimir>")
+endif()
+add_test(NAME LuaTest.VAEValidationResumeIntegrity
+    COMMAND $<TARGET_FILE:mimir> --lua scripts/tests/test_vae_validation_resume_integrity.lua)
+set_tests_properties(LuaTest.VAEValidationResumeIntegrity PROPERTIES
+    TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_RUNTIME=cpu;MIMIR_RUNTIME_AUTOTUNE=0;MIMIR_DISABLE_VULKAN=1;MIMIR_DISABLE_OPENCL=1;MIMIR_DISABLE_CUDA=1;MIMIR_DISABLE_ROCM=1")
 
 mimir_add_test(ModelTest.SkipConnections test_skip_connections.cpp)
 add_test(NAME ModelTest.SkipConnectionsUnplanned COMMAND ModelTest.SkipConnections)
@@ -284,6 +411,10 @@ set_tests_properties(ModelTest.SkipConnections PROPERTIES ENVIRONMENT "OMP_NUM_T
 set_tests_properties(ModelTest.SkipConnectionsUnplanned PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_ENABLE_PLANNER=0")
 
 mimir_add_test(ModelTest.LiveConfiguration test_live_model_config.cpp)
+add_test(NAME IntegrationTest.LiveGraphReport COMMAND ModelTest.LiveConfiguration --report)
+set_tests_properties(IntegrationTest.LiveGraphReport PROPERTIES
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" TIMEOUT 30
+    ENVIRONMENT "ROOTWORK=${CMAKE_SOURCE_DIR};OMP_NUM_THREADS=1;MIMIR_DISABLE_VULKAN=1;MIMIR_DISABLE_OPENCL=1;MIMIR_DISABLE_CUDA=1;MIMIR_DISABLE_ROCM=1;MIMIR_RUNTIME_AUTOTUNE=0")
 mimir_add_test(VizTest.ModelGraphSnapshot test_model_graph_snapshot.cpp)
 mimir_add_test(VizTest.HtopModelGraph test_htop_model_graph.cpp)
 if(UNIX AND NOT APPLE)
@@ -329,6 +460,18 @@ endif()
 
 # Real event dispatcher with an offscreen window; skip when SFML has no display.
 mimir_add_test(VizTest.ButtonEvents test_viz_events.cpp)
+target_compile_definitions(VizTest.ButtonEvents PRIVATE MIMIR_TEST_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+mimir_add_test(VizTest.MeasuredTextWrap test_measured_text_wrap.cpp)
+mimir_add_test(VizTest.ModelMetricsTable test_model_metrics_table.cpp)
+set_tests_properties(VizTest.ModelMetricsTable PROPERTIES TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_RUNTIME_AUTOTUNE=0;MIMIR_DISABLE_VULKAN=1;MIMIR_DISABLE_OPENCL=1;MIMIR_DISABLE_CUDA=1;MIMIR_DISABLE_ROCM=1")
+add_test(NAME VizTest.GeneratedText COMMAND VizTest.ButtonEvents --generated-text-only)
+add_test(NAME VizTest.MetricsText COMMAND VizTest.ButtonEvents --metrics-text-only)
+add_test(NAME VizTest.ArchitectureRegistry COMMAND VizTest.ButtonEvents --architectures-only)
+set_tests_properties(VizTest.ArchitectureRegistry PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120
+    ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_RUNTIME_AUTOTUNE=0;MIMIR_DISABLE_VULKAN=1;MIMIR_DISABLE_OPENCL=1;MIMIR_DISABLE_CUDA=1;MIMIR_DISABLE_ROCM=1")
+set_tests_properties(VizTest.MetricsText PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
+set_tests_properties(VizTest.GeneratedText PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
 add_test(NAME VizTest.KLControls COMMAND VizTest.ButtonEvents --kl-only)
 set_tests_properties(VizTest.KLControls PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
 set_tests_properties(VizTest.ButtonEvents PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
@@ -390,6 +533,14 @@ set_tests_properties(ModelTest.GanStyle PROPERTIES TIMEOUT 60 ENVIRONMENT "OMP_N
 
 # Exercise real loader/serializer entrypoints against a serial firmware emulator.
 find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME RuntimeTest.VendorFormulaReference
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/tests/test_vendor_formula_audit.py)
+    add_test(NAME RuntimeTest.GpuSequenceFormulaReference
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/tests/test_gpu_sequence_formulas.py)
+    set_tests_properties(RuntimeTest.VendorFormulaReference RuntimeTest.GpuSequenceFormulaReference PROPERTIES
+        TIMEOUT 120 LABELS "REFERENCE")
+endif()
 if(Python3_Interpreter_FOUND AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     foreach(mode host legacy corrupt-crc)
         if(mode STREQUAL "host")
@@ -431,6 +582,11 @@ if(MIMIR_TPU_TEST_PYTHON AND EXISTS "${MIMIR_TPU_TEST_PYTHON}")
                 $<TARGET_FILE:RuntimeTest.TpuCpuFixture>)
     set_tests_properties(RuntimeTest.TpuReference PROPERTIES
         TIMEOUT 300 ENVIRONMENT "OMP_NUM_THREADS=1" LABELS "TPU;COLAB")
+    add_test(NAME RuntimeTest.TpuFormulaReference
+        COMMAND "${MIMIR_TPU_TEST_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/test_tpu_formula_audit.py"
+                $<TARGET_FILE:RuntimeTest.TpuCpuFixture>)
+    set_tests_properties(RuntimeTest.TpuFormulaReference PROPERTIES
+        TIMEOUT 180 ENVIRONMENT "OMP_NUM_THREADS=1;JAX_PLATFORMS=cpu" LABELS "TPU;REFERENCE")
 elseif(MIMIR_TPU_TEST_PYTHON)
     message(WARNING "MIMIR_TPU_TEST_PYTHON does not point to an existing file; optional TPU reference tests are disabled.")
 endif()
@@ -574,7 +730,8 @@ endif()
 add_test(NAME RuntimeTest.FiniteDispatch COMMAND RuntimeTest.FiniteDispatch)
 set_tests_properties(RuntimeTest.FiniteDispatch PROPERTIES TIMEOUT 30)
 add_executable(RuntimeTest.AttentionBackward test_attention_backward.cpp
-    ../src/runtimes/cpu/AttentionBackward.cpp ../src/runtimes/cpu/SimdDispatch.cpp)
+    ../src/runtimes/cpu/AttentionBackward.cpp ../src/runtimes/cpu/SimdDispatch.cpp
+    ../src/runtimes/cpu/CpuHardware.cpp)
 target_compile_features(RuntimeTest.AttentionBackward PRIVATE cxx_std_17)
 target_include_directories(RuntimeTest.AttentionBackward PRIVATE ../src)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
@@ -617,6 +774,8 @@ add_test(NAME VizTest.PanelManager COMMAND VizTest.ButtonEvents --panel-manager-
 set_tests_properties(VizTest.PanelManager PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
 add_test(NAME VizTest.Export3D COMMAND VizTest.ButtonEvents --export-3d-only)
 set_tests_properties(VizTest.Export3D PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+add_test(NAME VizTest.LayerSpatialTips COMMAND VizTest.ButtonEvents --layer-spatial-tips-only)
+set_tests_properties(VizTest.LayerSpatialTips PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
 
 mimir_add_test(ModelTest.VAEConvModes test_vae_conv_modes.cpp)
 set_tests_properties(ModelTest.VAEConvModes PROPERTIES TIMEOUT 90
@@ -627,7 +786,57 @@ add_test(NAME RuntimeTest.VulkanCausalSequence COMMAND RuntimeTest.CausalSequenc
 set_tests_properties(RuntimeTest.CausalSequence PROPERTIES TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_RUNTIME_AUTOTUNE=0")
 set_tests_properties(RuntimeTest.VulkanCausalSequence PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120
     LABELS "GPU;VULKAN" ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_RUNTIME_AUTOTUNE=0")
+mimir_add_test(RuntimeTest.CausalAttentionGradients test_causal_attention_ops.cpp)
+set_tests_properties(RuntimeTest.CausalAttentionGradients PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=10")
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(RuntimeTest.CausalAttentionGradients PRIVATE -ffp-contract=off)
+endif()
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME IntegrationTest.CausalEpochsReport
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/tests/test_causal_epochs_report.py)
+    set_tests_properties(IntegrationTest.CausalEpochsReport PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" TIMEOUT 180)
+    add_test(NAME IntegrationTest.CausalCorpusCoverage
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/tests/test_causal_corpus_coverage.py)
+    set_tests_properties(IntegrationTest.CausalCorpusCoverage PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" TIMEOUT 120)
+    add_test(NAME IntegrationTest.CausalReinforcement
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/tests/test_causal_reinforcement.py)
+    set_tests_properties(IntegrationTest.CausalReinforcement PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" TIMEOUT 180)
+    add_test(NAME IntegrationTest.VAEConvFrozenStartup
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/tests/test_vae_conv_frozen_startup.py)
+    set_tests_properties(IntegrationTest.VAEConvFrozenStartup PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" TIMEOUT 180)
+    add_test(NAME IntegrationTest.VAETextLazyValidation
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/tests/test_vae_text_lazy_validation.py)
+    set_tests_properties(IntegrationTest.VAETextLazyValidation PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" TIMEOUT 180)
+    add_test(NAME IntegrationTest.VAETextInferenceExport
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/tests/test_vae_text_inference_export.py)
+    set_tests_properties(IntegrationTest.VAETextInferenceExport PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" TIMEOUT 180)
+    add_test(NAME IntegrationTest.VAETextWindows
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/tests/test_vae_text_windows.py)
+    set_tests_properties(IntegrationTest.VAETextWindows PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" TIMEOUT 180)
+    add_test(NAME IntegrationTest.VAETextBPE
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/tests/test_vae_text_bpe.py)
+    set_tests_properties(IntegrationTest.VAETextBPE PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" TIMEOUT 180)
+    add_test(NAME IntegrationTest.VAETextReconLoss
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/tests/test_vae_text_recon_loss.py)
+    set_tests_properties(IntegrationTest.VAETextReconLoss PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" TIMEOUT 180)
+    add_test(NAME IntegrationTest.VAETextValidation
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/tests/test_vae_text_validation.py)
+    set_tests_properties(IntegrationTest.VAETextValidation PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" TIMEOUT 180)
+    add_test(NAME IntegrationTest.VAETextValidationWindows
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/tests/test_vae_text_validation_windows.py)
+    set_tests_properties(IntegrationTest.VAETextValidationWindows PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" TIMEOUT 180)
+endif()
 mimir_add_test(ModelTest.CausalSequenceLayers test_model_causal_sequence.cpp)
+mimir_add_test(ModelTest.CausalControlTemplate test_causal_control_template.cpp)
+mimir_add_test(ModelTest.CausalGradientAccumulation test_causal_gradient_accumulation.cpp)
+set_tests_properties(ModelTest.CausalGradientAccumulation PROPERTIES TIMEOUT 60
+    ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_RUNTIME_AUTOTUNE=0;MIMIR_PLANNER_FUSION=0;MIMIR_DISABLE_VULKAN=1;MIMIR_DISABLE_OPENCL=1;MIMIR_DISABLE_CUDA=1;MIMIR_DISABLE_ROCM=1")
+mimir_add_test(ModelTest.CausalTokenPolicy test_causal_token_policy.cpp)
+set_tests_properties(ModelTest.CausalTokenPolicy PROPERTIES TIMEOUT 60
+    ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_RUNTIME_AUTOTUNE=0;MIMIR_PLANNER_FUSION=0;MIMIR_DISABLE_VULKAN=1;MIMIR_DISABLE_OPENCL=1;MIMIR_DISABLE_CUDA=1;MIMIR_DISABLE_ROCM=1")
+mimir_add_test(ModelTest.CausalViz test_causal_viz.cpp)
+set_tests_properties(ModelTest.CausalViz PROPERTIES TIMEOUT 90 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_RUNTIME_AUTOTUNE=0;MIMIR_DISABLE_VULKAN=1;MIMIR_DISABLE_OPENCL=1;MIMIR_DISABLE_CUDA=1;MIMIR_DISABLE_ROCM=1")
 set_tests_properties(ModelTest.CausalSequenceLayers PROPERTIES TIMEOUT 90
     ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_DISABLE_VULKAN=1;MIMIR_DISABLE_OPENCL=1;MIMIR_DISABLE_CUDA=1;MIMIR_DISABLE_ROCM=1;MIMIR_RUNTIME_AUTOTUNE=0;MIMIR_PLANNER_FUSION=0;MIMIR_PLANNER_BUFFER_REUSE=0")
 
@@ -652,6 +861,16 @@ add_executable(VizTest.OrganicNetwork test_organic_network.cpp)
 target_compile_features(VizTest.OrganicNetwork PRIVATE cxx_std_17)
 target_include_directories(VizTest.OrganicNetwork PRIVATE ../src)
 add_test(NAME VizTest.OrganicNetwork COMMAND VizTest.OrganicNetwork)
+add_executable(VizTest.LiveWeightDynamics test_live_weight_dynamics.cpp)
+target_compile_features(VizTest.LiveWeightDynamics PRIVATE cxx_std_17)
+target_include_directories(VizTest.LiveWeightDynamics PRIVATE ../src)
+add_test(NAME VizTest.LiveWeightDynamics COMMAND VizTest.LiveWeightDynamics)
+set_tests_properties(VizTest.LiveWeightDynamics PROPERTIES TIMEOUT 30)
+add_executable(VizTest.SynapseGeometry test_synapse_geometry.cpp)
+target_compile_features(VizTest.SynapseGeometry PRIVATE cxx_std_17)
+target_include_directories(VizTest.SynapseGeometry PRIVATE ../src)
+add_test(NAME VizTest.SynapseGeometry COMMAND VizTest.SynapseGeometry)
+set_tests_properties(VizTest.SynapseGeometry PROPERTIES TIMEOUT 30)
 add_executable(VizTest.LatentSpaceExport test_latent_space_export.cpp)
 target_compile_features(VizTest.LatentSpaceExport PRIVATE cxx_std_17)
 target_include_directories(VizTest.LatentSpaceExport PRIVATE ../src)
@@ -672,10 +891,22 @@ mimir_add_test(VizTest.LiveWeightControl test_live_weight_control.cpp)
 set_tests_properties(ModelTest.LiveWeightNetwork VizTest.LiveWeightControl PROPERTIES
     TIMEOUT 90 ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_DISABLE_VULKAN=1;MIMIR_DISABLE_OPENCL=1;MIMIR_DISABLE_CUDA=1;MIMIR_DISABLE_ROCM=1;MIMIR_RUNTIME_AUTOTUNE=0;MIMIR_PLANNER_FUSION=0;MIMIR_PLANNER_BUFFER_REUSE=0")
 
-add_executable(RuntimeTest.ReusableScratch test_runtime_reusable_scratch.cpp)
+mimir_add_test(ModelTest.LayerSpatialGeometry test_layer_spatial_geometry.cpp)
+mimir_add_test(LuaTest.LayerSpatialBridge test_layer_spatial_bridge.cpp)
+set_tests_properties(ModelTest.LayerSpatialGeometry LuaTest.LayerSpatialBridge PROPERTIES
+    TIMEOUT 90 ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_DISABLE_VULKAN=1;MIMIR_DISABLE_OPENCL=1;MIMIR_DISABLE_CUDA=1;MIMIR_DISABLE_ROCM=1;MIMIR_RUNTIME_AUTOTUNE=0")
+set_tests_properties(LuaTest.LayerSpatialBridge PROPERTIES SKIP_RETURN_CODE 77)
+
+# RuntimeAllocator's alignment policy reads CPU capabilities through the SIMD
+# dispatcher. Keep this standalone test linked to those native implementations.
+add_executable(RuntimeTest.ReusableScratch test_runtime_reusable_scratch.cpp
+    ../src/runtimes/cpu/CpuHardware.cpp ../src/runtimes/cpu/SimdDispatch.cpp)
 target_compile_features(RuntimeTest.ReusableScratch PRIVATE cxx_std_17)
 target_include_directories(RuntimeTest.ReusableScratch PRIVATE ../src)
 target_link_libraries(RuntimeTest.ReusableScratch PRIVATE Threads::Threads)
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(RuntimeTest.ReusableScratch PRIVATE OpenMP::OpenMP_CXX)
+endif()
 add_test(NAME RuntimeTest.ReusableScratch COMMAND RuntimeTest.ReusableScratch)
 set_tests_properties(RuntimeTest.ReusableScratch PROPERTIES TIMEOUT 30)
 
@@ -719,3 +950,108 @@ if(ENABLE_OPENCL AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME RuntimeTest.OpenCLBufferFailures COMMAND RuntimeTest.OpenCLBufferFailures)
     set_tests_properties(RuntimeTest.OpenCLBufferFailures PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
 endif()
+
+add_executable(RuntimeBench.BackendDispatch EXCLUDE_FROM_ALL bench_backend_dispatch.cpp test_log_stub.cpp)
+target_compile_features(RuntimeBench.BackendDispatch PRIVATE cxx_std_17)
+target_link_libraries(RuntimeBench.BackendDispatch PRIVATE mimir_core)
+
+add_executable(RuntimeTest.PortableDeviceReuse test_portable_device_reuse.cpp test_log_stub.cpp)
+target_compile_features(RuntimeTest.PortableDeviceReuse PRIVATE cxx_std_17)
+target_link_libraries(RuntimeTest.PortableDeviceReuse PRIVATE mimir_core)
+foreach(backend OPENCL VULKAN)
+    if(ENABLE_${backend})
+        add_test(NAME RuntimeTest.${backend}DeviceReuse COMMAND RuntimeTest.PortableDeviceReuse ${backend})
+        set_tests_properties(RuntimeTest.${backend}DeviceReuse PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90 LABELS "GPU;${backend}")
+    endif()
+endforeach()
+
+add_executable(RuntimeBench.GradientCommit EXCLUDE_FROM_ALL bench_gradient_commit.cpp test_log_stub.cpp)
+target_compile_features(RuntimeBench.GradientCommit PRIVATE cxx_std_17)
+target_link_libraries(RuntimeBench.GradientCommit PRIVATE mimir_core)
+
+add_executable(RuntimeBench.VAEStepLatency EXCLUDE_FROM_ALL bench_vae_step_latency.cpp test_log_stub.cpp)
+target_compile_features(RuntimeBench.VAEStepLatency PRIVATE cxx_std_17)
+target_link_libraries(RuntimeBench.VAEStepLatency PRIVATE mimir_core)
+
+mimir_add_test(RuntimeTest.SpectralOrder test_spectral_order.cpp)
+set_tests_properties(RuntimeTest.SpectralOrder PROPERTIES TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=10")
+
+mimir_add_test(ModelTest.VAEConvModeLifetime test_vae_mode_lifetime.cpp)
+set_tests_properties(ModelTest.VAEConvModeLifetime PROPERTIES TIMEOUT 120
+    ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_DISABLE_ROCM=1")
+
+mimir_add_test(RuntimeTest.TensorStreaming test_tensor_streaming.cpp)
+set_tests_properties(RuntimeTest.TensorStreaming PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30
+    ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_DISABLE_ROCM=1")
+
+add_executable(RuntimeTest.StreamedStorage test_streamed_storage.cpp ../src/runtimes/cpu/StreamedTensorStorage.cpp)
+target_compile_features(RuntimeTest.StreamedStorage PRIVATE cxx_std_17)
+target_include_directories(RuntimeTest.StreamedStorage PRIVATE ../src)
+add_test(NAME RuntimeTest.StreamedStorage COMMAND RuntimeTest.StreamedStorage)
+set_tests_properties(RuntimeTest.StreamedStorage PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
+
+# Native hybrid language mixers: analytic gradients and end-to-end checkpoints.
+mimir_add_test(RuntimeTest.HybridAttention test_hybrid_attention.cpp)
+set_tests_properties(RuntimeTest.HybridAttention PROPERTIES TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_RUNTIME_AUTOTUNE=0;MIMIR_DISABLE_VULKAN=1;MIMIR_DISABLE_OPENCL=1;MIMIR_DISABLE_CUDA=1;MIMIR_DISABLE_ROCM=1")
+mimir_add_test(ModelTest.CausalHybrid test_causal_hybrid.cpp)
+set_tests_properties(ModelTest.CausalHybrid PROPERTIES TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_RUNTIME_AUTOTUNE=0;MIMIR_DISABLE_VULKAN=1;MIMIR_DISABLE_OPENCL=1;MIMIR_DISABLE_CUDA=1;MIMIR_DISABLE_ROCM=1")
+
+add_executable(RuntimeTest.HybridAttentionGpu test_hybrid_attention_gpu.cpp test_log_stub.cpp)
+target_compile_features(RuntimeTest.HybridAttentionGpu PRIVATE cxx_std_17)
+target_link_libraries(RuntimeTest.HybridAttentionGpu PRIVATE mimir_core)
+foreach(backend VULKAN OPENCL CUDA ROCM)
+    add_test(NAME RuntimeTest.${backend}HybridAttention COMMAND RuntimeTest.HybridAttentionGpu ${backend})
+    set_tests_properties(RuntimeTest.${backend}HybridAttention PROPERTIES
+        SKIP_RETURN_CODE 77 TIMEOUT 600 LABELS "GPU;${backend}"
+        ENVIRONMENT "OMP_NUM_THREADS=1;MIMIR_RUNTIME_AUTOTUNE=0;MIMIR_ENABLE_PLANNER=0")
+endforeach()
+
+# CPU hardware paths are independently selectable and reject unavailable ISA.
+mimir_add_test(RuntimeTest.CpuTopology test_cpu_topology.cpp)
+mimir_add_test(RuntimeTest.CpuIsaScope test_cpu_isa_scope.cpp)
+add_test(NAME RuntimeTest.CpuIsaFixed COMMAND RuntimeTest.CpuIsaScope --fixed)
+set_tests_properties(RuntimeTest.CpuIsaScope PROPERTIES ENVIRONMENT "MIMIR_CPU_ISA=auto;OMP_NUM_THREADS=4")
+set_tests_properties(RuntimeTest.CpuIsaFixed PROPERTIES ENVIRONMENT "MIMIR_CPU_ISA=scalar;OMP_NUM_THREADS=4")
+mimir_add_test(RuntimeTest.CpuIsaCalibration test_cpu_isa_calibration.cpp)
+set_tests_properties(RuntimeTest.CpuIsaCalibration PROPERTIES ENVIRONMENT "MIMIR_CPU_ISA=auto;MIMIR_RUNTIME_AUTOTUNE=1;OMP_NUM_THREADS=4")
+mimir_add_test(RuntimeTest.Sha256Acceleration test_sha256_acceleration.cpp)
+mimir_add_test(RuntimeTest.CpuMemoryAcceleration test_cpu_memory_acceleration.cpp)
+mimir_add_test(RuntimeTest.CpuLowPrecision test_cpu_low_precision.cpp)
+mimir_add_test(RuntimeTest.CpuInt4 test_cpu_int4.cpp)
+mimir_add_test(RuntimeTest.HybridCpuAcceleration test_hybrid_cpu_acceleration.cpp)
+set_tests_properties(RuntimeTest.CpuTopology RuntimeTest.CpuIsaScope RuntimeTest.CpuIsaFixed RuntimeTest.CpuIsaCalibration RuntimeTest.Sha256Acceleration RuntimeTest.CpuMemoryAcceleration RuntimeTest.CpuLowPrecision RuntimeTest.CpuInt4 RuntimeTest.HybridCpuAcceleration PROPERTIES TIMEOUT 120)
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME ScriptTest.CpuTopologyLauncher COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/tests/test_cpu_topology_launcher.py)
+endif()
+add_executable(mimir_bench_sha256 EXCLUDE_FROM_ALL ../scripts/benchmarks/benchmark_sha256.cpp)
+target_link_libraries(mimir_bench_sha256 PRIVATE mimir_core)
+add_executable(mimir_bench_cpu_low_precision EXCLUDE_FROM_ALL ../scripts/benchmarks/benchmark_cpu_low_precision.cpp test_log_stub.cpp)
+target_link_libraries(mimir_bench_cpu_low_precision PRIVATE mimir_core)
+add_executable(mimir_bench_cpu_int4 EXCLUDE_FROM_ALL ../scripts/benchmarks/benchmark_cpu_int4.cpp test_log_stub.cpp)
+target_link_libraries(mimir_bench_cpu_int4 PRIVATE mimir_core)
+set_tests_properties(RuntimeTest.HybridCpuAcceleration PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=6;MIMIR_RUNTIME_AUTOTUNE=0;MIMIR_DISABLE_VULKAN=1;MIMIR_DISABLE_OPENCL=1;MIMIR_DISABLE_CUDA=1;MIMIR_DISABLE_ROCM=1")
+add_executable(mimir_bench_hybrid_cpu EXCLUDE_FROM_ALL ../scripts/benchmarks/benchmark_hybrid_cpu.cpp test_log_stub.cpp)
+target_link_libraries(mimir_bench_hybrid_cpu PRIVATE mimir_core)
+mimir_add_test(RuntimeTest.CpuLowPrecisionRuntime test_cpu_low_precision_runtime.cpp)
+set_tests_properties(RuntimeTest.CpuLowPrecisionRuntime PROPERTIES TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=3;MIMIR_CPU_LOW_PRECISION=auto;MIMIR_CPU_ISA=auto")
+add_executable(RuntimeTest.PortableSharedStaging test_portable_shared_staging.cpp test_log_stub.cpp)
+target_link_libraries(RuntimeTest.PortableSharedStaging PRIVATE mimir_core)
+add_executable(RuntimeTest.PortableDeviceSelection test_portable_device_selection.cpp)
+target_include_directories(RuntimeTest.PortableDeviceSelection PRIVATE ../src)
+target_compile_features(RuntimeTest.PortableDeviceSelection PRIVATE cxx_std_17)
+add_test(NAME RuntimeTest.PortableDeviceSelection COMMAND RuntimeTest.PortableDeviceSelection)
+add_test(NAME RuntimeTest.SharedStagingFallback COMMAND RuntimeTest.PortableSharedStaging --fallback)
+foreach(backend VULKAN OPENCL)
+    add_test(NAME RuntimeTest.${backend}SharedStaging COMMAND RuntimeTest.PortableSharedStaging ${backend})
+    set_tests_properties(RuntimeTest.${backend}SharedStaging PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 180 LABELS "GPU;${backend}")
+endforeach()
+
+mimir_add_test(SerializationTest.Onnx test_serialization_onnx.cpp)
+set_tests_properties(SerializationTest.Onnx PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1")
+
+mimir_add_test(SerializationTest.ExternalSafeTensors test_external_safetensors_auto.cpp)
+mimir_add_test(SerializationTest.ExternalOnnx test_onnx_external_graph.cpp)
+mimir_add_test(SerializationTest.ExternalTransaction test_external_import_transaction.cpp)
+set_tests_properties(SerializationTest.ExternalSafeTensors SerializationTest.ExternalOnnx
+    SerializationTest.ExternalTransaction PROPERTIES TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1")

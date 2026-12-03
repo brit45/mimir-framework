@@ -465,6 +465,7 @@ local RECON_LOSSES = {
   { name = "charbonnier", aliases = {}, parameter = "charbonnier_eps", description = "Approximation différentiable de L1" },
   { name = "gaussian_nll", aliases = {"nll_gaussian", "gaussian-nll"}, parameter = "gaussian_nll_sigma", description = "Log-vraisemblance négative gaussienne" },
   { name = "bce", aliases = {}, parameter = "-", description = "Entropie croisée binaire" },
+  { name = "ce", aliases = {"cross_entropy", "cross-entropy", "xent"}, parameter = "-", description = "Entropie croisée des tokens depuis les logits (VAEText)" },
 }
 
 local function list_optimizers()
@@ -489,7 +490,7 @@ local function list_recon_losses()
   end
   log(make_table({
     { key = "name", title = "Recon-loss", align = "left", color = C.cyan, max = 20 },
-    { key = "aliases", title = "Alias acceptés", align = "left", color = C.yellow, max = 32 },
+    { key = "aliases", title = "Alias acceptés", align = "left", color = C.yellow, max = 48 },
     { key = "parameter", title = "Paramètre", align = "left", color = C.green, max = 24 },
     { key = "description", title = "Description", align = "left", max = 64 },
   }, rows))

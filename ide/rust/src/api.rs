@@ -39,7 +39,7 @@
 #[allow(non_snake_case)] pub mod Dataset {
     /// Native Mimir.Dataset.get(index, load_image).
     pub fn r#get(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("Dataset.get", args) }
-    /// Native Mimir.Dataset.load(dir, target_w, target_h, min_modalities, use_cache, cache_path, max_ram_mb, lazy_loading).
+    /// Native Mimir.Dataset.load(dir, target_w, target_h, min_modalities, use_cache, cache_path, max_ram_mb, lazy_loading, profile, split).
     pub fn r#load(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("Dataset.load", args) }
     /// Native Mimir.Dataset.prefetch(indices, load_image).
     pub fn r#prefetch(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("Dataset.prefetch", args) }
@@ -167,6 +167,10 @@
     pub fn r#GELU(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("Layers.GELU", args) }
     /// Native Mimir.Layers.GRU().
     pub fn r#GRU(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("Layers.GRU", args) }
+    /// Native Mimir.Layers.GatedDeltaNet(...).
+    pub fn r#GatedDeltaNet(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("Layers.GatedDeltaNet", args) }
+    /// Native Mimir.Layers.GatedQueryAttention(...).
+    pub fn r#GatedQueryAttention(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("Layers.GatedQueryAttention", args) }
     /// Native Mimir.Layers.GlobalAvgPool2d().
     pub fn r#GlobalAvgPool2d(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("Layers.GlobalAvgPool2d", args) }
     /// Native Mimir.Layers.GroupNorm().
@@ -361,6 +365,10 @@
     pub fn r#exp(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("Layers.exp", args) }
     /// Native Mimir.Layers.flatten(...).
     pub fn r#flatten(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("Layers.flatten", args) }
+    /// Native Mimir.Layers.gateddeltanet(...).
+    pub fn r#gateddeltanet(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("Layers.gateddeltanet", args) }
+    /// Native Mimir.Layers.gatedqueryattention(...).
+    pub fn r#gatedqueryattention(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("Layers.gatedqueryattention", args) }
     /// Native Mimir.Layers.geglu(...).
     pub fn r#geglu(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("Layers.geglu", args) }
     /// Native Mimir.Layers.gelu(...).
@@ -561,6 +569,8 @@
     pub fn r#create_empty(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("Model.create_empty", args) }
     /// Native Mimir.Model.create_from_config(cfg).
     pub fn r#create_from_config(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("Model.create_from_config", args) }
+    /// Native Mimir.Model.create_from_graph(descriptor).
+    pub fn r#create_from_graph(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("Model.create_from_graph", args) }
     /// Native Mimir.Model.dtype(dtype).
     pub fn r#dtype(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("Model.dtype", args) }
     /// Native Mimir.Model.forward(input, training).
@@ -577,6 +587,8 @@
     pub fn r#infer(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("Model.infer", args) }
     /// Native Mimir.Model.init_weights(init, seed).
     pub fn r#init_weights(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("Model.init_weights", args) }
+    /// Native Mimir.Model.instance_id().
+    pub fn r#instance_id(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("Model.instance_id", args) }
     /// Native Mimir.Model.load(dir).
     pub fn r#load(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("Model.load", args) }
     /// Native Mimir.Model.lumen_add_vae_calibration_image(image).
@@ -617,6 +629,8 @@
 #[allow(non_snake_case)] pub mod Serialization {
     /// Native Mimir.Serialization.detect_format(path).
     pub fn r#detect_format(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("Serialization.detect_format", args) }
+    /// Native Mimir.Serialization.export_mpk(path, options).
+    pub fn r#export_mpk(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("Serialization.export_mpk", args) }
     /// Native Mimir.Serialization.load(path, format, options).
     pub fn r#load(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("Serialization.load", args) }
     /// Native Mimir.Serialization.save(path, format, options).
@@ -669,7 +683,7 @@
     pub fn r#set_max_length(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("Tokenizer.set_max_length", args) }
     /// Native Mimir.Tokenizer.set_max_vocab(max_vocab).
     pub fn r#set_max_vocab(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("Tokenizer.set_max_vocab", args) }
-    /// Native Mimir.Tokenizer.tokenize(text).
+    /// Native Mimir.Tokenizer.tokenize(text, mode).
     pub fn r#tokenize(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("Tokenizer.tokenize", args) }
     /// Native Mimir.Tokenizer.tokenize_bpe(text).
     pub fn r#tokenize_bpe(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("Tokenizer.tokenize_bpe", args) }
@@ -749,6 +763,8 @@
     pub fn r#create_empty(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("model.create_empty", args) }
     /// Native Mimir.model.create_from_config(...).
     pub fn r#create_from_config(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("model.create_from_config", args) }
+    /// Native Mimir.model.create_from_graph(...).
+    pub fn r#create_from_graph(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("model.create_from_graph", args) }
     /// Native Mimir.model.dtype(dtype).
     pub fn r#dtype(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("model.dtype", args) }
     /// Native Mimir.model.forward(...).
@@ -765,6 +781,8 @@
     pub fn r#infer(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("model.infer", args) }
     /// Native Mimir.model.init_weights(...).
     pub fn r#init_weights(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("model.init_weights", args) }
+    /// Native Mimir.model.instance_id(...).
+    pub fn r#instance_id(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("model.instance_id", args) }
     /// Native Mimir.model.load(...).
     pub fn r#load(args: &[crate::Value]) -> crate::Result<crate::Value> { crate::call("model.load", args) }
     /// Native Mimir.model.lumen_add_vae_calibration_image(...).

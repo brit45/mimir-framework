@@ -5,15 +5,19 @@ les runtimes ou les bridges de scripting. Elle décrit les contrats à préserve
 et relie chaque mécanisme à ses sources de vérité.
 
 > **Limitation**
-> Lua est le bridge de référence pour le scripting métier. JS et Rust réutilisent
-> ses callbacks natifs synchrones. Le bridge C# reste partiel tant que sa parité
-> n'est pas explicitement validée.
+> Lua est le bridge de référence pour le scripting métier. JS, Rust et C#
+> réutilisent ses callbacks natifs synchrones. Les limites de transport et
+> d’environnement sont précisées dans les références de chaque bridge.
 
 ## Parcours recommandé
 
 Commencez par le [contrat des architectures](08-Architecture-Contract.md) :
-graphe DL dans une classe C++ dérivée de `Model`, scripts pour l’orchestration,
-MPK comme alternative expérimentale non entièrement exploitable en production.
+classes C++ dérivées de `Model`, composition JS avec `nn.Module` et graphe natif
+validé, puis description MPK de l’architecture avec poids séparés.
+
+La section [Doctypes C/C++ : prototypes et contrats du moteur](../09-Doctypes/00-INDEX.md)
+explique les signatures des classes, leurs paramètres, les retours et la durée
+de vie des données. Elle accompagne la lecture des headers du moteur.
 
 1. [Comprendre le fonctionnement du framework](01-How-The-Framework-Works.md)
 2. [Construire des modèles et des layers](02-Building-Models-And-Layers.md)
@@ -30,6 +34,7 @@ le refuser afin que le routeur puisse essayer le backend suivant.
 - [Contrat de définition des architectures](08-Architecture-Contract.md)
 - [Construction de modèles et de layers](02-Building-Models-And-Layers.md)
 - [Configuration et registre](03-Config-And-Registry.md)
+- [Composer une architecture en JavaScript et l’exporter en MPK](../08-Tuto/18-Tuto-Architecture-JavaScript.md)
 - [Ajouter une architecture et ses outils](../06-Contributing/02-New-Architecture-And-Tools.md)
 
 ## Runtimes

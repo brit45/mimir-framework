@@ -6,6 +6,35 @@ static void require(bool value,const char* message){if(!value)throw std::runtime
 int main(int argc,char** argv) {
     using Json=nlohmann::json;
     Json graph={{"nodes",Json::array()},{"edges",Json::array()}};
+    const std::string long_name="causal_lm/blocks/context/attention/"+std::string(100,'W')+"/échantillon";
+    Json named={{"nodes",Json::array({{{"name",long_name},{"type","MultiHeadAttention"},
+        {"runtime","CPU"},{"parameters",123456}}})},{"edges",Json::array()}};
+
+    named["nodes"][0]["shape"]={1,16,32};named["nodes"][0]["bytes"]=2048;
+    named["nodes"][0]["scratch_bytes"]=1024;named["nodes"][0]["fused_into"]=2;
+    const auto named_layout=modelGraphTree(named);
+    const auto content=modelGraphCardText(named["nodes"][0],0);
+    std::string info;
+    for(const auto& line:content.badges)info+=line;
+    require(info.find("[1,16,32]")!=std::string::npos && info.find("2.0 Kio")!=std::string::npos &&
+        info.find("couche #2")!=std::string::npos,"cards expose shape, readable bytes and fusion owner");
+    require(modelGraphSummary(named).find("123456 param.")!=std::string::npos,"graph summary counts parameters");
+    std::string restored;
+    for(const auto& line:content.path)restored+=line;
+    require(restored==long_name,"wrapped paths retain the complete UTF-8 layer name");
+    require(named_layout.card_width==320.f,"long names do not widen every column");
+    require(named_layout.card_height>=content.height(),"cards accommodate all wrapped lines");
+    Json chain={{"nodes",Json::array()},{"edges",Json::array()}};
+    for(size_t i=0;i<55;++i)chain["nodes"].push_back({{"name","layer"},{"depth",i},{"lane",0}});
+    const auto chain_layout=modelGraphTree(chain);
+    const ModelGraphExportSections sections(chain_layout);
+    require(sections.sections.size()==14,"long graphs fold into bounded sections");
+    for(size_t i=0;i<55;++i) {
+        const auto& section=sections.sections[sections.sectionForNode(chain_layout,i)];
+        const auto center=chain_layout.position(i);
+        require(center.x-chain_layout.card_width*.5f>=section.left &&
+            center.x+chain_layout.card_width*.5f<=section.right,"section boundaries never cut a node card");
+    }
     const char* labels[]={"input / image", "encoder / stem", "encoder / residual", "skip / projection",
         "residual / add", "latent / mean", "latent / logvar", "latent / sample", "decoder / output"};
     const size_t depths[]={0,1,2,2,3,4,4,5,6};
@@ -143,7 +172,7 @@ int main(int argc,char** argv) {
             require(block.x<child.x && block.y<child.y &&
                 block.x+block.width>child.x+child.width &&
                 block.y+block.height>child.y+child.height,"parent surrounds child fusion");
-            require(block.y+22.f<child.y,"nested fusion labels do not overlap");
+            require(block.y+block.header_height<=child.y,"nested fusion headers do not overlap");
         }
     }
     require(nested_layout.fusion_blocks.back().count==4,"recursive layer count");
@@ -167,11 +196,23 @@ int main(int argc,char** argv) {
         label.setFillColor(vizgfx::Color(230,240,246));fusion_canvas.draw(label);
     }
     fusion_canvas.display();
-    require(labels_drawn==3,"each fusion block is labelled");
+    size_t expected_labels=0;
+    for(const auto& block:nested_layout.fusion_blocks)expected_labels+=1+block.information.size();
+    require(labels_drawn==expected_labels,"each fusion title and information line is drawn");
     const auto fusion_image=fusion_canvas.getTexture().copyToImage();
     const auto outer=nested_layout.fusion_blocks.back();
     const auto inside=fusion_image.getPixel({unsigned(outer.x+3),unsigned(outer.y+3)});
     require(inside.r!=16 || inside.g!=23 || inside.b!=32,"fusion fill is visible");
     if(argc>1)require(fusion_image.saveToFile(std::string(argv[1])+".fusions.png"),"fusion preview saved");
+    vizgfx::RenderTexture named_canvas({unsigned(named_layout.width()),unsigned(named_layout.height())});
+    named_canvas.clear(vizgfx::Color(16,23,32));
+    drawModelGraphCard(named_canvas,named_layout,named["nodes"][0],0,false,
+        [&](float x,float y,const std::string& value,vizgfx::Color color,unsigned size) {
+            vizgfx::Text label(font,vizgfx::String::fromUtf8(value.begin(),value.end()),size);
+            require(label.getLocalBounds().size.x<=288.f,"graph text stays inside card padding");
+            label.setPosition({x,y});label.setFillColor(color);named_canvas.draw(label);
+        });
+    named_canvas.display();
+    if(argc>1)require(named_canvas.getTexture().copyToImage().saveToFile(std::string(argv[1])+".card.png"),"wrapped card preview saved");
     std::cout<<"MODEL_GRAPH_LANES_OK: fork, merge, reserved skip rails and offscreen render\n";
 }

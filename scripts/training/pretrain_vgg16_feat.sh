@@ -59,6 +59,9 @@ export MIMIR_RUNTIME_AUTOTUNE="${MIMIR_RUNTIME_AUTOTUNE:-1}"
 # ----------------------------------------------------------------------------
 # Répertoire racine du dataset images (chargé par Mimir.Dataset.load).
 DATASET_ROOT="${DATASET_ROOT:-datasets/coco}"
+DATASET_INDEX="${DATASET_INDEX:-}"
+DATASET_PROFILE="${DATASET_PROFILE:-}"
+DATASET_SPLIT="${DATASET_SPLIT:-train}"
 
 # Vocabulaire de référence (tags/captions) — fichier unique imposé.
 # Utilisé pour le contexte de tags/captions associé à la perception ; il sert
@@ -159,7 +162,6 @@ fi
 #  Assemblage des arguments
 # ----------------------------------------------------------------------------
 ARGS=(
-  --dataset-root "$DATASET_ROOT"
   --out-dir "$OUT_DIR"
   --epochs "$EPOCHS"
   --lr "$LR"
@@ -187,6 +189,23 @@ ARGS=(
   --hw "$HW"
 )
 
+# An explicit CLI source overrides the environment/default source.
+DATASET_SOURCE_IN_CLI=0
+for training_arg in "$@"; do
+  case "$training_arg" in
+    --dataset-index|--dataset-index=*|--dataset-root|--dataset-root=*) DATASET_SOURCE_IN_CLI=1 ;;
+  esac
+done
+if [[ "$DATASET_SOURCE_IN_CLI" == "0" ]]; then
+  if [[ -n "$DATASET_INDEX" ]]; then
+    ARGS+=(--dataset-index "$DATASET_INDEX")
+  else
+    ARGS+=(--dataset-root "$DATASET_ROOT")
+  fi
+fi
+if [[ -n "$DATASET_PROFILE" ]]; then ARGS+=(--dataset-profile "$DATASET_PROFILE"); fi
+ARGS+=(--dataset-split "$DATASET_SPLIT")
+
 if [[ "$RESUME" == "1" || "$RESUME" == "true" ]]; then
   ARGS+=(--resume)
 fi
@@ -204,7 +223,8 @@ fi
 echo "╔════════════════════════════════════════════════╗"
 echo "║   PRÉ-ENTRAÎNEMENT vgg16_feat (perception)     ║"
 echo "╚════════════════════════════════════════════════╝"
-echo "  dataset_root   = $DATASET_ROOT"
+echo "  dataset_source = ${DATASET_INDEX:-$DATASET_ROOT}"
+echo "  dataset_profile= ${DATASET_PROFILE:-default} ($DATASET_SPLIT)"
 echo "  vocab_file     = $VOCAB_FILE"
 echo "  out_dir        = $OUT_DIR"
 echo "  image          = ${IMAGE_W}x${IMAGE_H}x${IMAGE_C}"
@@ -219,4 +239,4 @@ echo ""
 # ----------------------------------------------------------------------------
 #  Lancement
 # ----------------------------------------------------------------------------
-exec "$MIMIR_BIN" --lua "$LUA_SCRIPT" -- "${ARGS[@]}"
+exec "$MIMIR_BIN" --lua "$LUA_SCRIPT" -- "${ARGS[@]}" "$@"

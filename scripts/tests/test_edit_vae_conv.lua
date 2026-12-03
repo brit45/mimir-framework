@@ -21,7 +21,7 @@ assert(PPM.write(input,pixels,16,16))
 local function run(name,strength,mix)
   arg = {"--checkpoint",checkpoint,"--input",input,"--output",directory.."/"..name..".ppm",
     "--headless","--strength",tostring(strength),"--mix",tostring(mix)}
-  dofile(ROOTWORK.."/scripts/inferences/edit_vae_conv.lua")
+  dofile(ROOTWORK.."/scripts/inferences/generate_edit_vae_conv.lua")
   return assert(PPM.read(directory.."/"..name..".ppm"))
 end
 local baseline, edited, restored = run("baseline",0,1), run("edited",1,1), run("source",1,0)

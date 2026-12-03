@@ -2,6 +2,7 @@
 #include "SafeTensorsWriter.hpp"
 #include "../Model.hpp"
 #include "CheckpointState.hpp"
+#include "CheckpointFileIO.hpp"
 #include "LayerMetadata.hpp"
 #include "../Tokenizer.hpp"
 #include "../Encoder.hpp"
@@ -25,7 +26,8 @@ bool SafeTensorsWriter::save(
     Model& model,
     const std::string& path,
     const SaveOptions& requested_options,
-    std::string* error
+    std::string* error,
+    const std::function<void(const std::string&)>& before_publish
 ) {
     const auto options = effective_save_options(model, requested_options);
     try {
@@ -50,7 +52,7 @@ bool SafeTensorsWriter::save(
         json header = build_header(tensors, options);
         
         // Write file
-        return write_file(path, header, tensors, error);
+        return write_file(path, header, tensors, error, before_publish);
         
     } catch (const std::exception& e) {
         if (error) {
@@ -332,7 +334,8 @@ bool SafeTensorsWriter::write_file(
     const std::string& path,
     const json& header,
     const std::vector<TensorData>& tensors,
-    std::string* error
+    std::string* error,
+    const std::function<void(const std::string&)>& before_publish
 ) {
     try {
         // Ensure directory exists
@@ -343,8 +346,10 @@ bool SafeTensorsWriter::write_file(
             fs::create_directories(file_path.parent_path());
         }
         
-        // Open file for binary writing
-        std::ofstream file(path, std::ios::binary);
+        // Write and validate a sibling first. The previous checkpoint remains
+        // readable until the complete new payload is published atomically.
+        CheckpointFileIO::StagedFile staged(file_path);
+        std::ofstream file(staged.temporary, std::ios::binary);
         if (!file) {
             if (error) {
                 *error = "Failed to open file for writing: " + path;
@@ -393,7 +398,9 @@ bool SafeTensorsWriter::write_file(
             }
         }
         
-        file.close();
+        CheckpointFileIO::closeChecked(file,staged.temporary);
+        if(before_publish)before_publish(staged.temporary.string());
+        staged.commit();
         return true;
         
     } catch (const std::exception& e) {

@@ -187,7 +187,7 @@ Lors d'une reprise, les noms de classes sont relus automatiquement depuis le che
 ## Inférence
 
 ```bash
-./bin/mimir --lua scripts/inferences/detect_medical_anomalies.lua -- \
+./bin/mimir --lua scripts/inferences/generate_detect_medical_anomalies.lua -- \
   --checkpoint checkpoint/medical_detector-multiclasse \
   --input examen.png \
   --output outputs/examen-detections.json \

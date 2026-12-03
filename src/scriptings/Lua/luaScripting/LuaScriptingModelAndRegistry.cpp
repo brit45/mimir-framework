@@ -1,7 +1,9 @@
+#include "viz/ModelMetricsTable.hpp"
 #include "LuaScripting.hpp"
 #include "Models/Registry/ModelArchitectures.hpp"
 #include "Models/Diffusion/LumenLatentDiffusionModel.hpp"
 #include "Models/NLP/CausalLMModel.hpp"
+#include "Models/NLP/VAETextModel.hpp"
 #include "Models/Vision/CNN/MedicalDetectorModel.hpp"
 #include "Serialization/Serialization.hpp"
 #include "Serialization/DebugJsonDump.hpp"
@@ -12,6 +14,7 @@
 #include "AsyncMonitor.hpp"
 #include "scriptings/ModelVizProjection.hpp"
 #include "VizTextPayload.hpp"
+#include "TextTokenCache.hpp"
 #include "Helpers.hpp"
 #include "runtimes/ops_loss_and_grad.hpp"
 #if defined(MIMIR_ENABLE_FPGA_RUNTIME)
@@ -23,9 +26,11 @@
 #include "training/TagAnnotation.hpp"
 #include "runtimes/DistributedRuntime.hpp"
 #include <fstream>
+#include <functional>
 #include <sstream>
 #include <iostream>
 #include <algorithm>
+#include <set>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -112,6 +117,16 @@ static CausalLMModel::GenerationOptions _mimir_causal_lm_generation_options(
     lua_getfield(L, table_index, "use_memory");
     if (!lua_isnil(L, -1)) options.use_memory = lua_toboolean(L, -1) != 0;
     lua_pop(L, 1);
+    lua_getfield(L, table_index, "use_system_prompt");
+    if (!lua_isnil(L, -1)) options.use_system_prompt = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 1);
+    lua_getfield(L, table_index, "raw_prompt");
+    options.raw_prompt = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 1);
+    lua_getfield(L,table_index,"thinking");
+    if (!lua_isnil(L,-1)) options.thinking=lua_toboolean(L,-1)!=0;
+    lua_pop(L,1);
+    options.max_thinking_tokens=integer("max_thinking_tokens",options.max_thinking_tokens);
     options.max_new_tokens = integer("max_new_tokens", options.max_new_tokens);
     options.top_k = integer("top_k", options.top_k);
     options.seed = integer("seed", options.seed);
@@ -235,6 +250,7 @@ static void _mimir_publish_viz_taps(ScriptingContext& ctx, bool validation) {
         frame.tensor_values = std::move(tap.tensor_values);
         frame.tensor_indices = std::move(tap.tensor_indices);
         frame.tensor_sample_channels = tap.tensor_sample_channels;
+        frame.spatial = std::move(tap.spatial);
         frame.label = std::move(tap.label);
         frames.push_back(std::move(frame));
     }
@@ -579,6 +595,7 @@ static void mergeLuaConfigIntoModelConfig(Model& model, const json& cfg) {
 
     static const std::unordered_set<std::string> kOverrideKeys = {
         "recon_loss", "kl_beta", "vae_kl_beta", "kl_warmup_steps",
+        "text_mask_warmup_steps", "posterior_warmup_steps", "posterior_noise_warmup_steps",
         "marker_wass_scale", "marker_temp_scale", "marker_scale_max", "marker_warmup_steps",
         "logvar_clip_min", "logvar_clip_max", "ssim_weight", "ssim_mode", "ssim_k1", "ssim_k2",
         "ssim_L", "spectral_weight", "spectral_scales", "perceptual_weight", "perceptual_arch",
@@ -1213,14 +1230,21 @@ int LuaScripting::lua_causalLmPrepareCorpus(lua_State* L) {
         const int seed = static_cast<int>(luaL_optinteger(L, 4, 1337));
         const size_t vocab_capacity = model.modelConfig.value("vocab_size", 0u);
 
-        std::ifstream input(corpus_path, std::ios::binary);
-        if (!input) throw std::runtime_error("corpus introuvable ou illisible: " + corpus_path);
-        std::ostringstream contents;
-        contents << input.rdbuf();
-        if (!input.good() && !input.eof())
-            throw std::runtime_error("erreur de lecture du corpus: " + corpus_path);
-        model.prepareTrainingCorpus(contents.str(), vocab_capacity, bpe_merges,
-                                    tokenizer_path, seed, false);
+        if (Mimir::DatasetIndex::load(corpus_path, model.modelConfig.value("dataset_profile", std::string{}))) {
+            model.prepareIndexedTrainingCorpus(corpus_path, model.modelConfig.value("dataset_profile", std::string{}),
+                vocab_capacity, bpe_merges, tokenizer_path, seed);
+        } else {
+            if (model.modelConfig.value("resume", false) && model.modelConfig.contains("dataset_index_identity"))
+                throw std::runtime_error("CausalLMModel: indexed checkpoint resume requires its original dataset index");
+            std::ifstream input(corpus_path, std::ios::binary);
+            if (!input) throw std::runtime_error("corpus introuvable ou illisible: " + corpus_path);
+            std::ostringstream contents;
+            contents << input.rdbuf();
+            if (!input.good() && !input.eof())
+                throw std::runtime_error("erreur de lecture du corpus: " + corpus_path);
+            model.prepareTrainingCorpus(contents.str(), vocab_capacity, bpe_merges,
+                                        tokenizer_path, seed, false);
+        }
         auto& distributed = Mimir::DistributedRuntime::instance();
         const bool multi_rank = distributed.initialized() && distributed.worldSize() > 1;
         if (multi_rank) distributed.barrier();
@@ -1228,7 +1252,10 @@ int LuaScripting::lua_causalLmPrepareCorpus(lua_State* L) {
         int tokenizer_save_failed = 0;
         std::string tokenizer_save_error;
         if (distributed.isMainProcess() && !tokenizer_path.empty() &&
-            model.modelConfig.value("tokenizer_updated", false)) {
+            model.modelConfig.value("tokenizer_updated", false) &&
+            !(model.modelConfig.value("resume", false) &&
+              (model.modelConfig.value("dataset_append_only_vocab", false) ||
+               model.modelConfig.value("tokenizer_control_updated", false)))) {
             try {
                 model.savePreparedTokenizer(tokenizer_path);
             } catch (const std::exception& error) {
@@ -1293,6 +1320,17 @@ int LuaScripting::lua_causalLmTrainCorpus(lua_State* L) {
         const float learning_rate = static_cast<float>(luaL_checknumber(L, 2));
         const int seed = static_cast<int>(luaL_optinteger(L, 3, 1337));
         if (steps < 1) throw std::invalid_argument("steps must be positive");
+        const int epochs=model.modelConfig.value("epochs",model.modelConfig.value("num_epochs",1));
+        if(epochs<1 || steps>std::numeric_limits<int>::max()/epochs)
+            throw std::invalid_argument("causal LM epochs and steps per epoch must be positive and their product fit in an integer");
+        const int total_steps=steps*epochs;
+        if(model.modelConfig.contains("training_state") && model.modelConfig["training_state"].is_object()) {
+            const auto& state=model.modelConfig["training_state"];
+            if(state.value("global_step",size_t{0})>0 && state.value("steps_per_epoch",steps)!=steps)
+                throw std::invalid_argument("cannot change causal LM steps per epoch when resuming a checkpoint");
+        }
+        model.modelConfig["steps_per_epoch"]=steps;
+        model.modelConfig["epochs"]=epochs;
         if (!model.hasPreparedTrainingCorpus())
             throw std::logic_error("appelez causal_lm_prepare_corpus avant causal_lm_train");
         Mimir::Scripting::ProjectionTrainingScope projection_scope(ctx);
@@ -1331,12 +1369,20 @@ int LuaScripting::lua_causalLmTrainCorpus(lua_State* L) {
             // do not replace the checkpoint's step, schedule or hyperparameters.
             optimizer = *saved_optimizer;
         }
-        if (!resume_optimizer_loaded) optimizer.total_steps = static_cast<size_t>(steps);
-        else if (optimizer.total_steps == 0) optimizer.total_steps = static_cast<size_t>(steps);
+        if (!resume_optimizer_loaded) optimizer.total_steps = static_cast<size_t>(total_steps);
+        else if (optimizer.total_steps == 0) optimizer.total_steps = static_cast<size_t>(total_steps);
         if (!resume_optimizer_loaded && model.modelConfig.contains("min_lr")) optimizer.min_lr = model.modelConfig["min_lr"].get<float>();
         if (!resume_optimizer_loaded && model.modelConfig.contains("decay_rate")) optimizer.decay_rate = model.modelConfig["decay_rate"].get<float>();
         if (!resume_optimizer_loaded && model.modelConfig.contains("decay_steps")) optimizer.decay_steps = model.modelConfig["decay_steps"].get<int>();
-        if (!resume_optimizer_loaded && model.modelConfig.contains("warmup_steps")) optimizer.warmup_steps = model.modelConfig["warmup_steps"].get<int>();
+        if (!resume_optimizer_loaded) {
+            const int automatic_warmup = total_steps > 1
+                ? std::min(total_steps - 1, std::min(2000, std::max(1,
+                    static_cast<int>(std::ceil(0.03 * total_steps))))) : 0;
+            optimizer.warmup_steps = model.modelConfig.value("warmup_steps", automatic_warmup);
+            if (optimizer.warmup_steps < 0)
+                throw std::invalid_argument("warmup_steps must be non-negative (0 disables warmup)");
+        }
+        model.modelConfig["warmup_steps"] = optimizer.warmup_steps;
         if (!resume_optimizer_loaded && model.modelConfig.contains("decay_strategy")) {
             std::string strategy = model.modelConfig["decay_strategy"].get<std::string>();
             std::transform(strategy.begin(), strategy.end(), strategy.begin(), [](unsigned char value) {
@@ -1351,7 +1397,6 @@ int LuaScripting::lua_causalLmTrainCorpus(lua_State* L) {
         }
 
         const int log_every = std::max(1, model.modelConfig.value("log_every", 10));
-        const int save_every = std::max(0, model.modelConfig.value("save_every", 500));
         const std::string checkpoint_dir = model.modelConfig.value(
             "checkpoint_dir", std::string("checkpoints/causal_lm"));
         auto& training_state = model.modelConfig["training_state"];
@@ -1360,11 +1405,20 @@ int LuaScripting::lua_causalLmTrainCorpus(lua_State* L) {
         training_state["world_size"] = Mimir::DistributedRuntime::instance().initialized()
             ? Mimir::DistributedRuntime::instance().worldSize() : 1;
         training_state["global_step"] = optimizer.step;
-        training_state["requested_steps"] = steps;
+        training_state["requested_steps"] = total_steps;
+        training_state["requested_epochs"] = epochs;
+        if (main_process) {
+            std::ostringstream message;
+            message << "[causal_lm] warmup linéaire=" << optimizer.warmup_steps
+                    << " étapes, step repris=" << optimizer.step
+                    << ", LR de base=" << learning_rate
+                    << (resume_optimizer_loaded ? " (scheduler restauré)" : "");
+            ctx.addLog(message.str());
+        }
         const auto checkpoint_save = [&](const Optimizer& current_optimizer, bool force_final) {
             if (current_optimizer.step == 0) return;
-            if (!force_final && (save_every <= 0 ||
-                current_optimizer.step % static_cast<size_t>(save_every) != 0)) return;
+            const bool epoch_complete=current_optimizer.step%static_cast<size_t>(steps)==0;
+            if (!force_final && !epoch_complete) return;
             const bool main = Mimir::DistributedRuntime::instance().isMainProcess();
             int failed = 0;
             std::string save_error;
@@ -1375,9 +1429,8 @@ int LuaScripting::lua_causalLmTrainCorpus(lua_State* L) {
                     if (force_final) {
                         output = std::filesystem::path(checkpoint_dir) / "final";
                     } else {
-                        std::ostringstream name;
-                        name << "step-" << std::setw(7) << std::setfill('0') << current_optimizer.step;
-                        output = std::filesystem::path(checkpoint_dir) / name.str();
+                        std::ostringstream name;name << "epoch_" << std::setw(4) << std::setfill('0') << current_optimizer.step/static_cast<size_t>(steps);
+                        output=std::filesystem::path(checkpoint_dir)/name.str();
                     }
                     Mimir::Serialization::SaveOptions options;
                     options.format = Mimir::Serialization::CheckpointFormat::RawFolder;
@@ -1411,14 +1464,13 @@ int LuaScripting::lua_causalLmTrainCorpus(lua_State* L) {
             }
         };
 
-        double loss_sum = 0.0;
         auto step_started = std::chrono::steady_clock::now();
         const auto continue_training = [&](int) {
-            model.applyRuntimeConfiguration();
+            model.applyRuntimeConfiguration(&optimizer);
             int stop = 0;
             int validation_vote = 0;
             if (main_process && ctx.asyncMonitor) {
-                ctx.asyncMonitor->waitWhileTrainingPaused();
+                ctx.asyncMonitor->waitWhileTrainingPaused([&]{model.applyRuntimeConfiguration(&optimizer);});
                 stop = ctx.asyncMonitor->consumeStopTrainingRequested() ? 1 : 0;
                 model.modelConfig["validation_enabled"] =
                     ctx.asyncMonitor->validationEnabledSnapshot();
@@ -1442,14 +1494,46 @@ int LuaScripting::lua_causalLmTrainCorpus(lua_State* L) {
             const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                 finished - step_started).count();
             step_started = finished;
-            loss_sum += result.loss;
             if (main_process) {
-                const float average_loss = static_cast<float>(loss_sum / step);
+                const float average_loss = result.metrics.at("average_loss");
+                const auto reinforcement=result.metrics.find("rl_performed");
+                if(reinforcement!=result.metrics.end() && reinforcement->second>0.5f) {
+                    const auto& report=model.modelConfig.at("reinforcement_learning_report");
+                    std::filesystem::create_directories(checkpoint_dir);
+                    const auto path=std::filesystem::path(checkpoint_dir)/"reinforcement_metrics.jsonl";
+                    std::ofstream stream(path,std::ios::app);stream << report.dump() << '\n';stream.flush();
+                    if(!stream) throw std::runtime_error("cannot write reinforcement report: "+path.string());
+                    std::ostringstream message;
+                    message << "RL step=" << current_optimizer.step << " reward=" << report.at("reward")
+                            << " advantage=" << report.at("advantage") << " policy_loss=" << report.at("policy_loss")
+                            << " algorithm=" << report.at("algorithm");
+                    if(report.contains("selected"))
+                        message << " selected=" << report.at("selected") << " expected=" << report.at("expected");
+                    else message << " generated_tokens=" << report.at("sampled_tokens").size();
+                    ctx.addLog(message.str());
+                }
+                const auto validated=result.metrics.find("validation_performed");
+                if(validated!=result.metrics.end() && validated->second>0.5f) {
+                    const auto& report=model.modelConfig.at("validation_learning_report");
+                    std::filesystem::create_directories(checkpoint_dir);
+                    const auto path=std::filesystem::path(checkpoint_dir)/"validation_metrics.jsonl";
+                    std::ofstream stream(path,std::ios::app);
+                    stream << report.dump() << '\n';
+                    stream.flush();
+                    if(!stream) throw std::runtime_error("cannot write validation report: "+path.string());
+                    std::ostringstream message;
+                    message << "Validation step=" << current_optimizer.step
+                            << " train_ce=" << result.loss << " val_ce=" << report.at("cross_entropy")
+                            << " val_ppl=" << report.at("perplexity");
+                    for(const auto& [name,value] : report.at("learning_metrics").items()) message << " " << name << "=" << value;
+                    ctx.addLog(message.str());
+                }
+
                 if (ctx.asyncMonitor) {
                     AsyncMonitor::Metrics metrics;
-                    metrics.epoch = 1;
-                    metrics.total_epochs = 1;
-                    metrics.batch = static_cast<int>(current_optimizer.step);
+                    metrics.epoch = static_cast<int>(result.metrics.at("epoch"));
+                    metrics.total_epochs = epochs;
+                    metrics.batch = static_cast<int>(result.metrics.at("batch"));
                     metrics.total_batches = steps;
                     metrics.loss = result.loss;
                     metrics.avg_loss = average_loss;
@@ -1457,6 +1541,7 @@ int LuaScripting::lua_causalLmTrainCorpus(lua_State* L) {
                         if (std::isfinite(value))
                             metrics.model_metrics[name] = static_cast<double>(value);
                     }
+                    metrics.model_metric_text = MimirViz::modelMetricText(model.modelConfig);
                     metrics.recon_loss_type = "cross_entropy";
                     const auto validation_performed = result.metrics.find("validation_performed");
                     const auto validation_cross_entropy = result.metrics.find("validation_cross_entropy");
@@ -1494,15 +1579,25 @@ int LuaScripting::lua_causalLmTrainCorpus(lua_State* L) {
                     metrics.opt_eps = current_optimizer.eps;
                     metrics.opt_weight_decay = current_optimizer.weight_decay;
                     ctx.asyncMonitor->updateMetrics(metrics);
+                    ctx.asyncMonitor->setDatasetText(model.lastPassPrompt(), "CausalLM / entrée du passage", "", model.lastPassTop1());
+                    if (validation_performed!=result.metrics.end() && validation_performed->second>0.5f)
+                        ctx.asyncMonitor->beginValidationImages();
+                    for (const auto& preview:model.consumeTextPreviews())
+                        ctx.asyncMonitor->addGeneratedText(preview.prompt,preview.generation,preview.reference,preview.details,preview.validation);
                     _mimir_publish_viz_taps(ctx, false);
                 }
-                if (step == 1 || step % log_every == 0) {
+                if (step == 1 || step % log_every == 0 || current_optimizer.step%static_cast<size_t>(steps)==0) {
                     const float perplexity = std::exp(std::min(result.loss, 20.0f));
                     std::ostringstream message;
-                    message << "step=" << current_optimizer.step
+                    message << "epoch=" << static_cast<int>(result.metrics.at("epoch")) << "/" << epochs
+                            << " batch=" << static_cast<int>(result.metrics.at("batch")) << "/" << steps
+                            << " step=" << current_optimizer.step
                             << " loss=" << std::fixed << std::setprecision(6) << result.loss
                             << " avg_loss=" << average_loss
-                            << " perplexity=" << std::setprecision(3) << perplexity;
+                            << " perplexity=" << std::setprecision(3) << perplexity
+                            << " batch_ms=" << elapsed_ms
+                            << " lr=" << std::scientific << std::setprecision(8)
+                            << result.metrics.at("learning_rate") << std::fixed;
                     const auto validation_cross_entropy = result.metrics.find(
                         "validation_cross_entropy");
                     const auto validation_perplexity = result.metrics.find(
@@ -1525,14 +1620,14 @@ int LuaScripting::lua_causalLmTrainCorpus(lua_State* L) {
             checkpoint_save(current_optimizer, false);
         };
 
-        const int remaining_steps = optimizer.step >= static_cast<size_t>(steps)
-            ? 0 : steps - static_cast<int>(optimizer.step);
+        const int remaining_steps = optimizer.step >= static_cast<size_t>(total_steps)
+            ? 0 : total_steps - static_cast<int>(optimizer.step);
         const int completed = remaining_steps > 0
             ? model.trainCorpus(remaining_steps, optimizer, learning_rate, seed,
                                 on_step, continue_training)
             : 0;
         model.modelConfig["training_state"]["global_step"] = optimizer.step;
-        model.modelConfig["training_state"]["requested_steps"] = steps;
+        model.modelConfig["training_state"]["requested_steps"] = total_steps;
         if (optimizer.step > 0) checkpoint_save(optimizer, true);
         ctx.modelConfig = model.modelConfig;
         lua_pushboolean(L, true);
@@ -1545,14 +1640,111 @@ int LuaScripting::lua_causalLmTrainCorpus(lua_State* L) {
     }
 }
 
+// Optional third return value preserves the existing response/error contract.
+namespace {
+struct CausalTokenTrace {
+    bool enabled = false;
+    std::vector<int> prompt, generated;
+    std::vector<CausalLMModel::GenerationStepTrace> steps;
+
+    void attach(lua_State* L, int index, CausalLMModel::GenerationOptions& options) {
+        if (!lua_istable(L, index)) return;
+        lua_getfield(L, index, "trace_tokens");
+        enabled = lua_toboolean(L, -1) != 0;
+        lua_pop(L, 1);
+        if (enabled) options.token_trace = [this](bool input, const std::vector<int>& ids) {
+            auto& destination = input ? prompt : generated;
+            destination.insert(destination.end(), ids.begin(), ids.end());
+        };
+        if (enabled) options.step_trace = [this](const CausalLMModel::GenerationStepTrace& step) {
+            steps.push_back(step);
+        };
+    }
+
+    int push(lua_State* L, const json& config) const {
+        if (!enabled) return 1;
+        lua_pushnil(L); // error slot
+        lua_newtable(L);
+        const std::pair<const char*, const std::vector<int>*> entries[] = {
+            {"prompt", &prompt}, {"generated", &generated}
+        };
+        for (const auto& entry : entries) {
+            lua_newtable(L);
+            for (size_t i = 0; i < entry.second->size(); ++i) {
+                lua_pushinteger(L, (*entry.second)[i]);
+                lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
+            }
+            lua_setfield(L, -2, entry.first);
+        }
+        lua_newtable(L);
+        for (size_t i = 0; i < steps.size(); ++i) {
+            const auto& step = steps[i];
+            lua_newtable(L);
+            lua_pushinteger(L, static_cast<lua_Integer>(step.prompt_length));
+            lua_setfield(L, -2, "prompt_length");
+            lua_pushinteger(L, static_cast<lua_Integer>(step.logits_position));
+            lua_setfield(L, -2, "logits_position");
+            lua_pushinteger(L, step.selected_token_id);
+            lua_setfield(L, -2, "selected_token_id");
+            lua_pushlstring(L,step.control_phase.data(),step.control_phase.size());
+            lua_setfield(L,-2,"control_phase");
+            lua_pushboolean(L,step.forced_control);lua_setfield(L,-2,"forced_control");
+            if (i == 0) {
+                lua_pushnumber(L, step.first_step_logits_min);
+                lua_setfield(L, -2, "first_step_logits_min");
+                lua_pushnumber(L, step.first_step_logits_max);
+                lua_setfield(L, -2, "first_step_logits_max");
+                lua_newtable(L);
+                for (size_t j = 0; j < step.first_step_top10_ids.size(); ++j) {
+                    lua_pushinteger(L, step.first_step_top10_ids[j]);
+                    lua_rawseti(L, -2, static_cast<lua_Integer>(j + 1));
+                }
+                lua_setfield(L, -2, "first_step_top10_ids");
+                lua_newtable(L);
+                for (size_t j = 0; j < step.first_step_top10_probabilities.size(); ++j) {
+                    lua_pushnumber(L, step.first_step_top10_probabilities[j]);
+                    lua_rawseti(L, -2, static_cast<lua_Integer>(j + 1));
+                }
+                lua_setfield(L, -2, "first_step_top10_probabilities");
+            }
+            lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
+        }
+        lua_setfield(L, -2, "steps");
+        lua_newtable(L);
+        const auto& usage = config.at("token_usage").at("last_request");
+        for (const char* key : {"prompt_tokens", "completion_tokens", "total_tokens", "reasoning_tokens"}) {
+            lua_pushinteger(L, usage.at(key).get<lua_Integer>());
+            lua_setfield(L, -2, key);
+        }
+        lua_setfield(L, -2, "usage");
+        return 3;
+    }
+};
+}
+
+static void _mimir_publish_causal_text(CausalLMModel& model) {
+    auto& ctx=LuaContext::getInstance();
+    if (!ctx.asyncMonitor || !ctx.asyncMonitor->getViz()) return;
+    for (const auto& preview:model.consumeTextPreviews()) {
+        ctx.asyncMonitor->setDatasetText(preview.prompt,"CausalLM / génération autorégressive","",preview.generation);
+        ctx.asyncMonitor->addGeneratedText(preview.prompt,preview.generation,preview.reference,preview.details,preview.validation);
+    }
+    _mimir_publish_viz_taps(ctx,false);
+}
+
 int LuaScripting::lua_causalLmGenerate(lua_State* L) {
     try {
         CausalLMModel& model = _mimir_current_causal_lm();
         const std::string prompt = luaL_checkstring(L, 1);
-        const auto options = _mimir_causal_lm_generation_options(L, 2);
+        auto options = _mimir_causal_lm_generation_options(L, 2);
+        CausalTokenTrace trace;
+        trace.attach(L, 2, options);
+        auto& ctx=LuaContext::getInstance();
+        if (ctx.asyncMonitor && ctx.asyncMonitor->getViz()) model.setVizTapsEnabled(true);
         const std::string response = model.generateText(prompt, options);
+        _mimir_publish_causal_text(model);
         lua_pushlstring(L, response.data(), response.size());
-        return 1;
+        return trace.push(L, model.modelConfig);
     } catch (const std::exception& error) {
         lua_pushnil(L);
         lua_pushstring(L, error.what());
@@ -1565,10 +1757,15 @@ int LuaScripting::lua_causalLmChat(lua_State* L) {
         CausalLMModel& model = _mimir_current_causal_lm();
         const std::string message = luaL_checkstring(L, 1);
         const std::string memory_path = luaL_optstring(L, 2, "");
-        const auto options = _mimir_causal_lm_generation_options(L, 3);
+        auto options = _mimir_causal_lm_generation_options(L, 3);
+        CausalTokenTrace trace;
+        trace.attach(L, 3, options);
+        auto& ctx=LuaContext::getInstance();
+        if (ctx.asyncMonitor && ctx.asyncMonitor->getViz()) model.setVizTapsEnabled(true);
         const std::string response = model.chat(message, memory_path, options);
+        _mimir_publish_causal_text(model);
         lua_pushlstring(L, response.data(), response.size());
-        return 1;
+        return trace.push(L, model.modelConfig);
     } catch (const std::exception& error) {
         lua_pushnil(L);
         lua_pushstring(L, error.what());
@@ -1687,27 +1884,29 @@ int LuaScripting::lua_trainModel(lua_State* L) {
         const bool resume_optimizer_loaded = (saved_opt != nullptr);
         if (saved_opt) {
             opt = *saved_opt;
-            // S'assurer que lr reflète l'argument (opt.initial_lr sert de base au scheduler)
-            opt.initial_lr = static_cast<float>(lr);
+            if (!dynamic_cast<VAETextModel*>(ctx.currentModel.get())) {
+                // S'assurer que lr reflète l'argument (opt.initial_lr sert de base au scheduler)
+                opt.initial_lr = static_cast<float>(lr);
 
-            // La reprise conserve les moments et le step, mais la configuration
-            // d'entraînement courante reste autoritaire pour le scheduler.
-            if (ctx.modelConfig.contains("min_lr")) opt.min_lr = ctx.modelConfig["min_lr"];
-            if (ctx.modelConfig.contains("decay_rate")) opt.decay_rate = ctx.modelConfig["decay_rate"];
-            if (ctx.modelConfig.contains("decay_steps")) opt.decay_steps = ctx.modelConfig["decay_steps"];
-            if (ctx.modelConfig.contains("warmup_steps")) opt.warmup_steps = ctx.modelConfig["warmup_steps"];
-            if (ctx.modelConfig.contains("decay_strategy")) {
-                std::string s = ctx.modelConfig["decay_strategy"].get<std::string>();
-                std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c){ return static_cast<char>(std::tolower(c)); });
-                if (s == "none") opt.decay_strategy = LRDecayStrategy::NONE;
-                else if (s == "cosine") opt.decay_strategy = LRDecayStrategy::COSINE;
-                else if (s == "step") opt.decay_strategy = LRDecayStrategy::STEP;
-                else if (s == "exponential") opt.decay_strategy = LRDecayStrategy::EXPONENTIAL;
-                else if (s == "linear") opt.decay_strategy = LRDecayStrategy::LINEAR;
-                else throw std::runtime_error("decay_strategy invalide: " + s);
+                // La reprise conserve les moments et le step, mais la configuration
+                // d'entraînement courante reste autoritaire pour le scheduler.
+                if (ctx.modelConfig.contains("min_lr")) opt.min_lr = ctx.modelConfig["min_lr"];
+                if (ctx.modelConfig.contains("decay_rate")) opt.decay_rate = ctx.modelConfig["decay_rate"];
+                if (ctx.modelConfig.contains("decay_steps")) opt.decay_steps = ctx.modelConfig["decay_steps"];
+                if (ctx.modelConfig.contains("warmup_steps")) opt.warmup_steps = ctx.modelConfig["warmup_steps"];
+                if (ctx.modelConfig.contains("decay_strategy")) {
+                    std::string s = ctx.modelConfig["decay_strategy"].get<std::string>();
+                    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c){ return static_cast<char>(std::tolower(c)); });
+                    if (s == "none") opt.decay_strategy = LRDecayStrategy::NONE;
+                    else if (s == "cosine") opt.decay_strategy = LRDecayStrategy::COSINE;
+                    else if (s == "step") opt.decay_strategy = LRDecayStrategy::STEP;
+                    else if (s == "exponential") opt.decay_strategy = LRDecayStrategy::EXPONENTIAL;
+                    else if (s == "linear") opt.decay_strategy = LRDecayStrategy::LINEAR;
+                    else throw std::runtime_error("decay_strategy invalide: " + s);
+                }
             }
         }
-        
+
         ctx.addLog("Optimizer configuré: type=" + std::to_string(static_cast<int>(opt.type)) + 
                    ", beta1=" + std::to_string(opt.beta1) + 
                    ", beta2=" + std::to_string(opt.beta2) + 
@@ -1844,6 +2043,17 @@ int LuaScripting::lua_trainModel(lua_State* L) {
             }
         }
         const int total_epochs_display = epoch_offset + epochs;
+        json vae_resume_state = json::object();
+        if (model_type == "vae_conv" && resume_optimizer_loaded) {
+            const auto& config = ctx.currentModel->modelConfig;
+            if (config.contains("training_state") && config["training_state"].is_object() &&
+                config["training_state"].contains("vae_loop")) {
+                vae_resume_state = config["training_state"]["vae_loop"];
+                if (!vae_resume_state.is_object() || vae_resume_state.value("version", 0) != 1)
+                    throw std::invalid_argument("Unsupported VAE training loop checkpoint version");
+            }
+        }
+        std::function<void()> persist_checkpoint_loop;
 
         auto do_checkpoint_save = [&](int epoch_1based, const std::string& suffix, std::string* err_out) -> bool {
             if (!ctx.currentModel) return false;
@@ -1880,6 +2090,7 @@ int LuaScripting::lua_trainModel(lua_State* L) {
             if (!loop.is_object()) loop = json::object();
             loop["completed_epochs"] = suffix.empty() ? epoch_abs : epoch_abs - 1;
             loop["global_step"] = opt.step;
+            if (persist_checkpoint_loop) persist_checkpoint_loop();
 
             SaveOptions so;
             so.format = CheckpointFormat::RawFolder;
@@ -1907,6 +2118,7 @@ int LuaScripting::lua_trainModel(lua_State* L) {
         } catch (...) {
         }
         if (recon_loss_type.empty()) recon_loss_type = "mse";
+        recon_loss_type = RuntimeLossGrad::canonical_reconstruction_loss_name(recon_loss_type);
 
         auto recon_metric_label = [&]() -> std::string {
             std::string t = recon_loss_type;
@@ -1927,8 +2139,10 @@ int LuaScripting::lua_trainModel(lua_State* L) {
         bool live_override_active = false;
 
         // Baselines (pour retour au comportement natif)
-        const float baseline_lr = static_cast<float>(lr);
-        const int baseline_lr_warmup_steps = std::max(0, opt.warmup_steps);
+        const bool vae_text_resume=resume_optimizer_loaded && dynamic_cast<VAETextModel*>(ctx.currentModel.get());
+        const float vae_resume_lr_scale=vae_text_resume?static_cast<float>(lr)/std::max(1e-12f,opt.initial_lr):1.f;
+        const float baseline_lr = vae_text_resume?opt.initial_lr:static_cast<float>(lr);
+        int baseline_lr_warmup_steps = std::max(0, opt.warmup_steps);
         const std::string baseline_recon_loss = recon_loss_type;
         float baseline_kl_beta = 0.0f;
         int baseline_kl_warmup_steps = 0;
@@ -1990,11 +2204,39 @@ int LuaScripting::lua_trainModel(lua_State* L) {
             if (ctx.modelConfig.contains("val_kl_collapse_factor")) vae_feedback_config.kl_collapse_factor = ctx.modelConfig["val_kl_collapse_factor"].get<float>();
             if (ctx.modelConfig.contains("val_kl_excess_factor")) vae_feedback_config.kl_excess_factor = ctx.modelConfig["val_kl_excess_factor"].get<float>();
         } catch (...) {}
+        if (!vae_resume_state.empty() && vae_resume_state.contains("feedback")) {
+            const auto& saved = vae_resume_state.at("feedback");
+            // kl_beta in model_config is the current adaptive value. Restore
+            // the original bounds rather than deriving new bounds from it.
+            baseline_kl_beta = saved.at("initial_kl_beta").get<float>();
+            vae_feedback_config.initial_kl_beta = baseline_kl_beta;
+            vae_feedback_config.kl_beta_min = saved.at("kl_beta_min").get<float>();
+            vae_feedback_config.kl_beta_max = saved.at("kl_beta_max").get<float>();
+        }
         VaeValidationFeedback vae_validation_feedback(vae_feedback_config);
+        if (!vae_resume_state.empty() && vae_resume_state.contains("feedback")) {
+            const auto& saved = vae_resume_state.at("feedback");
+            VaeValidationFeedback::State restored;
+            restored.lr_scale = saved.at("lr_scale").get<float>();
+            restored.kl_beta = saved.at("kl_beta").get<float>();
+            if (!saved.at("best_reconstruction").is_null())
+                restored.best_reconstruction = saved.at("best_reconstruction").get<float>();
+            vae_validation_feedback.restore(restored);
+            val_lr_scale = restored.lr_scale;
+            ctx.modelConfig["kl_beta"] = restored.kl_beta;
+            ctx.currentModel->modelConfig["kl_beta"] = restored.kl_beta;
+        }
 
         auto poll_viz_live_params = [&]() {
             if (ctx.asyncMonitor) ctx.asyncMonitor->waitWhileTrainingPaused();
             ctx.currentModel->applyRuntimeConfiguration();
+            // Typed runtime edits also update the metric label and the legacy
+            // monitor baseline; a later LR/KL edit must keep the effective CE.
+            if (ctx.currentModel->modelConfig.contains("recon_loss")) {
+                recon_loss_type = RuntimeLossGrad::canonical_reconstruction_loss_name(
+                    ctx.currentModel->modelConfig.at("recon_loss").get<std::string>());
+                ctx.modelConfig["recon_loss"] = recon_loss_type;
+            }
             if (!ctx.asyncMonitor) return;
             const uint64_t ver = ctx.asyncMonitor->liveTrainParamsVersion();
             if (ver == 0 || ver == last_live_ver) return;
@@ -2035,26 +2277,30 @@ int LuaScripting::lua_trainModel(lua_State* L) {
 
             const float kl_beta = (p.kl_enabled ? std::max(0.0f, p.kl_beta) : 0.0f);
             const int kl_warmup_steps = std::max(0, p.kl_warmup_steps);
+            const std::string live_recon_loss = RuntimeLossGrad::canonical_reconstruction_loss_name(p.recon_loss);
+            const auto* text_head = ctx.currentModel->getLayerByName("vae_text/dec/lm_head");
+            if (text_head && !RuntimeLossGrad::is_cross_entropy_loss(live_recon_loss))
+                throw std::invalid_argument("VAEText token logits require recon_loss=ce; incompatible live reconstruction loss rejected");
 
             // Propager vers la config runtime consommée par le contrat trainStep du modèle.
             ctx.modelConfig["kl_beta"] = kl_beta;
             ctx.modelConfig["kl_warmup_steps"] = kl_warmup_steps;
-            ctx.modelConfig["recon_loss"] = p.recon_loss;
-            recon_loss_type = p.recon_loss;
+            ctx.modelConfig["recon_loss"] = live_recon_loss;
+            recon_loss_type = live_recon_loss;
             if (ctx.currentModel) {
                 ctx.currentModel->modelConfig["kl_beta"] = kl_beta;
                 ctx.currentModel->modelConfig["kl_warmup_steps"] = kl_warmup_steps;
-                ctx.currentModel->modelConfig["recon_loss"] = p.recon_loss;
+                ctx.currentModel->modelConfig["recon_loss"] = live_recon_loss;
             }
 
         };
 
         auto optimizer_learning_rate = [&]() -> float {
-            return opt.initial_lr * val_lr_scale;
+            return opt.initial_lr * val_lr_scale * (live_override_active?1.f:vae_resume_lr_scale);
         };
 
         auto step_learning_rate = [&]() -> float {
-            return opt.getCurrentLR() * val_lr_scale;
+            return opt.getCurrentLR() * val_lr_scale * (live_override_active?1.f:vae_resume_lr_scale);
         };
 
         auto train_metric = [](const Model::TrainStepResult& result, const char* name, float fallback = 0.0f) {
@@ -2187,16 +2433,23 @@ int LuaScripting::lua_trainModel(lua_State* L) {
         auto log_step = [&](int global_step, const Model::TrainStepResult& st, const char* prefix) {
             if ((global_step % log_every) != 0) return;
             const std::string recon_label = recon_metric_label();
+            std::ostringstream text_lr;
+            if(model_type=="vae_text") text_lr << " lr=" << std::scientific << std::setprecision(8) << train_metric(st,"learning_rate",step_learning_rate());
             ctx.addLog(std::string(prefix) +
                        " step=" + std::to_string(global_step) +
                        " loss=" + std::to_string(st.loss) +
                        " " + recon_label + "=" + std::to_string(train_metric(st, "mse", st.loss)) +
                        " kl=" + std::to_string(train_metric(st, "kl")) +
                        " beta_eff=" + std::to_string(train_metric(st, "kl_beta_effective")) +
-                       " grad_norm=" + std::to_string(st.grad_norm));
+                       " grad_norm=" + std::to_string(st.grad_norm) + text_lr.str());
             if (st.metrics.count("content_ce")) {
                 ctx.addLog("[vae_text/contexte] contenu_ce=" + std::to_string(train_metric(st, "content_ce")) +
-                           " tokens_masqués=" + std::to_string(train_metric(st, "masked_tokens")));
+                           " tokens_masqués=" + std::to_string(train_metric(st, "masked_tokens")) +
+                           " ratio_masque=" + std::to_string(train_metric(st, "text_mask_ratio_effective")) +
+                           " bruit_latent=" + std::to_string(train_metric(st, "posterior_noise_scale_effective", 1.f)) +
+                           " corrélation=" + std::to_string(train_metric(st, "correlation_loss")) +
+                           " récompense_RL=" + std::to_string(train_metric(st, "reinforce_reward")) +
+                           " UNK_entrée=" + std::to_string(100.f*train_metric(st, "input_unk_ratio")) + "%");
             }
         };
 
@@ -2212,7 +2465,7 @@ int LuaScripting::lua_trainModel(lua_State* L) {
             m.total_batches = total_batches;
             m.loss = st.loss;
             m.avg_loss = st.loss;
-            m.lr = step_learning_rate();
+            m.lr = model_type=="vae_text"?train_metric(st,"learning_rate",step_learning_rate()):step_learning_rate();
             m.mse = train_metric(st, "mse", st.loss);
             m.kl = train_metric(st, "kl");
             m.kl_beta_effective = train_metric(st, "kl_beta_effective");
@@ -2226,10 +2479,19 @@ int LuaScripting::lua_trainModel(lua_State* L) {
                 if (std::isfinite(value))
                     m.model_metrics[name] = static_cast<double>(value);
             }
+            if (ctx.currentModel) m.model_metric_text = MimirViz::modelMetricText(ctx.currentModel->modelConfig);
             m.ent = train_metric(st, "entropy_diff");
             m.mom = train_metric(st, "moment_mismatch");
             m.params = ctx.currentModel ? ctx.currentModel->totalParamCount() : 0;
             m.recon_loss_type = recon_loss_type;
+
+            if(model_type=="vae_text" && train_metric(st,"validation_performed")>0.5f) {
+                m.val_has=true;m.val_ok=true;m.val_step=int(opt.step);
+                m.val_items=int(train_metric(st,"validation_items"));
+                m.val_recon=train_metric(st,"validation_cross_entropy");
+                m.val_kl=train_metric(st,"validation_kl");
+                m.val_feedback="VAEText / reconstruction déterministe";
+            }
 
             // Optimizer state (pour affichage Htop/Viz)
             m.opt_type = (int)opt.type;
@@ -2253,6 +2515,7 @@ int LuaScripting::lua_trainModel(lua_State* L) {
             bool requested_text_cond = false;
             bool text_cond_runtime = false;
             bool text_pipeline_enabled = false;
+            const bool tokenizer_frozen = ctx.modelConfig.value("tokenizer_frozen", false);
             bool semantic_label_study = false;
             int seq_len = 64;
             int pad_id = 0;
@@ -2284,7 +2547,9 @@ int LuaScripting::lua_trainModel(lua_State* L) {
             text_cond_runtime = (!graph_text_cond && requested_text_cond);
             text_pipeline_enabled = (graph_text_cond || text_cond_runtime);
             if (text_pipeline_enabled && !ctx.modelConfig.contains("semantic_label_study")) {
-                semantic_label_study = true;
+                // A loaded frozen tokenizer needs no corpus preparation. Keep
+                // document-frequency study available as an explicit option.
+                semantic_label_study = !tokenizer_frozen;
             }
 
             if (image_w <= 0 || image_h <= 0) {
@@ -2513,78 +2778,10 @@ int LuaScripting::lua_trainModel(lua_State* L) {
                 lua_pushstring(L, "Dataset: aucun item image ou vidéo (requis pour vae_conv)");
                 return 2;
             }
-            std::shuffle(indices.begin(), indices.end(), rng);
+            std::mt19937 partition_rng(static_cast<uint32_t>(seed));
+            std::mt19937 validation_rng(static_cast<uint32_t>(seed) ^ 0x6a09e667U);
+            std::shuffle(indices.begin(), indices.end(), partition_rng);
             if (max_items > 0 && (int)indices.size() > max_items) indices.resize((size_t)max_items);
-
-            // Composer explicitement le tokenizer avec le dataset complet
-            // avant l'entraînement, pour tout pipeline textuel.
-            if (text_pipeline_enabled && ctx.currentTokenizer) {
-                int composed_items = 0;
-                std::vector<std::string> conditioning_corpus;
-                for (size_t di = 0; di < ctx.currentDataset.size(); ++di) {
-                    DatasetItem& ditem = ctx.currentDataset[di];
-                    DatasetItemUnloadGuard unload_ditem(ditem);
-                    if (!ditem.text_file.empty() && !ditem.text.has_value()) {
-                        ditem.loadText();
-                    }
-                    const std::string dprompt = ditem.text.has_value() ? ditem.text.value() : std::string();
-                    if (!dprompt.empty()) {
-                        if (semantic_label_study) {
-                            const auto terms = extract_label_terms(dprompt);
-                            std::unordered_set<std::string> seen_doc;
-                            for (const auto& t : terms) {
-                                if (seen_doc.insert(t).second) semantic_df[t] += 1;
-                            }
-                        }
-                        const auto context=BBoxSupervision::groundedPrompt(dprompt,ditem.annotation ? &*ditem.annotation : nullptr);
-                        ctx.currentTokenizer->ensureVocabFromText(context);
-                        conditioning_corpus.push_back(context);
-                        ++composed_items;
-                    }
-                }
-
-                // Ensure the exact final conditioning, including semantic suffixes,
-                // before BPE; keep existing IDs and learn once on the whole corpus.
-                for(auto& context:conditioning_corpus) {
-                    context=enrich_prompt_semantic(context);
-                    ctx.currentTokenizer->ensureVocabFromText(context);
-                }
-                ctx.currentTokenizer->learnBPEFromCorpus(conditioning_corpus);
-                ctx.addLog("Tokenizer text conditioning: ensure + learn_bpe, corpus="+std::to_string(conditioning_corpus.size()));
-
-                if (semantic_label_study) {
-                    ctx.addLog("ℹ️  Semantic label study actif: concepts=" + std::to_string((int)semantic_df.size()) +
-                               " topk=" + std::to_string(semantic_label_topk) +
-                               " min_df=" + std::to_string(semantic_label_min_df));
-                }
-
-                if (ctx.currentModel) {
-                    ctx.currentModel->setTokenizer(*ctx.currentTokenizer);
-                }
-
-                if (!checkpoint_dir.empty()) {
-                    try {
-                        namespace fs = std::filesystem;
-                        const fs::path tok_path = fs::path(checkpoint_dir) / "tokenizer" / "tokenizer.json";
-                        std::error_code ec_tok;
-                        fs::create_directories(tok_path.parent_path(), ec_tok);
-
-                        std::ofstream tok_out(tok_path);
-                        if (tok_out.is_open()) {
-                            const json jtok = ctx.currentTokenizer->to_json();
-                            tok_out << jtok.dump(2);
-                            tok_out.close();
-                            ctx.addLog("✓ Tokenizer sauvegardé après composition complète dataset: " + tok_path.string() +
-                                       " (items=" + std::to_string(composed_items) +
-                                       ", vocab=" + std::to_string(ctx.currentTokenizer->getVocabSize()) + ")");
-                        } else {
-                            ctx.addLog("⚠️  Échec ouverture fichier tokenizer après composition complète dataset: " + tok_path.string());
-                        }
-                    } catch (...) {
-                        ctx.addLog("⚠️  Échec sauvegarde tokenizer après composition complète dataset");
-                    }
-                }
-            }
 
             // Split train/val (holdout) only if validation is enabled.
             std::vector<int> train_indices = indices;
@@ -2620,6 +2817,163 @@ int LuaScripting::lua_trainModel(lua_State* L) {
                     // No holdout: validate on the training pool
                     val_indices = train_indices;
                     ctx.addLog("Validation (no holdout): using train set for val (every=" + std::to_string(validate_every_steps) + " steps, items=" + std::to_string(validate_items) + ")");
+                }
+            }
+
+            json dataset_keys = json::array();
+            for (const auto& item : ctx.currentDataset)
+                dataset_keys.push_back(json::array({item.name, item.image_file, item.video_file,
+                                                    item.text_file, item.annotation_file}));
+            const std::vector<int> initial_train_pool = train_indices;
+            const std::vector<int> initial_validation_pool = val_indices;
+            auto restore_rng = [](std::mt19937& engine, const json& value) {
+                if (!value.is_string()) throw std::invalid_argument("VAE checkpoint RNG must be a string");
+                std::istringstream input(value.get<std::string>());
+                if (!(input >> engine)) throw std::invalid_argument("Invalid VAE checkpoint RNG state");
+                input >> std::ws;
+                if (!input.eof()) throw std::invalid_argument("Trailing VAE checkpoint RNG data");
+            };
+            auto checked_indices = [&](const json& values, const std::vector<int>& pool) {
+                if (!values.is_array() || values.size() != pool.size())
+                    throw std::invalid_argument("VAE checkpoint dataset partition size mismatch");
+                std::unordered_set<int> remaining(pool.begin(), pool.end());
+                std::vector<int> result;result.reserve(values.size());
+                for (const auto& value : values) {
+                    if (!value.is_number_integer()) throw std::invalid_argument("Invalid VAE checkpoint item index");
+                    const int index = value.get<int>();
+                    if (!remaining.erase(index)) throw std::invalid_argument("VAE checkpoint dataset partition mismatch");
+                    result.push_back(index);
+                }
+                return result;
+            };
+            if (!vae_resume_state.empty()) {
+                if (vae_resume_state.at("dataset_keys") != dataset_keys ||
+                    vae_resume_state.at("seed").get<int>() != seed ||
+                    vae_resume_state.at("max_items").get<int>() != max_items)
+                    throw std::invalid_argument("VAE checkpoint dataset or seed differs from the saved training loop");
+                // Keep the saved partition even when validation is temporarily
+                // disabled. A held-out sample must never enter training on resume.
+                std::vector<int> available = indices;
+                auto read_pool = [&](const json& values) {
+                    if (!values.is_array()) throw std::invalid_argument("Invalid VAE checkpoint partition");
+                    std::vector<int> result;
+                    std::unordered_set<int> allowed(available.begin(), available.end()),seen;
+                    for (const auto& value : values) {
+                        if (!value.is_number_integer()) throw std::invalid_argument("Invalid VAE checkpoint partition index");
+                        const int index=value.get<int>();
+                        if (!allowed.count(index) || !seen.insert(index).second)
+                            throw std::invalid_argument("Invalid or duplicate VAE checkpoint partition index");
+                        result.push_back(index);
+                    }
+                    return result;
+                };
+                train_indices=read_pool(vae_resume_state.at("training_pool"));
+                val_indices=read_pool(vae_resume_state.at("validation_pool"));
+                if (train_indices.empty()) throw std::invalid_argument("Empty VAE checkpoint training pool");
+                if (vae_resume_state.at("holdout").get<bool>()) {
+                    std::unordered_set<int> train(train_indices.begin(),train_indices.end());
+                    for (int index:val_indices)if(train.count(index))
+                        throw std::invalid_argument("Overlapping VAE checkpoint train/validation partitions");
+                    train.insert(val_indices.begin(),val_indices.end());
+                    if(train.size()!=available.size())
+                        throw std::invalid_argument("Incomplete VAE checkpoint train/validation partitions");
+                } else {
+                    (void)checked_indices(train_indices,available);
+                    if(!val_indices.empty())(void)checked_indices(val_indices,available);
+                }
+                train_indices=checked_indices(vae_resume_state.at("order"),train_indices);
+                restore_rng(rng,vae_resume_state.at("training_rng"));
+                restore_rng(validation_rng,vae_resume_state.at("validation_rng"));
+            }
+            const std::vector<int> training_pool = !vae_resume_state.empty()
+                ? vae_resume_state.at("training_pool").get<std::vector<int>>() : initial_train_pool;
+            const std::vector<int> validation_pool = !vae_resume_state.empty()
+                ? vae_resume_state.at("validation_pool").get<std::vector<int>>() : initial_validation_pool;
+            const std::unordered_set<int> training_members(training_pool.begin(),training_pool.end());
+            const bool partition_is_holdout = !validation_pool.empty() &&
+                std::none_of(validation_pool.begin(),validation_pool.end(),
+                    [&](int index){return training_members.count(index)!=0;});
+
+            // Compose mutable tokenizers once. Frozen tokenizers keep their IDs
+            // and BPE rules; only an explicit semantic study needs a corpus scan.
+            if (text_pipeline_enabled && ctx.currentTokenizer) {
+                int composed_items = 0;
+                std::vector<std::string> conditioning_corpus;
+                const bool prepare_tokenizer = !tokenizer_frozen && !resume_optimizer_loaded;
+                const bool scan_conditioning_corpus = prepare_tokenizer || semantic_label_study;
+                for (size_t di = 0; scan_conditioning_corpus && di < train_indices.size(); ++di) {
+                    DatasetItem& ditem = ctx.currentDataset[static_cast<size_t>(train_indices[di])];
+                    DatasetItemUnloadGuard unload_ditem(ditem);
+                    if (!ditem.text_file.empty() && !ditem.text.has_value()) {
+                        ditem.loadText();
+                    }
+                    const std::string dprompt = ditem.text.has_value() ? ditem.text.value() : std::string();
+                    // Annotor permits an empty description. Its structured
+                    // context still belongs to the same tokenizer corpus used
+                    // by forward, validation and inference.
+                    const auto context=BBoxSupervision::groundedPrompt(dprompt,ditem.annotation ? &*ditem.annotation : nullptr);
+                    if (!context.empty()) {
+                        if (semantic_label_study) {
+                            const auto terms = extract_label_terms(dprompt);
+                            std::unordered_set<std::string> seen_doc;
+                            for (const auto& t : terms) {
+                                if (seen_doc.insert(t).second) semantic_df[t] += 1;
+                            }
+                        }
+                        if (prepare_tokenizer) {
+                            ctx.currentTokenizer->ensureVocabFromText(context);
+                            conditioning_corpus.push_back(context);
+                        }
+                        ++composed_items;
+                    }
+                }
+
+                // Ensure the exact final conditioning, including semantic suffixes,
+                // before BPE; keep existing IDs and learn once on the whole corpus.
+                if (prepare_tokenizer) {
+                    for(auto& context:conditioning_corpus) {
+                        context=enrich_prompt_semantic(context);
+                        ctx.currentTokenizer->ensureVocabFromText(context);
+                    }
+                    ctx.currentTokenizer->learnBPEFromCorpus(conditioning_corpus);
+                    ctx.addLog("Tokenizer text conditioning: ensure + learn_bpe, corpus="+std::to_string(conditioning_corpus.size()));
+                } else {
+                    ctx.addLog(std::string("Tokenizer text conditioning: frozen, corpus_scan=")+
+                        (scan_conditioning_corpus?"semantic_study":"skipped")+
+                        ", BPE and vocabulary unchanged");
+                }
+
+                if (semantic_label_study) {
+                    ctx.addLog("ℹ️  Semantic label study actif: concepts=" + std::to_string((int)semantic_df.size()) +
+                               " topk=" + std::to_string(semantic_label_topk) +
+                               " min_df=" + std::to_string(semantic_label_min_df));
+                }
+
+                if (ctx.currentModel) {
+                    ctx.currentModel->setTokenizer(*ctx.currentTokenizer);
+                }
+
+                if (!checkpoint_dir.empty()) {
+                    try {
+                        namespace fs = std::filesystem;
+                        const fs::path tok_path = fs::path(checkpoint_dir) / "tokenizer" / "tokenizer.json";
+                        std::error_code ec_tok;
+                        fs::create_directories(tok_path.parent_path(), ec_tok);
+
+                        std::ofstream tok_out(tok_path);
+                        if (tok_out.is_open()) {
+                            const json jtok = ctx.currentTokenizer->to_json();
+                            tok_out << jtok.dump(2);
+                            tok_out.close();
+                            ctx.addLog("✓ Tokenizer sauvegardé après préparation du conditionnement: " + tok_path.string() +
+                                       " (items=" + std::to_string(composed_items) +
+                                       ", vocab=" + std::to_string(ctx.currentTokenizer->getVocabSize()) + ")");
+                        } else {
+                            ctx.addLog("⚠️  Échec ouverture fichier tokenizer après composition complète dataset: " + tok_path.string());
+                        }
+                    } catch (...) {
+                        ctx.addLog("⚠️  Échec sauvegarde tokenizer après composition complète dataset");
+                    }
                 }
             }
 
@@ -2909,16 +3263,329 @@ int LuaScripting::lua_trainModel(lua_State* L) {
             auto dataset_queue=_mimir_dataset_queue(ctx,image_w,image_h);
             DatasetOrderScope dataset_order{dataset_queue};
 
+            int completed_vae_epochs = epoch_offset;
+            int next_vae_item = vae_resume_state.value("next_item", 0);
+            size_t next_vae_frame = vae_resume_state.value("next_frame", size_t(0));
+            bool vae_epoch_in_progress = vae_resume_state.value("epoch_in_progress", false);
+            const bool resumed_partial_epoch = vae_epoch_in_progress;
+            bool pending_vae_validation = vae_resume_state.value("pending_validation", false);
+            bool stop_requested = false;
+            if (next_vae_item < 0 || next_vae_item > use_n ||
+                (!vae_epoch_in_progress && (next_vae_item != 0 || next_vae_frame != 0)))
+                throw std::invalid_argument("Invalid VAE checkpoint epoch cursor");
+            if (!vae_resume_state.empty() && vae_resume_state.contains("readiness")) {
+                const auto& ready=vae_resume_state.at("readiness");
+                backbone_ready_written=ready.at("written").get<bool>();
+                backbone_recon_hist=ready.at("reconstruction").get<std::deque<float>>();
+                backbone_kl_hist=ready.at("kl").get<std::deque<float>>();
+                backbone_step_hist=ready.at("steps").get<std::deque<int>>();
+                if(backbone_recon_hist.size()!=backbone_kl_hist.size() ||
+                   backbone_recon_hist.size()!=backbone_step_hist.size())
+                    throw std::invalid_argument("Invalid VAE checkpoint readiness history");
+                for(float value:backbone_recon_hist)if(!std::isfinite(value) || value<0)
+                    throw std::invalid_argument("Invalid VAE checkpoint reconstruction history");
+                for(float value:backbone_kl_hist)if(!std::isfinite(value) || value<0)
+                    throw std::invalid_argument("Invalid VAE checkpoint KL history");
+                while(backbone_recon_hist.size()>static_cast<size_t>(backbone_ready_window)) {
+                    backbone_recon_hist.pop_front();backbone_kl_hist.pop_front();backbone_step_hist.pop_front();
+                }
+            }
+            persist_checkpoint_loop = [&]() {
+                auto rng_text=[](const std::mt19937& engine){std::ostringstream out;out<<engine;return out.str();};
+                const auto feedback=vae_validation_feedback.state();
+                const auto& feedback_config=vae_validation_feedback.config();
+                auto& loop=ctx.currentModel->modelConfig["training_state"];
+                if(!loop.is_object())loop=json::object();
+                loop["completed_epochs"]=completed_vae_epochs;
+                loop["global_step"]=opt.step;
+                loop["vae_loop"]={
+                    {"version",1},{"seed",seed},{"max_items",max_items},{"dataset_keys",dataset_keys},
+                    {"training_pool",training_pool},{"validation_pool",validation_pool},
+                    {"holdout",partition_is_holdout},
+                    {"order",train_indices},{"training_rng",rng_text(rng)},
+                    {"validation_rng",rng_text(validation_rng)},
+                    {"epoch_in_progress",vae_epoch_in_progress},{"next_item",next_vae_item},
+                    {"next_frame",next_vae_frame},{"pending_validation",pending_vae_validation},
+                    {"feedback",{{"lr_scale",feedback.lr_scale},{"kl_beta",feedback.kl_beta},
+                        {"best_reconstruction",std::isfinite(feedback.best_reconstruction)?json(feedback.best_reconstruction):json(nullptr)},
+                        {"initial_kl_beta",feedback_config.initial_kl_beta},
+                        {"kl_beta_min",feedback_config.kl_beta_min},{"kl_beta_max",feedback_config.kl_beta_max}}},
+                    {"readiness",{{"written",backbone_ready_written},{"reconstruction",backbone_recon_hist},
+                        {"kl",backbone_kl_hist},{"steps",backbone_step_hist}}}
+                };
+            };
+
+            auto perform_vae_validation = [&](int epoch) {
+                // Validation: forward-only sur un petit holdout, puis push dans Generated.
+                bool validation_runtime_enabled = validate_every_steps > 0 && validate_items > 0;
+                if (ctx.asyncMonitor) {
+                    ctx.asyncMonitor->updateRuntimeValidationEnabled(validation_runtime_enabled);
+                    validation_runtime_enabled = ctx.asyncMonitor->validationEnabledSnapshot();
+                }
+                if (!validation_runtime_enabled || validate_every_steps <= 0 || validate_items <= 0 || val_indices.empty()) {
+                    pending_vae_validation=false;
+                    return;
+                }
+                if (validation_runtime_enabled && validate_every_steps > 0 && validate_items > 0 && !val_indices.empty() && ((global_step % validate_every_steps) == 0 || pending_vae_validation)) {
+                    pending_vae_validation=true;
+                    const std::mt19937 previous_validation_rng=validation_rng;
+                    const int image_dim = (int)expected_u8;
+                    int latent_dim = 0;
+                    try {
+                        if (ctx.modelConfig.contains("latent_dim")) latent_dim = std::max(0, ctx.modelConfig["latent_dim"].get<int>());
+                    } catch (...) {
+                    }
+
+                    const int total = std::min((int)val_indices.size(), std::max(1, validate_items));
+                    if (ctx.asyncMonitor) ctx.asyncMonitor->updateValidation(true, global_step, 0, total, false, false, 0.0f, 0.0f, 0.0f);
+
+                    const bool taps_prev = ctx.currentModel->isVizTapsEnabled();
+                    if (ctx.asyncMonitor && ctx.asyncMonitor->getViz()) {
+                        ctx.currentModel->clearVizTaps();
+                    }
+
+                    // Sample a subset each time (shuffle copy for randomness)
+                    std::vector<int> val_pick = val_indices;
+                    std::shuffle(val_pick.begin(), val_pick.end(), validation_rng);
+                    if ((int)val_pick.size() > total) val_pick.resize((size_t)total);
+
+                    double acc_recon = 0.0;
+                    double acc_kl = 0.0;
+                    int done = 0;
+                    bool val_ok = true;
+
+                    for (int vi = 0; vi < (int)val_pick.size(); ++vi) {
+                        if (ctx.asyncMonitor && !ctx.asyncMonitor->validationEnabledSnapshot()) {
+                            val_ok = false;
+                            break;
+                        }
+                        if (ctx.asyncMonitor && ctx.asyncMonitor->consumeStopTrainingRequested()) {
+                            val_ok = false;
+                            stop_requested = true;
+                            stopped_by_ui = true;
+                            break;
+                        }
+
+                        auto validation_sample=dataset_queue->acquire(size_t(val_pick[size_t(vi)]),DatasetPrefetcher::Format::HWC);
+                        DatasetItem& vitem = validation_sample?validation_sample->item:ctx.currentDataset[(size_t)val_pick[(size_t)vi]];
+                        if (vitem.image_file.empty()) continue;
+                        DatasetItemUnloadGuard unload_vitem(vitem,!validation_sample);
+
+                        if(!validation_sample)vitem.loadImageRGB(image_w, image_h);
+                        if (!vitem.img_loaded || vitem.img.size() != expected_u8) continue;
+
+                        if(validation_sample && validation_sample->input.size()==expected_u8)x.swap(validation_sample->input);
+                        else for (size_t i = 0; i < expected_u8; ++i) {
+                            x[i] = (float)((double)vitem.img[i] / 127.5 - 1.0);
+                        }
+
+                        const std::vector<float>* ppred = nullptr;
+                        std::vector<int> ids;
+                        std::string vprompt;
+                        if (text_pipeline_enabled) {
+                            if (!vitem.text_file.empty() && !vitem.text.has_value()) vitem.loadText();
+                            vprompt = vitem.text.has_value() ? vitem.text.value() : std::string();
+                            const std::string vprompt_for_model = enrich_prompt_semantic(BBoxSupervision::groundedPrompt(vprompt,vitem.annotation ? &*vitem.annotation : nullptr));
+                            ids = ctx.currentTokenizer->tokenize(vprompt_for_model);
+                            if(vitem.annotation && !vitem.annotation->value("entities",json::array()).empty() && (int)ids.size()>seq_len)
+                                throw std::invalid_argument("VAE validation annotation context requires "+std::to_string(ids.size())+" tokens; increase seq_len (current "+std::to_string(seq_len)+")");
+                            if ((int)ids.size() < seq_len) ids.resize((size_t)seq_len, pad_id);
+                            else if ((int)ids.size() > seq_len) ids.resize((size_t)seq_len);
+
+                            if (graph_text_cond) {
+                                std::unordered_map<std::string, std::vector<float>> fin;
+                                std::unordered_map<std::string, std::vector<int>> iin;
+                                fin["__input__"] = x;
+                                iin["text_ids"] = ids;
+                                ppred = &ctx.currentModel->forwardPassNamedView(fin, iin, false);
+                            } else {
+                                ppred = &ctx.currentModel->forwardPassView(x, false);
+                            }
+                        } else {
+                            ppred = &ctx.currentModel->forwardPassView(x, false);
+                        }
+                        if (!ppred) continue;
+                        const std::vector<float>& pred = *ppred;
+                        if ((int)pred.size() < image_dim) continue;
+
+                        const int recon_n = std::min({
+                            image_dim,
+                            static_cast<int>(pred.size()),
+                            static_cast<int>(x.size())
+                        });
+                        const auto spatial_weights=_mimir_load_spatial_loss_weights(vitem,image_w,image_h,image_c,
+                            ctx.currentModel->modelConfig.value("bbox_loss_weight",1.0f),ctx.currentModel->modelConfig);
+                        float vrecon = compute_val_recon(pred, x, recon_n,
+                            !spatial_weights.values.empty() ? &spatial_weights.values : nullptr);
+                        if (!spatial_weights.relations.empty()) {
+                            RuntimeLossGrad::PixelLossOptions relation_options;
+                            relation_options.weights = &spatial_weights.values;
+                            relation_options.relations = &spatial_weights.relations;
+                            relation_options.relation_only = true;
+                            vrecon += static_cast<float>(RuntimeLossGrad::pixel_loss_and_grad(
+                                pred.data(),x.data(),static_cast<size_t>(recon_n),"mse",relation_options).relation_loss);
+                        }
+
+                        float vkl = 0.0f;
+                        if (latent_dim > 0) {
+                            vkl = compute_val_kl(pred, image_dim, latent_dim);
+                        }
+
+                        acc_recon += (double)vrecon;
+                        acc_kl += (double)vkl;
+                        done += 1;
+
+                        // Push images to Generated (target + recon)
+                        if (ctx.asyncMonitor) {
+                            const std::string idx = "i=" + std::to_string(val_pick[(size_t)vi]) + " step=" + std::to_string(global_step);
+                            ctx.asyncMonitor->addImage(vitem.img, image_w, image_h, image_c, std::string("VAL target | ") + idx, true);
+                            pack_f32_to_u8(pred, 0, recon_u8);
+                            ctx.asyncMonitor->addImage(recon_u8, image_w, image_h, image_c, std::string("VAL recon | ") + idx, true);
+                        }
+
+                        if (ctx.asyncMonitor) {
+                            const float avg_recon = (done > 0) ? (float)(acc_recon / (double)done) : 0.0f;
+                            const float avg_kl = (done > 0) ? (float)(acc_kl / (double)done) : 0.0f;
+                            ctx.asyncMonitor->updateValidation(true, global_step, done, total, true, false, avg_recon, avg_kl, 0.0f);
+                        }
+                    }
+
+                    ctx.currentModel->setVizTapsEnabled(taps_prev);
+                    _mimir_publish_viz_taps(ctx, true);
+
+                    if (!val_ok && stop_requested) {
+                        validation_rng=previous_validation_rng;
+                        pending_vae_validation=true;
+                    } else pending_vae_validation=false;
+
+                    const float final_recon = (done > 0) ? (float)(acc_recon / (double)done) : 0.0f;
+                    const float final_kl = (done > 0) ? (float)(acc_kl / (double)done) : 0.0f;
+                    // Calibration: récompense / punition selon l'évolution de la loss de reconstruction VAE.
+                    std::string val_feedback = "none";
+                    if (val_ok && done > 0) {
+                        val_feedback = apply_vae_val_feedback(final_recon, final_kl, global_step);
+                    }
+                    if (ctx.asyncMonitor) {
+                        ctx.asyncMonitor->updateValidation(false, global_step, done, total,
+                                                           true, val_ok, final_recon, final_kl,
+                                                           0.0f, val_feedback);
+                    }
+
+                    // Backbone readiness: heuristique basée sur validation.
+                    if (backbone_ready_enabled && val_ok && done > 0 && !backbone_ready_written) {
+                        backbone_recon_hist.push_back(final_recon);
+                        backbone_kl_hist.push_back(final_kl);
+                        backbone_step_hist.push_back(global_step);
+                        while ((int)backbone_recon_hist.size() > backbone_ready_window) backbone_recon_hist.pop_front();
+                        while ((int)backbone_kl_hist.size() > backbone_ready_window) backbone_kl_hist.pop_front();
+                        while ((int)backbone_step_hist.size() > backbone_ready_window) backbone_step_hist.pop_front();
+
+                        const bool have_window = ((int)backbone_recon_hist.size() >= backbone_ready_window);
+                        const bool warm_enough = (global_step >= backbone_ready_min_steps);
+
+                        if (have_window && warm_enough) {
+                            const float r0 = backbone_recon_hist.front();
+                            const float r1 = backbone_recon_hist.back();
+                            const float k1 = backbone_kl_hist.back();
+                            const float denom = std::max(1e-12f, std::abs(r0));
+                            const float rel_improve = (r0 - r1) / denom;
+                            const float abs_improve = std::abs(r0 - r1);
+
+                            const bool plateau = (rel_improve >= 0.0f) && (rel_improve <= backbone_ready_plateau_rel) && (abs_improve <= backbone_ready_plateau_abs);
+
+                            bool recon_ok = true;
+                            if (backbone_ready_recon_target > 0.0f) {
+                                recon_ok = (r1 <= backbone_ready_recon_target);
+                            }
+
+                            bool kl_ok = (k1 >= backbone_ready_kl_min);
+                            if (backbone_ready_kl_max > 0.0f) {
+                                kl_ok = kl_ok && (k1 <= backbone_ready_kl_max);
+                            }
+
+                            if (plateau && recon_ok && kl_ok) {
+                                // Écrire un marqueur JSON dans checkpoint_dir.
+                                try {
+                                    namespace fs = std::filesystem;
+                                    fs::path out_base = checkpoint_dir.empty() ? fs::path(".") : fs::path(checkpoint_dir);
+                                    std::error_code ec;
+                                    fs::create_directories(out_base, ec);
+                                    fs::path out_path = out_base / backbone_ready_file;
+
+                                    json j;
+                                    j["type"] = "vae_backbone_ready";
+                                    j["model_type"] = model_type;
+                                    j["global_step"] = global_step;
+                                    j["epoch"] = epoch_offset + (epoch + 1);
+                                    j["validate_items"] = done;
+                                    j["val_recon"] = final_recon;
+                                    j["val_kl"] = final_kl;
+                                    j["plateau_rel"] = backbone_ready_plateau_rel;
+                                    j["plateau_abs"] = backbone_ready_plateau_abs;
+                                    j["recon_target"] = backbone_ready_recon_target;
+                                    j["kl_min"] = backbone_ready_kl_min;
+                                    j["kl_max"] = backbone_ready_kl_max;
+                                    j["window"] = backbone_ready_window;
+                                    j["min_steps"] = backbone_ready_min_steps;
+                                    j["recon_history"] = backbone_recon_hist;
+                                    j["kl_history"] = backbone_kl_hist;
+                                    j["step_history"] = backbone_step_hist;
+
+                                    // Contexte utile pour diffusion
+                                    try {
+                                        if (ctx.modelConfig.contains("image_w")) j["image_w"] = ctx.modelConfig["image_w"].get<int>();
+                                        if (ctx.modelConfig.contains("image_h")) j["image_h"] = ctx.modelConfig["image_h"].get<int>();
+                                        if (ctx.modelConfig.contains("image_c")) j["image_c"] = ctx.modelConfig["image_c"].get<int>();
+                                        if (ctx.modelConfig.contains("latent_h")) j["latent_h"] = ctx.modelConfig["latent_h"].get<int>();
+                                        if (ctx.modelConfig.contains("latent_w")) j["latent_w"] = ctx.modelConfig["latent_w"].get<int>();
+                                        if (ctx.modelConfig.contains("latent_c")) j["latent_c"] = ctx.modelConfig["latent_c"].get<int>();
+                                        if (ctx.modelConfig.contains("base_channels")) j["base_channels"] = ctx.modelConfig["base_channels"].get<int>();
+                                        if (ctx.modelConfig.contains("stochastic_latent")) j["stochastic_latent"] = ctx.modelConfig["stochastic_latent"].get<bool>();
+                                        if (ctx.modelConfig.contains("kl_beta")) j["kl_beta"] = ctx.modelConfig["kl_beta"].get<float>();
+                                    } catch (...) {
+                                    }
+
+                                    std::ofstream f(out_path);
+                                    f << j.dump(2);
+                                    f.close();
+
+                                    backbone_ready_written = true;
+                                    ctx.addLog("✅ VAE backbone prêt pour diffusion (marqueur: " + out_path.string() + ")");
+                                } catch (...) {
+                                    // Ne casse pas l'entraînement si l'écriture échoue.
+                                    ctx.addLog("⚠️  VAE backbone readiness: échec écriture marqueur JSON");
+                                }
+
+                                if (backbone_ready_stop) {
+                                    ctx.addLog("⛔ backbone_ready_stop=true: arrêt demandé (plateau atteint)");
+                                    stop_requested = true;
+                                    stopped_by_ui = true;
+                                }
+                            }
+                        }
+                    }
+
+                    if (stop_requested) return;
+                }
+
+            };
+
             for (int epoch = 0; epoch < epochs; ++epoch) {
-                std::shuffle(train_indices.begin(), train_indices.end(), rng);
+                const bool continuing_partial_epoch=vae_epoch_in_progress;
+                if (!vae_epoch_in_progress) {
+                    std::shuffle(train_indices.begin(), train_indices.end(), rng);
+                    next_vae_item=0;next_vae_frame=0;
+                }
+                vae_epoch_in_progress=true;
                 _mimir_prefetch_epoch(dataset_queue,train_indices,use_n,DatasetPrefetcher::Format::MediaHWC);
                 ctx.addLog("Epoch " + std::to_string(epoch_offset + (epoch + 1)) + "/" + std::to_string(total_epochs_display) +
                            " (" + model_type + ") items=" + std::to_string(use_n));
 
-                bool stop_requested = false;
+                stop_requested = false;
                 int trained_steps_epoch = 0;
+                if (pending_vae_validation) perform_vae_validation(epoch);
 
-                for (int k = 0; k < use_n; ++k) {
+                for (int k = next_vae_item; k < use_n && !stop_requested; ++k) {
                     refresh_viz_activation();
                     auto prepared=dataset_queue->acquire(size_t(train_indices[size_t(k)]),DatasetPrefetcher::Format::MediaHWC);
                     DatasetItem& item = prepared?prepared->item:ctx.currentDataset[(size_t)train_indices[(size_t)k]];
@@ -2946,6 +3613,9 @@ int LuaScripting::lua_trainModel(lua_State* L) {
 
                     bool more_media_samples = true;
                     size_t video_frame_index = 0;
+                    const size_t skip_video_frames = (k == next_vae_item) ? next_vae_frame : 0;
+                    if (!stream_video && skip_video_frames != 0)
+                        throw std::invalid_argument("VAE checkpoint frame cursor points to a non-video item");
                     while (more_media_samples) {
                         if (stream_video) {
 #ifdef MIMIR_ENABLE_FFMPEG
@@ -2957,6 +3627,7 @@ int LuaScripting::lua_trainModel(lua_State* L) {
                             item.h = image_h;
                             item.img_c = 3;
                             ++video_frame_index;
+                            if (video_frame_index <= skip_video_frames) continue;
 #endif
                         } else {
                             more_media_samples = false;
@@ -2982,7 +3653,7 @@ int LuaScripting::lua_trainModel(lua_State* L) {
                         if (!item.text_file.empty() && !item.text.has_value()) item.loadText();
                         prompt = item.text.has_value() ? item.text.value() : std::string();
                         const std::string prompt_for_model = enrich_prompt_semantic(BBoxSupervision::groundedPrompt(prompt,item.annotation ? &*item.annotation : nullptr));
-                        if (text_cond_runtime) {
+                        if (text_cond_runtime && !tokenizer_frozen) {
                             ids = ctx.currentTokenizer->tokenizeEnsure(prompt_for_model);
                         } else {
                             ids = ctx.currentTokenizer->tokenize(prompt_for_model);
@@ -3138,6 +3809,8 @@ int LuaScripting::lua_trainModel(lua_State* L) {
                     global_step += 1;
                     trained_steps_epoch += 1;
                     trained_steps_total += 1;
+                    next_vae_item=stream_video?k:k+1;
+                    next_vae_frame=stream_video?video_frame_index:0;
                     log_step(global_step, st, step_prefix.c_str());
                     monitor_step(epoch + 1, k + 1, use_n, st);
 
@@ -3146,7 +3819,6 @@ int LuaScripting::lua_trainModel(lua_State* L) {
                         ctx.addLog("⛔ Arrêt sécurisé demandé. Sauvegarde et arrêt...");
                         stop_requested = true;
                         stopped_by_ui = true;
-                        break;
                     }
 
                     // Capture training taps before a validation forward overwrites them.
@@ -3203,6 +3875,7 @@ int LuaScripting::lua_trainModel(lua_State* L) {
                             bf.tensor_values = std::move(f.tensor_values);
                             bf.tensor_indices = std::move(f.tensor_indices);
                             bf.tensor_sample_channels = f.tensor_sample_channels;
+                            bf.spatial = std::move(f.spatial);
                             bf.label = std::move(f.label);
                             frames.push_back(std::move(bf));
                         }
@@ -3210,254 +3883,14 @@ int LuaScripting::lua_trainModel(lua_State* L) {
                         ctx.asyncMonitor->setLayerBlockImages(std::move(frames));
                     }
 
-                    // Validation: forward-only sur un petit holdout, puis push dans Generated.
-                    bool validation_runtime_enabled = validate_every_steps > 0 && validate_items > 0;
-                    if (ctx.asyncMonitor) {
-                        ctx.asyncMonitor->updateRuntimeValidationEnabled(validation_runtime_enabled);
-                        validation_runtime_enabled = ctx.asyncMonitor->validationEnabledSnapshot();
-                    }
-                    if (validation_runtime_enabled && validate_every_steps > 0 && validate_items > 0 && !val_indices.empty() && (global_step % validate_every_steps) == 0) {
-                        const int image_dim = (int)expected_u8;
-                        int latent_dim = 0;
-                        try {
-                            if (ctx.modelConfig.contains("latent_dim")) latent_dim = std::max(0, ctx.modelConfig["latent_dim"].get<int>());
-                        } catch (...) {
-                        }
-
-                        const int total = std::min((int)val_indices.size(), std::max(1, validate_items));
-                        if (ctx.asyncMonitor) ctx.asyncMonitor->updateValidation(true, global_step, 0, total, false, false, 0.0f, 0.0f, 0.0f);
-
-                        const bool taps_prev = ctx.currentModel->isVizTapsEnabled();
-                        if (ctx.asyncMonitor && ctx.asyncMonitor->getViz()) {
-                            ctx.currentModel->clearVizTaps();
-                        }
-
-                        // Sample a subset each time (shuffle copy for randomness)
-                        std::vector<int> val_pick = val_indices;
-                        std::shuffle(val_pick.begin(), val_pick.end(), rng);
-                        if ((int)val_pick.size() > total) val_pick.resize((size_t)total);
-
-                        double acc_recon = 0.0;
-                        double acc_kl = 0.0;
-                        int done = 0;
-                        bool val_ok = true;
-
-                        for (int vi = 0; vi < (int)val_pick.size(); ++vi) {
-                            if (ctx.asyncMonitor && !ctx.asyncMonitor->validationEnabledSnapshot()) {
-                                val_ok = false;
-                                break;
-                            }
-                            if (ctx.asyncMonitor && ctx.asyncMonitor->consumeStopTrainingRequested()) {
-                                val_ok = false;
-                                stop_requested = true;
-                                stopped_by_ui = true;
-                                break;
-                            }
-
-                            auto validation_sample=dataset_queue->acquire(size_t(val_pick[size_t(vi)]),DatasetPrefetcher::Format::HWC);
-                            DatasetItem& vitem = validation_sample?validation_sample->item:ctx.currentDataset[(size_t)val_pick[(size_t)vi]];
-                            if (vitem.image_file.empty()) continue;
-                            DatasetItemUnloadGuard unload_vitem(vitem,!validation_sample);
-
-                            if(!validation_sample)vitem.loadImageRGB(image_w, image_h);
-                            if (!vitem.img_loaded || vitem.img.size() != expected_u8) continue;
-
-                            if(validation_sample && validation_sample->input.size()==expected_u8)x.swap(validation_sample->input);
-                            else for (size_t i = 0; i < expected_u8; ++i) {
-                                x[i] = (float)((double)vitem.img[i] / 127.5 - 1.0);
-                            }
-
-                            const std::vector<float>* ppred = nullptr;
-                            std::vector<int> ids;
-                            std::string vprompt;
-                            if (text_pipeline_enabled) {
-                                if (!vitem.text_file.empty() && !vitem.text.has_value()) vitem.loadText();
-                                vprompt = vitem.text.has_value() ? vitem.text.value() : std::string();
-                                const std::string vprompt_for_model = enrich_prompt_semantic(BBoxSupervision::groundedPrompt(vprompt,vitem.annotation ? &*vitem.annotation : nullptr));
-                                ids = ctx.currentTokenizer->tokenize(vprompt_for_model);
-                                if(vitem.annotation && !vitem.annotation->value("entities",json::array()).empty() && (int)ids.size()>seq_len)
-                                    throw std::invalid_argument("VAE validation annotation context requires "+std::to_string(ids.size())+" tokens; increase seq_len (current "+std::to_string(seq_len)+")");
-                                if ((int)ids.size() < seq_len) ids.resize((size_t)seq_len, pad_id);
-                                else if ((int)ids.size() > seq_len) ids.resize((size_t)seq_len);
-
-                                if (graph_text_cond) {
-                                    std::unordered_map<std::string, std::vector<float>> fin;
-                                    std::unordered_map<std::string, std::vector<int>> iin;
-                                    fin["__input__"] = x;
-                                    iin["text_ids"] = ids;
-                                    ppred = &ctx.currentModel->forwardPassNamedView(fin, iin, false);
-                                } else {
-                                    ppred = &ctx.currentModel->forwardPassView(x, false);
-                                }
-                            } else {
-                                ppred = &ctx.currentModel->forwardPassView(x, false);
-                            }
-                            if (!ppred) continue;
-                            const std::vector<float>& pred = *ppred;
-                            if ((int)pred.size() < image_dim) continue;
-
-                            const int recon_n = std::min({
-                                image_dim,
-                                static_cast<int>(pred.size()),
-                                static_cast<int>(x.size())
-                            });
-                            const auto spatial_weights=_mimir_load_spatial_loss_weights(vitem,image_w,image_h,image_c,
-                                ctx.currentModel->modelConfig.value("bbox_loss_weight",1.0f),ctx.currentModel->modelConfig);
-                            float vrecon = compute_val_recon(pred, x, recon_n,
-                                spatial_weights.strength > 0 ? &spatial_weights.values : nullptr);
-                            if (!spatial_weights.relations.empty()) {
-                                RuntimeLossGrad::PixelLossOptions relation_options;
-                                relation_options.weights = &spatial_weights.values;
-                                relation_options.relations = &spatial_weights.relations;
-                                relation_options.relation_only = true;
-                                vrecon += static_cast<float>(RuntimeLossGrad::pixel_loss_and_grad(
-                                    pred.data(),x.data(),static_cast<size_t>(recon_n),"mse",relation_options).relation_loss);
-                            }
-
-                            float vkl = 0.0f;
-                            if (latent_dim > 0) {
-                                vkl = compute_val_kl(pred, image_dim, latent_dim);
-                            }
-
-                            acc_recon += (double)vrecon;
-                            acc_kl += (double)vkl;
-                            done += 1;
-
-                            // Push images to Generated (target + recon)
-                            if (ctx.asyncMonitor) {
-                                const std::string idx = "i=" + std::to_string(val_pick[(size_t)vi]) + " step=" + std::to_string(global_step);
-                                ctx.asyncMonitor->addImage(vitem.img, image_w, image_h, image_c, std::string("VAL target | ") + idx, true);
-                                pack_f32_to_u8(pred, 0, recon_u8);
-                                ctx.asyncMonitor->addImage(recon_u8, image_w, image_h, image_c, std::string("VAL recon | ") + idx, true);
-                            }
-
-                            if (ctx.asyncMonitor) {
-                                const float avg_recon = (done > 0) ? (float)(acc_recon / (double)done) : 0.0f;
-                                const float avg_kl = (done > 0) ? (float)(acc_kl / (double)done) : 0.0f;
-                                ctx.asyncMonitor->updateValidation(true, global_step, done, total, true, false, avg_recon, avg_kl, 0.0f);
-                            }
-                        }
-
-                        ctx.currentModel->setVizTapsEnabled(taps_prev);
-                        _mimir_publish_viz_taps(ctx, true);
-
-                        const float final_recon = (done > 0) ? (float)(acc_recon / (double)done) : 0.0f;
-                        const float final_kl = (done > 0) ? (float)(acc_kl / (double)done) : 0.0f;
-                        // Calibration: récompense / punition selon l'évolution de la loss de reconstruction VAE.
-                        std::string val_feedback = "none";
-                        if (val_ok && done > 0) {
-                            val_feedback = apply_vae_val_feedback(final_recon, final_kl, global_step);
-                        }
-                        if (ctx.asyncMonitor) {
-                            ctx.asyncMonitor->updateValidation(false, global_step, done, total,
-                                                               true, val_ok, final_recon, final_kl,
-                                                               0.0f, val_feedback);
-                        }
-
-                        // Backbone readiness: heuristique basée sur validation.
-                        if (backbone_ready_enabled && val_ok && done > 0 && !backbone_ready_written) {
-                            backbone_recon_hist.push_back(final_recon);
-                            backbone_kl_hist.push_back(final_kl);
-                            backbone_step_hist.push_back(global_step);
-                            while ((int)backbone_recon_hist.size() > backbone_ready_window) backbone_recon_hist.pop_front();
-                            while ((int)backbone_kl_hist.size() > backbone_ready_window) backbone_kl_hist.pop_front();
-                            while ((int)backbone_step_hist.size() > backbone_ready_window) backbone_step_hist.pop_front();
-
-                            const bool have_window = ((int)backbone_recon_hist.size() >= backbone_ready_window);
-                            const bool warm_enough = (global_step >= backbone_ready_min_steps);
-
-                            if (have_window && warm_enough) {
-                                const float r0 = backbone_recon_hist.front();
-                                const float r1 = backbone_recon_hist.back();
-                                const float k1 = backbone_kl_hist.back();
-                                const float denom = std::max(1e-12f, std::abs(r0));
-                                const float rel_improve = (r0 - r1) / denom;
-                                const float abs_improve = std::abs(r0 - r1);
-
-                                const bool plateau = (rel_improve >= 0.0f) && (rel_improve <= backbone_ready_plateau_rel) && (abs_improve <= backbone_ready_plateau_abs);
-
-                                bool recon_ok = true;
-                                if (backbone_ready_recon_target > 0.0f) {
-                                    recon_ok = (r1 <= backbone_ready_recon_target);
-                                }
-
-                                bool kl_ok = (k1 >= backbone_ready_kl_min);
-                                if (backbone_ready_kl_max > 0.0f) {
-                                    kl_ok = kl_ok && (k1 <= backbone_ready_kl_max);
-                                }
-
-                                if (plateau && recon_ok && kl_ok) {
-                                    // Écrire un marqueur JSON dans checkpoint_dir.
-                                    try {
-                                        namespace fs = std::filesystem;
-                                        fs::path out_base = checkpoint_dir.empty() ? fs::path(".") : fs::path(checkpoint_dir);
-                                        std::error_code ec;
-                                        fs::create_directories(out_base, ec);
-                                        fs::path out_path = out_base / backbone_ready_file;
-
-                                        json j;
-                                        j["type"] = "vae_backbone_ready";
-                                        j["model_type"] = model_type;
-                                        j["global_step"] = global_step;
-                                        j["epoch"] = epoch_offset + (epoch + 1);
-                                        j["validate_items"] = done;
-                                        j["val_recon"] = final_recon;
-                                        j["val_kl"] = final_kl;
-                                        j["plateau_rel"] = backbone_ready_plateau_rel;
-                                        j["plateau_abs"] = backbone_ready_plateau_abs;
-                                        j["recon_target"] = backbone_ready_recon_target;
-                                        j["kl_min"] = backbone_ready_kl_min;
-                                        j["kl_max"] = backbone_ready_kl_max;
-                                        j["window"] = backbone_ready_window;
-                                        j["min_steps"] = backbone_ready_min_steps;
-                                        j["recon_history"] = backbone_recon_hist;
-                                        j["kl_history"] = backbone_kl_hist;
-                                        j["step_history"] = backbone_step_hist;
-
-                                        // Contexte utile pour diffusion
-                                        try {
-                                            if (ctx.modelConfig.contains("image_w")) j["image_w"] = ctx.modelConfig["image_w"].get<int>();
-                                            if (ctx.modelConfig.contains("image_h")) j["image_h"] = ctx.modelConfig["image_h"].get<int>();
-                                            if (ctx.modelConfig.contains("image_c")) j["image_c"] = ctx.modelConfig["image_c"].get<int>();
-                                            if (ctx.modelConfig.contains("latent_h")) j["latent_h"] = ctx.modelConfig["latent_h"].get<int>();
-                                            if (ctx.modelConfig.contains("latent_w")) j["latent_w"] = ctx.modelConfig["latent_w"].get<int>();
-                                            if (ctx.modelConfig.contains("latent_c")) j["latent_c"] = ctx.modelConfig["latent_c"].get<int>();
-                                            if (ctx.modelConfig.contains("base_channels")) j["base_channels"] = ctx.modelConfig["base_channels"].get<int>();
-                                            if (ctx.modelConfig.contains("stochastic_latent")) j["stochastic_latent"] = ctx.modelConfig["stochastic_latent"].get<bool>();
-                                            if (ctx.modelConfig.contains("kl_beta")) j["kl_beta"] = ctx.modelConfig["kl_beta"].get<float>();
-                                        } catch (...) {
-                                        }
-
-                                        std::ofstream f(out_path);
-                                        f << j.dump(2);
-                                        f.close();
-
-                                        backbone_ready_written = true;
-                                        ctx.addLog("✅ VAE backbone prêt pour diffusion (marqueur: " + out_path.string() + ")");
-                                    } catch (...) {
-                                        // Ne casse pas l'entraînement si l'écriture échoue.
-                                        ctx.addLog("⚠️  VAE backbone readiness: échec écriture marqueur JSON");
-                                    }
-
-                                    if (backbone_ready_stop) {
-                                        ctx.addLog("⛔ backbone_ready_stop=true: arrêt demandé (plateau atteint)");
-                                        stop_requested = true;
-                                        stopped_by_ui = true;
-                                    }
-                                }
-                            }
-                        }
-
-                        if (stop_requested) {
-                            break;
-                        }
-                    }
+                    perform_vae_validation(epoch);
 
                     collect_fpga_validation(false);
                     if (fpga_validation_active && fpga_validation_every_steps > 0 &&
                         (global_step % fpga_validation_every_steps) == 0) {
                         submit_fpga_validation(global_step);
                     }
+                    if (stop_requested) break;
 
                     }
 
@@ -3465,13 +3898,22 @@ int LuaScripting::lua_trainModel(lua_State* L) {
                         ctx.addLog("⚠ Dataset vidéo sans frame décodable: " + item.video_file);
                     }
                     if (stop_requested) break;
+                    next_vae_item=k+1;next_vae_frame=0;
                 }
 
+                if (!stop_requested) {next_vae_item=use_n;next_vae_frame=0;}
+                if (next_vae_item >= use_n && !pending_vae_validation &&
+                    (trained_steps_epoch>0 || continuing_partial_epoch)) {
+                    completed_vae_epochs=epoch_offset+epoch+1;
+                    vae_epoch_in_progress=false;next_vae_item=0;next_vae_frame=0;
+                }
                 ctx.addLog("Epoch stats: trained_steps=" + std::to_string(trained_steps_epoch) +
                            "/" + std::to_string(use_n) +
                            " global_step=" + std::to_string(global_step));
 
-                if (trained_steps_epoch == 0 && !stop_requested) {
+                if (trained_steps_epoch == 0 && !stop_requested &&
+                    !(continuing_partial_epoch && completed_vae_epochs > epoch_offset)) {
+                    vae_epoch_in_progress=false;next_vae_item=0;next_vae_frame=0;
                     ctx.addLog("⚠ Aucun batch entraine sur cette epoch (0/" + std::to_string(use_n) + ") - images invalides/inaccessibles ou dataset non charge correctement.");
                     break;
                 }
@@ -3498,12 +3940,14 @@ int LuaScripting::lua_trainModel(lua_State* L) {
 
             collect_fpga_validation(true);
 
-            if (trained_steps_total == 0) {
+            if (trained_steps_total == 0 && !stopped_by_ui &&
+                !(resumed_partial_epoch && completed_vae_epochs > epoch_offset)) {
                 lua_pushboolean(L, false);
                 lua_pushstring(L, "Aucun batch n'a ete entraine (0 step). Verifiez dataset_root, acces fichiers image, et preload/caching des images.");
                 return 2;
             }
 
+            persist_checkpoint_loop();
             ctx.currentModel->setSerializedOptimizer(std::move(opt));
 
             if (stopped_by_ui) {
@@ -3565,6 +4009,7 @@ int LuaScripting::lua_trainModel(lua_State* L) {
                     bf.tensor_values = std::move(f.tensor_values);
                     bf.tensor_indices = std::move(f.tensor_indices);
                     bf.tensor_sample_channels = f.tensor_sample_channels;
+                    bf.spatial = std::move(f.spatial);
                             bf.label = std::move(f.label);
                     frames.push_back(std::move(bf));
                 }
@@ -4015,6 +4460,7 @@ int LuaScripting::lua_trainModel(lua_State* L) {
                     frame.tensor_values = std::move(tap.tensor_values);
                     frame.tensor_indices = std::move(tap.tensor_indices);
                     frame.tensor_sample_channels = tap.tensor_sample_channels;
+                    frame.spatial = std::move(tap.spatial);
                     frame.label = std::move(tap.label);
                     frames.push_back(std::move(frame));
                 }
@@ -4501,6 +4947,7 @@ int LuaScripting::lua_trainModel(lua_State* L) {
                     bf.tensor_values = std::move(f.tensor_values);
                     bf.tensor_indices = std::move(f.tensor_indices);
                     bf.tensor_sample_channels = f.tensor_sample_channels;
+                    bf.spatial = std::move(f.spatial);
                             bf.label = std::move(f.label);
                     frames.push_back(std::move(bf));
                 }
@@ -5063,10 +5510,37 @@ int LuaScripting::lua_trainModel(lua_State* L) {
                 return 2;
             }
 
+            // Indexed text profiles own their validation split; never reserve
+            // training files when an explicit validation corpus is available.
+            std::vector<int> indexed_validation_indices;
+            if(!ctx.currentDataset.empty() && ctx.currentDataset.front().dataset_metadata) {
+                const auto metadata=*ctx.currentDataset.front().dataset_metadata;
+                const auto manifest=Mimir::DatasetIndex::load(metadata.at("index").get<std::string>(),
+                    metadata.at("profile").get<std::string>());
+                if(manifest) {
+                    const auto saved_identity=ctx.currentModel->modelConfig.value("dataset_index_identity",std::string{});
+                    if(!saved_identity.empty() && saved_identity!=manifest->identity)
+                        throw std::runtime_error("VAEText dataset index changed since checkpoint; start a new run");
+                    ctx.currentModel->modelConfig["dataset_index_identity"]=manifest->identity;
+                    if(ctx.modelConfig.value("validate_every_steps",0)>0 && ctx.modelConfig.value("validate_items",8)>0) {
+                        auto validation=loadDataset(manifest->path.string(),64,64,1,"",manifest->profile,"validation");
+                        for(auto& item:validation) {
+                            auto found=std::find_if(ctx.currentDataset.begin(),ctx.currentDataset.end(),[&](const DatasetItem& candidate){
+                                return candidate.text_file==item.text_file;});
+                            if(found==ctx.currentDataset.end()) {
+                                indexed_validation_indices.push_back(int(ctx.currentDataset.size()));
+                                ctx.currentDataset.push_back(std::move(item));
+                            } else indexed_validation_indices.push_back(int(found-ctx.currentDataset.begin()));
+                        }
+                    }
+                }
+            }
             std::vector<int> indices;
             indices.reserve(ctx.currentDataset.size());
             for (size_t i = 0; i < ctx.currentDataset.size(); ++i) {
-                if (!ctx.currentDataset[i].text_file.empty()) indices.push_back((int)i);
+                const auto& item=ctx.currentDataset[i];
+                if (!item.text_file.empty() && (!item.dataset_metadata ||
+                    item.dataset_metadata->value("split",std::string("train"))=="train")) indices.push_back((int)i);
             }
             if (indices.empty()) {
                 lua_pushboolean(L, false);
@@ -5076,8 +5550,113 @@ int LuaScripting::lua_trainModel(lua_State* L) {
             std::shuffle(indices.begin(), indices.end(), rng);
             if (max_items > 0 && (int)indices.size() > max_items) indices.resize((size_t)max_items);
 
+            auto* text_model=dynamic_cast<VAETextModel*>(ctx.currentModel.get());
+            if(!text_model) throw std::runtime_error("vae_text requires the native VAETextModel");
+            const std::string text_tokenization=ctx.currentModel->modelConfig.value("text_tokenization",std::string("words"));
+            if (text_tokenization!="words" && text_tokenization!="bpe")
+                throw std::invalid_argument("VAEText text_tokenization must be words or bpe");
+            const bool text_uses_bpe=text_tokenization=="bpe";
+            if (text_uses_bpe && !ctx.currentTokenizer->isBPEEnabled())
+                throw std::invalid_argument("VAEText BPE tokenization requires an enabled BPE tokenizer");
+            ctx.currentModel->modelConfig["text_tokenization"]=text_tokenization;
+            ctx.addLog("[vae_text/tokenizer] mode="+text_tokenization+" bpe_enabled="+
+                std::to_string(ctx.currentTokenizer->isBPEEnabled()));
+            if (!text_uses_bpe && ctx.currentTokenizer->isBPEEnabled())
+                ctx.addLog("⚠ VAEText: legacy words tokenization preserved or explicitly requested with BPE vocabulary; whole-word lookups in a subword vocabulary may produce <UNK>; inspect input_unk_ratio or start a new BPE run");
+            auto tokenize_text=[&](const std::string& text) {
+                return text_uses_bpe?ctx.currentTokenizer->tokenizeBPE(text):ctx.currentTokenizer->tokenize(text);
+            };
+            const auto train_probes=ctx.currentModel->modelConfig.value("correlation_train",json::array());
+            const auto validation_probes=ctx.currentModel->modelConfig.value("correlation_validation",json::array());
+            if (!train_probes.empty() || !validation_probes.empty()) {
+                if (train_probes.empty() || validation_probes.empty())
+                    throw std::invalid_argument("VAEText correlations require train and validation triplets");
+                std::set<std::vector<int>> train_texts;
+                for (const auto& probe:train_probes)
+                    for (const char* key:{"anchor","positive","negative"})
+                        train_texts.insert(text_model->encodePrompt(probe.at(key).get<std::string>()));
+                for (const auto& probe:validation_probes)
+                    for (const char* key:{"anchor","positive","negative"})
+                        if (train_texts.count(text_model->encodePrompt(probe.at(key).get<std::string>())))
+                            throw std::invalid_argument("VAEText correlation train/validation tokens overlap");
+                (void)text_model->correlationPass(train_probes);
+                (void)text_model->correlationPass(validation_probes);
+            }
+            const int validate_every=std::max(0,ctx.modelConfig.value("validate_every_steps",0));
+            const int validate_count=std::max(0,ctx.modelConfig.value("validate_items",8));
+            const bool reserve=ctx.modelConfig.value("validate_holdout",true);
+            std::vector<int> validation_indices;
+            if(validate_every>0 && validate_count>0) {
+                auto saved=ctx.currentModel->modelConfig.value("vae_text_validation_files",json::array());
+                if(!indexed_validation_indices.empty()) validation_indices=indexed_validation_indices;
+                else if(reserve && saved.is_array() && !saved.empty()) {
+                    for(const auto& path:saved) {
+                        auto found=std::find_if(indices.begin(),indices.end(),[&](int index){return ctx.currentDataset[size_t(index)].text_file==path.get<std::string>();});
+                        if(found==indices.end()) throw std::runtime_error("VAEText holdout source missing on resume: "+path.get<std::string>());
+                        validation_indices.push_back(*found);
+                    }
+                } else if(!reserve) validation_indices=indices;
+                else if(indices.size()>=2) {
+                    auto split=indices;
+                    std::sort(split.begin(),split.end(),[&](int left,int right){return ctx.currentDataset[size_t(left)].text_file<ctx.currentDataset[size_t(right)].text_file;});
+                    std::mt19937 split_rng(uint32_t(ctx.modelConfig.value("seed",1337)));
+                    std::shuffle(split.begin(),split.end(),split_rng);
+                    const int requested=ctx.modelConfig.value("validate_holdout_items",0);
+                    const double fraction=ctx.modelConfig.value("validate_holdout_frac",0.01);
+                    if(!std::isfinite(fraction) || fraction<0. || fraction>=1.) throw std::invalid_argument("VAEText: invalid holdout fraction");
+                    const size_t count=std::min(split.size()-1,size_t(std::max(1,requested>0?requested:int(std::ceil(fraction*split.size())))));
+                    validation_indices.assign(split.begin(),split.begin()+count);
+                }
+                if(reserve && !validation_indices.empty()) {
+                    std::set<std::string> paths;
+                    for(int index:validation_indices) paths.insert(ctx.currentDataset[size_t(index)].text_file);
+                    indices.erase(std::remove_if(indices.begin(),indices.end(),[&](int index){return paths.count(ctx.currentDataset[size_t(index)].text_file)>0;}),indices.end());
+                    if(indices.empty()) throw std::runtime_error("VAEText holdout leaves no training text");
+                    ctx.currentModel->modelConfig["vae_text_validation_files"]=paths;
+                }
+            }
+            std::sort(validation_indices.begin(),validation_indices.end(),[&](int left,int right){
+                return ctx.currentDataset[size_t(left)].text_file<ctx.currentDataset[size_t(right)].text_file;});
+            const bool text_validation_enabled=!validation_indices.empty();
+            if(ctx.asyncMonitor) ctx.asyncMonitor->updateRuntimeValidationEnabled(text_validation_enabled);
+            ctx.currentModel->modelConfig["validation_enabled"]=text_validation_enabled;
+            ctx.currentModel->modelConfig["vae_text_training_files"]=json::array();
+            for(int index:indices) ctx.currentModel->modelConfig["vae_text_training_files"].push_back(ctx.currentDataset[size_t(index)].text_file);
+            ctx.addLog("[vae_text] train="+std::to_string(indices.size())+" validation="+std::to_string(validation_indices.size())+
+                (reserve?" (fichiers réservés)":" (source entraînement, sans holdout)"));
+            if(validate_every>0 && validate_count>0 && !text_validation_enabled)
+                ctx.addLog("[vae_text] validation non mesurée : au moins deux fichiers texte sont requis pour un holdout");
+            const std::string window_mode=ctx.modelConfig.value("text_window_mode",std::string("sample"));
+            if (window_mode!="all" && window_mode!="sample") throw std::invalid_argument("VAEText text_window_mode must be all or sample");
+            const bool all_text_windows=window_mode=="all";
+            const int steps_per_epoch=std::max(0,ctx.modelConfig.value("steps_per_epoch",0));
+            const int autosave_every_steps=std::max(0,ctx.modelConfig.value("autosave_every_steps",0));
+            const std::string text_cache_directory=ctx.modelConfig.value("text_token_cache_dir",
+                (std::filesystem::path(checkpoint_dir)/"token-cache").string());
+            const size_t text_cache_block_bytes=ctx.modelConfig.value("text_token_cache_block_bytes",size_t{262144});
+            std::unique_ptr<Mimir::TextTokenCache> text_token_cache;
+            if (all_text_windows) {
+                for (const auto* selected:{&indices,&validation_indices}) for (int index:*selected)
+                    if (!ctx.currentDataset[size_t(index)].annotation_file.empty())
+                        throw std::invalid_argument("VAEText all-window cache requires plain text sources; use text_window_mode=sample for annotation captions");
+                text_token_cache=std::make_unique<Mimir::TextTokenCache>(*ctx.currentTokenizer,text_cache_directory,text_cache_block_bytes,text_uses_bpe);
+            }
             const int use_n = (int)indices.size();
-            if (!resume_optimizer_loaded || opt.total_steps <= 0) opt.total_steps = std::max(1, epochs * use_n);
+            if(!resume_optimizer_loaded && ctx.modelConfig.value("auto_warmup",false) && (!all_text_windows || steps_per_epoch>0)) {
+                const int64_t total=int64_t(epochs)*(all_text_windows?steps_per_epoch:use_n);
+                opt.warmup_steps=total>1?int(std::min<int64_t>(total-1,std::min<int64_t>(2000,std::max<int64_t>(1,(total*3+99)/100)))):0;
+                baseline_lr_warmup_steps=opt.warmup_steps;
+            }
+            ctx.currentModel->modelConfig["warmup_steps"]=opt.warmup_steps;
+            ctx.addLog("[vae_text] warmup="+std::to_string(opt.warmup_steps)+(resume_optimizer_loaded?" (scheduler restauré)":""));
+
+            if (!resume_optimizer_loaded || opt.total_steps <= 0)
+                opt.total_steps=all_text_windows?(steps_per_epoch>0?std::max(1,epochs*steps_per_epoch):0):std::max(1,epochs*use_n);
+            if (all_text_windows && steps_per_epoch==0) {
+                if (opt.decay_strategy!=LRDecayStrategy::NONE)
+                    throw std::invalid_argument("VAEText full window traversal requires decay_strategy=none or an explicit steps_per_epoch budget");
+                ctx.addLog("[vae_text/windows] scheduler horizon unknown until corpus exhaustion; constant learning rate");
+            }
 
             int seq_len = 256;
             int pad_id = ctx.currentTokenizer->getPadId();
@@ -5091,9 +5670,320 @@ int LuaScripting::lua_trainModel(lua_State* L) {
 
             const int text_viz_every_steps = std::max(1, ctx.modelConfig.value("viz_taps_every_steps",
                 ctx.modelConfig.value("viz_every_steps", log_every)));
-            auto dataset_queue=_mimir_dataset_queue(ctx,64,64,ctx.currentTokenizer,size_t(seq_len));
-            DatasetOrderScope dataset_order{dataset_queue};
+            const int validation_window_stride = ctx.modelConfig.value("validate_window_stride_tokens", seq_len * 8);
+            if (validation_window_stride < seq_len)
+                throw std::invalid_argument("VAEText validate_window_stride_tokens must be >= seq_len");
+            struct TextValidationWindow {
+                std::string path;
+                uint64_t token_offset;
+                std::vector<int> ids;
+            };
+            std::vector<TextValidationWindow> validation_texts;
+            auto validate_text=[&](Model::TrainStepResult& stats) {
+                // Holdout shards may be large. Prepare their fixed windows only
+                // when validation actually runs, after an optimizer step, then
+                // reuse them. Keep the loader's complete integrity checks and
+                // the exact original tokenization rather than slicing bytes.
+                if (validation_texts.empty()) {
+                    ctx.addLog("[vae_text/validation] prepare_windows step="+std::to_string(opt.step));
+                    const size_t source_count = std::min(validation_indices.size(), size_t(validate_count));
+                    for(size_t source_position=0; source_position<source_count; ++source_position) {
+                        if(validation_texts.size()>=size_t(validate_count)) break;
+                        const int index = validation_indices[source_position];
+                        auto& item=ctx.currentDataset[size_t(index)];
+                        // Share the budget across sources, then evaluate spaced
+                        // windows inside a source. A single validation file can
+                        // therefore supply more than one evaluated window.
+                        const size_t remaining = size_t(validate_count)-validation_texts.size();
+                        const size_t remaining_sources = source_count-source_position;
+                        const size_t quota = (remaining+remaining_sources-1)/remaining_sources;
+                        if (all_text_windows) {
+                            const std::string checksum=item.dataset_metadata?item.dataset_metadata->value("sha256",std::string{}):std::string{};
+                            auto cached=text_token_cache->open(item.text_file,checksum);
+                            for(size_t window=0; window<quota; ++window) {
+                                const uint64_t offset=uint64_t(window)*uint64_t(validation_window_stride);
+                                // An offset beyond EOF ends this source without
+                                // duplicating its first or last window.
+                                try { cached->seekToken(offset); }
+                                catch(const std::out_of_range&) {
+                                    if (cached->complete() && offset>cached->cachedTokens()) break;
+                                    throw;
+                                }
+                                auto ids=cached->nextWindow(size_t(seq_len),pad_id);
+                                if(ids.empty()) break;
+                                validation_texts.push_back({item.text_file,offset,std::move(ids)});
+                            }
+                        } else {
+                            DatasetItemUnloadGuard unload(item);
+                            item.loadText();
+                            if(!item.text.has_value()) throw std::runtime_error("Cannot load VAEText validation source: "+
+                                item.text_file+(item.annotation_error.empty()?"":" ("+item.annotation_error+")"));
+                            const auto tokens=tokenize_text(*item.text);
+                            for(size_t window=0; window<quota; ++window) {
+                                const uint64_t offset=uint64_t(window)*uint64_t(validation_window_stride);
+                                if(offset>=tokens.size()) break;
+                                std::vector<int> ids(size_t(seq_len),pad_id);
+                                std::copy_n(tokens.begin()+size_t(offset),
+                                    std::min(size_t(seq_len),tokens.size()-size_t(offset)),ids.begin());
+                                validation_texts.push_back({item.text_file,offset,std::move(ids)});
+                            }
+                        }
+                    }
+                    if (validation_texts.empty()) throw std::runtime_error("VAEText validation sources have no tokens");
+                    ctx.addLog("[vae_text/validation] prepared_windows="+std::to_string(validation_texts.size())+
+                        " stride_tokens="+std::to_string(validation_window_stride));
+                }
+                double ce=0.,kl=0.,content_ce=0.,reward=0.,incorrect=0.,repetition=0.,empty=0.;size_t tokens=0,correct=0,content_items=0;
+                json samples=json::array();
+                for(const auto& window:validation_texts) {
+                    const auto& path=window.path;
+                    const auto& ids=window.ids;
+                    const auto value=text_model->evaluateReconstruction(ids);
+                    tokens+=value.tokens;correct+=value.correct_tokens;ce+=value.cross_entropy*value.tokens;kl+=value.kl;
+                    if(value.has_content) {content_ce+=value.content_ce;++content_items;}
+                    reward+=value.reward.at("reward_mean").get<double>()*value.tokens;
+                    incorrect+=value.reward.at("incorrect_penalty_mean").get<double>()*value.tokens;
+                    repetition+=value.reward.at("repetition_penalty_mean").get<double>();empty+=value.reward.at("empty_penalty_mean").get<double>();
+                    samples.push_back({{"file",path},{"reference",value.reference},{"reconstruction",value.reconstruction},
+                        {"token_offset",window.token_offset},{"active_tokens",value.tokens},
+                        {"cross_entropy",value.cross_entropy},{"token_accuracy_pct",value.token_accuracy_pct},
+                        {"kl",value.kl},{"reward_assessment",value.reward}});
+                }
+                if(!tokens || samples.empty()) throw std::runtime_error("VAEText validation has no scored tokens");
+                ce/=tokens;kl/=samples.size();reward/=tokens;incorrect/=tokens;repetition/=samples.size();empty/=samples.size();
+                const double score=reward-incorrect-repetition-empty;
+                json report={{"model","vae_text"},{"text_tokenization",text_tokenization},{"step",opt.step},{"source",!indexed_validation_indices.empty()?"indexed_validation":reserve?"file_holdout":"training"},
+                    {"window_protocol","fixed_stride_v1"},{"window_stride_tokens",validation_window_stride},
+                    {"cross_entropy",ce},{"perplexity",std::exp(std::min(ce,20.))},{"kl",kl},
+                    {"token_accuracy_pct",100.*double(correct)/tokens},{"active_tokens",tokens},{"items",samples.size()},
+                    {"reward_mean",reward},{"incorrect_penalty_mean",incorrect},{"repetition_penalty_mean",repetition},
+                    {"empty_penalty_mean",empty},{"reward_score",score},{"evaluation_only",true},{"samples",samples}};
+                if(content_items) {
+                    report["content_ce"]=content_ce/content_items;
+                    stats.metrics["validation_content_ce"]=float(content_ce/content_items);
+                }
+                const auto correlation_probes=ctx.currentModel->modelConfig.value("correlation_validation",json::array());
+                if (!correlation_probes.empty()) {
+                    report["correlation"]=text_model->correlationPass(correlation_probes);
+                    stats.metrics["validation_correlation_loss"]=report["correlation"]["loss"].get<float>();
+                    ctx.addLog("[vae_text/correlation] validation loss="+report["correlation"]["loss"].dump());
+                }
+                ctx.currentModel->modelConfig["vae_text_validation_report"]=report;
+                stats.metrics["validation_performed"]=1.f;stats.metrics["validation_items"]=float(samples.size());
+                stats.metrics["validation_cross_entropy"]=float(ce);stats.metrics["validation_kl"]=float(kl);
+                stats.metrics["validation_perplexity"]=report.at("perplexity").get<float>();
+                stats.metrics["validation_token_accuracy_pct"]=report.at("token_accuracy_pct").get<float>();
+                stats.metrics["validation_reward_score"]=float(score);
+                if(!checkpoint_dir.empty()) {
+                    std::filesystem::create_directories(checkpoint_dir);
+                    const auto path=std::filesystem::path(checkpoint_dir)/"validation_metrics.jsonl";
+                    std::ofstream output(path,std::ios::app);output << report.dump() << '\n';output.flush();
+                    if(!output) throw std::runtime_error("Cannot write VAEText validation history: "+path.string());
+                }
+                ctx.addLog("[vae_text/validation] step="+std::to_string(opt.step)+" CE="+std::to_string(ce)+
+                    " top1="+std::to_string(100.*double(correct)/tokens)+" reward="+std::to_string(score));
+                if(ctx.asyncMonitor) {
+                    ctx.asyncMonitor->beginValidationImages();
+                    std::ostringstream summary;
+                    summary << "VAEText / reconstruction depuis la moyenne latente\nSource : " << (reserve?"fichiers réservés":"entraînement")
+                        << "\nCE : " << ce << " | perplexité : " << report.at("perplexity") << " | KL : " << kl
+                        << "\nTokens reconstruits : " << report.at("token_accuracy_pct") << "%"
+                        << "\nReward : +" << reward << " | erreurs : -" << incorrect << " | répétitions : -" << repetition
+                        << " | vides : -" << empty << "\nScore : " << score;
+                    if(content_items) summary << "\nCE du contenu : " << content_ce/content_items;
+                    ctx.asyncMonitor->addGeneratedText("Bilan fixe du pré-entraînement",summary.str(),
+                        "Reconstruction d’une entrée propre ; ceci ne mesure pas une génération causale ni une compréhension générale.",
+                        "Validation déterministe, sans masquage, backward ni mise à jour des poids.",true);
+                    const size_t previews=size_t(std::clamp(ctx.modelConfig.value("validation_preview_items",2),0,8));
+                    for(size_t i=0;i<std::min(previews,samples.size());++i)
+                        ctx.asyncMonitor->addGeneratedText(samples[i].at("file"),samples[i].at("reconstruction"),samples[i].at("reference"),
+                            "Reconstruction VAEText depuis mu ; fenêtre fixe de validation.",true);
+                }
+            };
             bool text_viz_published = false;
+            if (all_text_windows) {
+                // Cursor addresses the next untrained token, not a sampled file.
+                // The file order depends only on seed + completed corpus passes.
+                auto& training_state=ctx.currentModel->modelConfig["training_state"];
+                if (!training_state.is_object()) training_state=json::object();
+                auto& cursor=training_state["text_windows"];
+                const std::string corpus_identity=sha256(ctx.currentModel->modelConfig["vae_text_training_files"].dump()+
+                    ctx.currentTokenizer->to_json().dump()+"|seq="+std::to_string(seq_len)+
+                    (text_uses_bpe?"|text_tokenization=bpe":std::string{}));
+                if (cursor.is_object() && cursor.value("identity",std::string{})!=corpus_identity)
+                    throw std::runtime_error("VAEText window corpus/tokenizer changed since checkpoint; start a new run");
+                if (!cursor.is_object()) cursor={{"version",1},{"identity",corpus_identity},{"data_pass",0},
+                    {"file_position",0},{"token_offset",0},{"epoch_step",0},{"sources",json::object()}};
+                // Metadata checks are cheap and preserve the lexical paths. SHA
+                // validation remains the cache reader's responsibility on open.
+                json source_stamps=json::object();
+                for (int index:indices) {
+                    const auto& item=ctx.currentDataset[size_t(index)];
+                    source_stamps[item.text_file]={{"bytes",std::filesystem::file_size(item.text_file)},
+                        {"mtime",std::filesystem::last_write_time(item.text_file).time_since_epoch().count()}};
+                }
+                if (resume_optimizer_loaded && !cursor.at("sources").empty() && cursor.at("sources")!=source_stamps)
+                    throw std::runtime_error("VAEText source metadata changed since checkpoint; start a new run");
+                cursor["sources"]=source_stamps;
+                uint64_t data_pass=cursor.value("data_pass",uint64_t{0});
+                size_t file_position=cursor.value("file_position",size_t{0});
+                uint64_t token_offset=cursor.value("token_offset",uint64_t{0});
+                size_t epoch_step=cursor.value("epoch_step",size_t{0});
+                auto ordered=indices;
+                auto order_files=[&]() {
+                    ordered=indices;
+                    std::sort(ordered.begin(),ordered.end(),[&](int a,int b){
+                        return ctx.currentDataset[size_t(a)].text_file<ctx.currentDataset[size_t(b)].text_file;});
+                    std::seed_seq order_seed{uint32_t(seed),uint32_t(data_pass),uint32_t(data_pass>>32),uint32_t(0x56545854)};
+                    std::mt19937 order_rng(order_seed);std::shuffle(ordered.begin(),ordered.end(),order_rng);
+                };
+                order_files();
+                if (file_position>=ordered.size()) throw std::runtime_error("VAEText: invalid saved file cursor");
+                if (steps_per_epoch>0 && epoch_step>=size_t(steps_per_epoch))
+                    throw std::runtime_error("VAEText: invalid saved epoch window cursor");
+                auto store_cursor=[&](int completed_epochs) {
+                    cursor["data_pass"]=data_pass;cursor["file_position"]=file_position;
+                    cursor["token_offset"]=token_offset;cursor["epoch_step"]=epoch_step;
+                    training_state["completed_epochs"]=completed_epochs;
+                    training_state["global_step"]=opt.step;
+                };
+                auto save_window_checkpoint=[&](const std::string& suffix) {
+                    const auto directory=std::filesystem::path(checkpoint_dir)/("step_"+std::to_string(opt.step)+suffix);
+                    ctx.currentModel->setSerializedOptimizer(opt);
+                    Mimir::Serialization::SaveOptions options;
+                    options.format=Mimir::Serialization::CheckpointFormat::RawFolder;
+                    options.save_optimizer=options.save_tokenizer=options.save_encoder=true;
+                    options.include_checksums=true;options.include_git_info=true;
+                    std::string error;
+                    if (!Mimir::Serialization::save_checkpoint(*ctx.currentModel,directory.string(),options,&error))
+                        throw std::runtime_error("Cannot save VAEText window checkpoint: "+error);
+                    ctx.addLog("[vae_text/windows] checkpoint="+directory.string());
+                };
+                ctx.currentModel->modelConfig["text_window_mode"]="all";
+                ctx.currentModel->modelConfig["steps_per_epoch"]=steps_per_epoch;
+                ctx.currentModel->modelConfig["text_token_cache_dir"]=text_cache_directory;
+                ctx.currentModel->modelConfig["text_token_cache_block_bytes"]=text_cache_block_bytes;
+                ctx.currentModel->modelConfig["autosave_every_steps"]=autosave_every_steps;
+                ctx.currentModel->modelConfig["checkpoint_dir"]=checkpoint_dir;
+                ctx.addLog("[vae_text/windows] mode=all cache="+text_cache_directory+
+                    " steps_per_epoch="+(steps_per_epoch>0?std::to_string(steps_per_epoch):std::string("until_corpus_end")));
+                std::unique_ptr<Mimir::TextTokenCache::Reader> reader;
+                int reader_index=-1;
+                int last_validation_step=-1;
+                bool stopped_by_ui=false;
+                for (int epoch=0;epoch<epochs;++epoch) {
+                    bool epoch_complete=false;
+                    size_t updates=0;
+                    std::optional<Model::TrainStepResult> last_stats;
+                    ctx.addLog("Epoch "+std::to_string(epoch_offset+epoch+1)+"/"+std::to_string(total_epochs_display)+
+                        " (vae_text/windows) next_file="+std::to_string(file_position)+" token="+std::to_string(token_offset));
+                    auto advance_file=[&]() {
+                        ++file_position;token_offset=0;reader.reset();reader_index=-1;
+                        if (file_position==ordered.size()) {
+                            file_position=0;++data_pass;order_files();
+                            if (steps_per_epoch==0) epoch_complete=true;
+                        }
+                    };
+                    while (!epoch_complete) {
+                        refresh_viz_activation();
+                        const int dataset_index=ordered[file_position];
+                        auto& item=ctx.currentDataset[size_t(dataset_index)];
+                        if (!reader || reader_index!=dataset_index) {
+                            const std::string checksum=item.dataset_metadata?item.dataset_metadata->value("sha256",std::string{}):std::string{};
+                            reader=text_token_cache->open(item.text_file,checksum);reader_index=dataset_index;
+                            reader->seekToken(token_offset);
+                            const auto& cache_stats=reader->stats();
+                            ctx.addLog("[vae_text/token-cache] file="+item.text_file+" hit="+
+                                std::to_string(cache_stats.cache_hits)+" integrity_bytes="+std::to_string(cache_stats.integrity_bytes_read));
+                        }
+                        const uint64_t window_start=reader->tellToken();
+                        auto ids=reader->nextWindow(size_t(seq_len),pad_id);
+                        if (ids.empty()) { advance_file();continue; }
+                        const uint64_t next_offset=reader->tellToken();
+                        const auto cache_stats=reader->stats();
+                        const bool shard_complete=reader->exhausted();
+                        poll_viz_live_params();
+                        Model::TrainStepRequest request;
+                        request.int_inputs["text_ids"]=&ids;request.optimizer=&opt;
+                        request.learning_rate=optimizer_learning_rate();
+                        const float text_learning_rate=step_learning_rate();
+                        const auto result=ctx.currentModel->trainStep(request);
+                        if (!result) throw std::runtime_error("VAEText model has no native training contract");
+                        Model::TrainStepResult stats=*result;
+                        stats.metrics["learning_rate"]=text_learning_rate;
+                        stats.metrics["text_window_token_offset"]=float(window_start);
+                        stats.metrics["text_window_active_tokens"]=float(next_offset-window_start);
+                        stats.metrics["text_cache_hits"]=float(cache_stats.cache_hits);
+                        stats.metrics["text_cache_tokenized_bytes"]=float(cache_stats.tokenized_bytes);
+                        ++global_step;++epoch_step;++updates;
+                        const int window_batch=int(epoch_step);
+                        token_offset=next_offset;
+                        if (shard_complete) advance_file();
+                        if (steps_per_epoch>0 && epoch_step>=size_t(steps_per_epoch)) epoch_complete=true;
+                        if (ctx.modelConfig.value("text_window_trace",false)) {
+                            std::filesystem::create_directories(checkpoint_dir);
+                            std::ofstream trace(std::filesystem::path(checkpoint_dir)/"text_windows.jsonl",std::ios::app);
+                            trace<<json({{"step",global_step},{"file",item.text_file},{"offset",window_start},
+                                {"next_offset",next_offset},{"ids",ids},{"text_tokenization",text_tokenization},
+                                {"input_unk_ratio",stats.metrics.count("input_unk_ratio")?stats.metrics.at("input_unk_ratio"):0.f}}).dump()<<'\n';
+                            if (!trace) throw std::runtime_error("Cannot write VAEText window trace");
+                        }
+                        // Persist the *next* token together with this update.
+                        store_cursor(epoch_offset+epoch);
+                        if (epoch_complete) {
+                            epoch_step=0;store_cursor(epoch_offset+epoch+1);
+                        }
+                        if (viz_active && (!text_viz_published || global_step%text_viz_every_steps==0)) {
+                            auto display_ids=ids;
+                            const int bos=ctx.currentTokenizer->getBosId(),eos=ctx.currentTokenizer->getEosId();
+                            display_ids.erase(std::remove_if(display_ids.begin(),display_ids.end(),[&](int id){
+                                return id==pad_id || id==bos || id==eos;}),display_ids.end());
+                            const auto text=VizTextPayload::buildDatasetTextPayload(ctx.currentModel.get(),ctx.currentTokenizer.get(),
+                                ctx.currentTokenizer->decode(display_ids),&ids,pad_id);
+                            ctx.asyncMonitor->setDatasetText(text.prompt,text.tags,text.tokens,text.encoding);
+                            _mimir_publish_viz_taps(ctx,false);text_viz_published=true;
+                        }
+                        stats.metrics["validation_performed"]=0;
+                        const bool run_validation=text_validation_enabled && (!ctx.asyncMonitor || ctx.asyncMonitor->validationEnabledSnapshot());
+                        if (run_validation && (global_step%validate_every==0 || epoch_complete)) {
+                            // Cache readers serialize writers per source. Release the
+                            // active reader before evaluating a training-source prefix.
+                            reader.reset();reader_index=-1;
+                            validate_text(stats);last_validation_step=global_step;
+                        }
+                        log_step(global_step,stats,"[vae_text]");
+                        monitor_step(epoch+1,window_batch,steps_per_epoch>0?steps_per_epoch:0,stats);
+                        last_stats=stats;
+                        if (autosave_every_steps>0 && global_step%autosave_every_steps==0) save_window_checkpoint("");
+                        if (ctx.asyncMonitor && ctx.asyncMonitor->consumeStopTrainingRequested()) {
+                            store_cursor(epoch_offset+epoch+(epoch_complete?1:0));save_window_checkpoint("_stop");
+                            stopped_by_ui=true;break;
+                        }
+                    }
+                    if (stopped_by_ui) break;
+                    // EOF may be discovered by the next bounded read (e.g. an
+                    // exact-size chunk). Finish the epoch without replaying it.
+                    epoch_step=0;store_cursor(epoch_offset+epoch+1);
+                    if (last_stats && text_validation_enabled && last_validation_step!=global_step &&
+                        (!ctx.asyncMonitor || ctx.asyncMonitor->validationEnabledSnapshot())) {
+                        reader.reset();reader_index=-1;
+                        validate_text(*last_stats);last_validation_step=global_step;
+                    }
+                    if (autosave_every_epochs>0 && (epoch+1)%autosave_every_epochs==0) {
+                        std::string error;
+                        if (!do_checkpoint_save(epoch+1,std::string(),&error))
+                            throw std::runtime_error("Cannot save VAEText epoch: "+error);
+                    }
+                }
+                ctx.currentModel->setSerializedOptimizer(std::move(opt));
+                if (stopped_by_ui) {lua_pushboolean(L,false);lua_pushstring(L,"STOP_REQUESTED");return 2;}
+                lua_pushboolean(L,true);lua_pushinteger(L,global_step);return 2;
+            }
+            // Legacy prefetch tokenization uses word IDs. For BPE, prefetch only
+            // source text and encode it here with the same algorithm as inference.
+            auto dataset_queue=_mimir_dataset_queue(ctx,64,64,
+                text_uses_bpe?std::shared_ptr<const Tokenizer>{}:ctx.currentTokenizer,size_t(seq_len));
+            DatasetOrderScope dataset_order{dataset_queue};
             bool stopped_by_ui = false;
             for (int epoch = 0; epoch < epochs; ++epoch) {
                 std::shuffle(indices.begin(), indices.end(), rng);
@@ -5114,7 +6004,7 @@ int LuaScripting::lua_trainModel(lua_State* L) {
 
                     std::vector<int> fallback_ids;
                     auto& ids=prepared && prepared->tokenized?prepared->tokens:fallback_ids;
-                    if(!prepared || !prepared->tokenized)ids=ctx.currentTokenizer->tokenize(item.text.value());
+                    if(!prepared || !prepared->tokenized)ids=tokenize_text(item.text.value());
                     if ((int)ids.size() < seq_len) ids.resize((size_t)seq_len, pad_id);
                     else if ((int)ids.size() > seq_len) {
                         if (ctx.modelConfig.value("natural_context_windows", true)) {
@@ -5130,11 +6020,13 @@ int LuaScripting::lua_trainModel(lua_State* L) {
                     request.int_inputs["text_ids"] = &ids;
                     request.optimizer = &opt;
                     request.learning_rate = optimizer_learning_rate();
+                    const float text_learning_rate=step_learning_rate();
                     const auto step_result = ctx.currentModel->trainStep(request);
                     if (!step_result) {
                         throw std::runtime_error("Le modèle '" + model_type + "' ne fournit pas de contrat d'entraînement compatible");
                     }
-                    const Model::TrainStepResult& st = *step_result;
+                    Model::TrainStepResult st = *step_result;
+                    st.metrics["learning_rate"]=text_learning_rate;
 
                     // Entraînement texte mono-modalité: remplir uniquement le vecteur texte (seq).
                     try {
@@ -5151,12 +6043,22 @@ int LuaScripting::lua_trainModel(lua_State* L) {
                         if (ctx.modelConfig.value("viz_taps_force_inference", false)) {
                             (void)ctx.currentModel->forwardPassNamedView({}, {{"text_ids", ids}}, false);
                         }
+                        // Shards can be hundreds of MB. The UI describes the
+                        // current clean training window, never the whole file.
+                        auto display_ids=ids;
+                        const int bos=ctx.currentTokenizer->getBosId(),eos=ctx.currentTokenizer->getEosId();
+                        display_ids.erase(std::remove_if(display_ids.begin(),display_ids.end(),[&](int id){
+                            return id==pad_id || id==bos || id==eos;
+                        }),display_ids.end());
                         const auto text = VizTextPayload::buildDatasetTextPayload(
-                            ctx.currentModel.get(), ctx.currentTokenizer.get(), item.text.value(), &ids, pad_id);
+                            ctx.currentModel.get(), ctx.currentTokenizer.get(), ctx.currentTokenizer->decode(display_ids), &ids, pad_id);
                         ctx.asyncMonitor->setDatasetText(text.prompt, text.tags, text.tokens, text.encoding);
                         _mimir_publish_viz_taps(ctx, false);
                         text_viz_published = true;
                     }
+                    st.metrics["validation_performed"]=0.f;
+                    const bool run_validation=text_validation_enabled && (!ctx.asyncMonitor || ctx.asyncMonitor->validationEnabledSnapshot());
+                    if(run_validation && (global_step%validate_every==0 || k+1==use_n)) validate_text(st);
                     log_step(global_step, st, "[vae_text]");
                     monitor_step(epoch + 1, k + 1, use_n, st);
 
@@ -5534,6 +6436,8 @@ int LuaScripting::lua_saveCheckpoint(lua_State* L) {
     std::string fmt(format_str);
     if (fmt == "safetensors" || fmt == "st") {
         format = CheckpointFormat::SafeTensors;
+    } else if (fmt == "onnx") {
+        format = Mimir::Serialization::CheckpointFormat::Onnx;
     } else if (fmt == "raw_folder" || fmt == "raw" || fmt == "folder") {
         format = CheckpointFormat::RawFolder;
     } else if (fmt == "debug_json" || fmt == "debug" || fmt == "json") {
@@ -5579,6 +6483,9 @@ int LuaScripting::lua_saveCheckpoint(lua_State* L) {
         }
         lua_pop(L, 1);
         
+        lua_getfield(L, 3, "include_visualizations");
+        if (lua_isboolean(L, -1)) options.include_visualizations=lua_toboolean(L,-1);
+        lua_pop(L,1);
         // Enhanced DebugJson options (v1.1.0)
         lua_getfield(L, 3, "include_gradients");
         if (lua_isboolean(L, -1)) {
@@ -5642,11 +6549,6 @@ int LuaScripting::lua_saveCheckpoint(lua_State* L) {
 int LuaScripting::lua_loadCheckpoint(lua_State* L) {
     auto& ctx = LuaContext::getInstance();
 
-    if (!ctx.currentModel) {
-        lua_pushboolean(L, false);
-        lua_pushstring(L, "Aucun modèle créé");
-        return 2;
-    }
 
     // Arguments: path, format (optionnel), options (optionnel)
     const char* path = luaL_checkstring(L, 1);
@@ -5662,6 +6564,8 @@ int LuaScripting::lua_loadCheckpoint(lua_State* L) {
             format = Mimir::Serialization::detect_format(path);
         } else if (fmt == "safetensors" || fmt == "st") {
             format = Mimir::Serialization::CheckpointFormat::SafeTensors;
+        } else if (fmt == "onnx") {
+            format = Mimir::Serialization::CheckpointFormat::Onnx;
         } else if (fmt == "raw_folder" || fmt == "raw" || fmt == "folder") {
             format = Mimir::Serialization::CheckpointFormat::RawFolder;
         } else if (fmt == "debug_json" || fmt == "debug" || fmt == "json") {
@@ -5718,9 +6622,16 @@ int LuaScripting::lua_loadCheckpoint(lua_State* L) {
 
     // Load
     std::string error;
-    bool success = Mimir::Serialization::load_checkpoint(*ctx.currentModel, path, options, &error);
+    // Imports can reconstruct a model without a caller-created architecture.
+    // Publish a newly created context only after the complete load succeeds.
+    auto destination = ctx.currentModel ? ctx.currentModel : std::make_shared<Model>();
+    bool success = Mimir::Serialization::load_checkpoint(*destination, path, options, &error);
 
     if (success) {
+        ctx.currentModel = std::move(destination);
+        ctx.modelConfig = ctx.currentModel->modelConfig;
+        ctx.modelType = ctx.modelConfig.is_object() && ctx.modelConfig.contains("type") && ctx.modelConfig["type"].is_string()
+            ? ctx.modelConfig["type"].get<std::string>() : "imported";
         // En mode reprise, la sérialisation hydrate les assets dans le modèle.
         // On resynchronise le contexte Lua pour que l'entraînement utilise bien
         // le tokenizer/encoder du checkpoint (et non un asset précédemment chargé).
@@ -5757,6 +6668,9 @@ int LuaScripting::lua_detectFormat(lua_State* L) {
             break;
         case CheckpointFormat::RawFolder:
             lua_pushstring(L, "RAWFOLDER");
+            break;
+        case CheckpointFormat::Onnx:
+            lua_pushstring(L, "ONNX");
             break;
         case CheckpointFormat::DebugJson:
             lua_pushstring(L, "DEBUGJSON");

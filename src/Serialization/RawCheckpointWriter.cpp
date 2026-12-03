@@ -2,6 +2,7 @@
 #include "RawCheckpointWriter.hpp"
 #include "../Model.hpp"
 #include "CheckpointState.hpp"
+#include "CheckpointFileIO.hpp"
 #include "LayerMetadata.hpp"
 #include "../Tokenizer.hpp"
 #include "../Encoder.hpp"
@@ -61,7 +62,8 @@ bool RawCheckpointWriter::save(
     Model& model,
     const std::string& path,
     const SaveOptions& requested_options,
-    std::string* error
+    std::string* error,
+    const std::function<void(const std::string&)>& before_publish
 ) {
     const auto options = effective_save_options(model, requested_options);
     try {
@@ -120,6 +122,7 @@ bool RawCheckpointWriter::save(
             return false;
         }
         
+        if(before_publish)before_publish(root.string());
         staged.commit();
         return true;
         
@@ -305,7 +308,7 @@ bool RawCheckpointWriter::save_training(
         }
 
         file << std::setw(2) << j;
-        file.close();
+        CheckpointFileIO::closeChecked(file,training_path);
         return true;
     } catch (const std::exception& e) {
         if (error) {
@@ -342,7 +345,7 @@ bool RawCheckpointWriter::save_tensor(
         }
         
         bin_file.write(static_cast<const char*>(tensor.data_ptr), tensor.byte_size);
-        bin_file.close();
+        CheckpointFileIO::closeChecked(bin_file,bin_path);
         
         // Calculate checksum
         std::string checksum = calculate_checksum(tensor.data_ptr, tensor.byte_size);
@@ -366,7 +369,7 @@ bool RawCheckpointWriter::save_tensor(
         }
         
         json_file << std::setw(2) << tensor_json;
-        json_file.close();
+        CheckpointFileIO::closeChecked(json_file,json_path);
         
         return true;
         
@@ -426,7 +429,7 @@ bool RawCheckpointWriter::save_architecture(
         }
         
         file << std::setw(2) << arch;
-        file.close();
+        CheckpointFileIO::closeChecked(file,arch_path);
         
         return true;
         
@@ -460,7 +463,7 @@ bool RawCheckpointWriter::save_tokenizer(
         }
         
         file << std::setw(2) << tok_json;
-        file.close();
+        CheckpointFileIO::closeChecked(file,tok_path);
         
         return true;
         
@@ -494,7 +497,7 @@ bool RawCheckpointWriter::save_encoder(
         }
         
         file << std::setw(2) << enc_json;
-        file.close();
+        CheckpointFileIO::closeChecked(file,enc_path);
         
         return true;
         
@@ -561,7 +564,7 @@ bool RawCheckpointWriter::save_manifest(
         }
         
         file << std::setw(2) << manifest;
-        file.close();
+        CheckpointFileIO::closeChecked(file,manifest_path);
         
         return true;
         

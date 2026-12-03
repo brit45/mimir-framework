@@ -135,10 +135,46 @@ int main(int argc,char** argv){try {
         avgpool2x2_hwc(p,13,11,3,pooled,ow,oh);Host::avgpool2x2_hwc(p,13,11,3,hp,hw,hh);
         require(ow==hw && oh==hh,"pool dimensions");compare({0,pooled,0},{0,hp,0});
         avgpool2x2_back_hwc(pooled,13,11,3,back);Host::avgpool2x2_back_hwc(hp,13,11,3,hb);compare({0,back,0},{0,hb,0});
-        auto ce=text_cross_entropy(p.data(),p.size(),{2,-1,1,0,2},5,3,0);
+        auto ce=text_cross_entropy(p.data(),p.size(),{2,0,1,0,2},5,3,0);
         std::vector<float> labels(15,-1.f);labels[0]=2;labels[2]=1;labels[4]=2;
         Request cr;cr.operation=Operation::CrossEntropy;cr.prediction=p.data();cr.target=labels.data();cr.width=3;cr.height=5;cr.channels=1;cr.count=15;
         LossWithGrad hc;host(cr,hc);compare(ce,hc);
+        // The selected reconstruction name must retain the categorical CE
+        // contract instead of being interpreted as an unknown pixel/MSE loss.
+        for(const char* alias:{"ce","CE","cross_entropy","Cross-Entropy","xent"}) {
+            require(canonical_reconstruction_loss_name(alias)=="ce" && is_cross_entropy_loss(alias),"categorical CE alias");
+            bool rejected=false;
+            try{(void)pixel_loss_and_grad(p,t,alias);}catch(const std::invalid_argument&){rejected=true;}
+            require(rejected,"categorical CE silently accepted as elementwise loss");
+        }
+        require(!is_cross_entropy_loss("bce") && canonical_reconstruction_loss_name("L2")=="mse","reconstruction name canonicalization");
+
+        // Independent analytic softmax reference, plus the packed VAE tail.
+        std::vector<float> categorical{0.f,std::log(2.f),std::log(3.f),
+                                      std::log(4.f),0.f,std::log(2.f),123.f,-321.f};
+        const std::vector<int> categorical_ids{2,0};
+        const auto categorical_ce=text_cross_entropy(categorical.data(),categorical.size(),categorical_ids,2,3,-1);
+        const double expected_ce=(std::log(2.)+std::log(7./4.))/2.;
+        compare(categorical_ce,{expected_ce,{1.f/12.f,1.f/6.f,-1.f/4.f,-3.f/14.f,1.f/14.f,1.f/7.f},0});
+        auto shifted=categorical;for(size_t i=0;i<6;++i)shifted[i]+=32.f;
+        compare(text_cross_entropy(shifted.data(),shifted.size(),categorical_ids,2,3,-1),categorical_ce);
+        const auto ignored=text_cross_entropy(categorical.data(),categorical.size(),{0,0},2,3,0);
+        require(ignored.loss==0 && ignored.grad==std::vector<float>(6,0.f),"all PAD categorical loss/gradients");
+        const auto padded=text_cross_entropy(categorical.data(),categorical.size(),{2,0},2,3,0);
+        compare(padded,{std::log(2.),{1.f/6.f,1.f/3.f,-.5f,0,0,0},0});
+        auto reject_ce=[&](const std::vector<int>& ids,int seq,int vocab,size_t count){
+            bool rejected=false;try{(void)text_cross_entropy(categorical.data(),count,ids,seq,vocab,0);}
+            catch(const std::invalid_argument&){rejected=true;}require(rejected,"invalid categorical CE request accepted");
+        };
+        reject_ce({2},2,3,categorical.size());
+        reject_ce({2,3},2,3,categorical.size());
+        reject_ce({2,-1},2,3,categorical.size());
+        reject_ce({2,0},2,3,5);
+        reject_ce({},0,3,categorical.size());
+        reject_ce({0,0},2,1,categorical.size());
+        Request invalid=cr;invalid.count-=1;LossWithGrad untouched;untouched.loss=7;untouched.grad={8};
+        require(!router.dispatchReconstructionLoss(invalid,untouched),"categorical router accepted inconsistent dimensions");
+        require(untouched.loss==7 && untouched.grad==std::vector<float>{8},"invalid categorical route overwrote output");
         require(router.reconstructionLossDispatchCounts().at(mode)>=6,"public losses not routed to selected runtime");
         if(mode=="CPU") {
             FailingLossRuntime failing;CpuRuntime cpu;RuntimeConfig cfg;cpu.initialize(cfg);
@@ -147,6 +183,9 @@ int main(int argc,char** argv){try {
             LossWithGrad result,expected;host(r,expected);AbstractRuntime* selected=nullptr;
             require(router.dispatchReconstructionLoss(r,result,&selected),"CPU fallback missing");
             require(selected==&cpu,"failed native route selected");compare(result,expected);
+            Request categorical_request=cr;categorical_request.type="ce";selected=nullptr;
+            require(router.dispatchReconstructionLoss(categorical_request,result,&selected),"categorical CE fallback missing");
+            require(selected==&cpu,"failed categorical native route selected");compare(result,hc);
             router.setRuntimes(&failing,nullptr,nullptr,nullptr,nullptr);result.loss=7;result.grad={8};
             require(!router.dispatchReconstructionLoss(r,result),"unexpected implicit CPU fallback");
             require(result.loss==7 && result.grad==std::vector<float>{8},"failed route overwrote output");

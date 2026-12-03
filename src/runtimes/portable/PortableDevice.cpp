@@ -1,5 +1,7 @@
 #include "PortableWorkBudget.hpp"
 #include "PortableDevice.hpp"
+#include "DeviceSelection.hpp"
+#include "PortableTensorStreaming.hpp"
 #include "PortableShaderData.hpp"
 #include "runtimes/losses/LossShaderData.hpp"
 #include "runtimes/losses/LossDispatch.hpp"
@@ -27,11 +29,13 @@ class OpenCLDevice final : public Device {
     cl_program program=nullptr;
     cl_kernel kernel=nullptr;
     cl_device_id selectedDevice=nullptr;
+    size_t maxAllocation=std::numeric_limits<size_t>::max();
     std::map<int,std::pair<cl_program,cl_kernel>> specialized;
     cl_mem cachedData=nullptr,cachedParams=nullptr;
     size_t dataCapacity=0,paramCapacity=0;
     std::vector<std::pair<cl_mem,size_t>> batchParams;
 public:
+    size_t maxAllocationBytes() const override {return maxAllocation;}
     ~OpenCLDevice() override {
         for(const auto& entry:specialized){clReleaseKernel(entry.second.second);clReleaseProgram(entry.second.first);}
         for(const auto& parameter:batchParams)if(parameter.first)clReleaseMemObject(parameter.first);
@@ -47,11 +51,18 @@ public:
         cl_uint count=0;if(clGetPlatformIDs(0,nullptr,&count)!=CL_SUCCESS || !count)return false;
         std::vector<cl_platform_id> platforms(count);if(clGetPlatformIDs(count,platforms.data(),nullptr)!=CL_SUCCESS)return false;
         std::vector<cl_device_id> devices;
-        for(auto platform:platforms){cl_uint n=0;if(clGetDeviceIDs(platform,(optimizer_?CL_DEVICE_TYPE_GPU:CL_DEVICE_TYPE_ALL),0,nullptr,&n)!=CL_SUCCESS)continue;
-            std::vector<cl_device_id> found(n);if(clGetDeviceIDs(platform,(optimizer_?CL_DEVICE_TYPE_GPU:CL_DEVICE_TYPE_ALL),n,found.data(),nullptr)==CL_SUCCESS)devices.insert(devices.end(),found.begin(),found.end());}
-        if(devices.empty())return false;
-        if(index<0 || static_cast<size_t>(index)>=devices.size()){if(optimizer_)return false;index=0;}
-        cl_device_id device=devices[index];selectedDevice=device;cl_int error=0;
+        for(auto platform:platforms){cl_uint n=0;if(clGetDeviceIDs(platform,CL_DEVICE_TYPE_ALL,0,nullptr,&n)!=CL_SUCCESS || !n)continue;
+            std::vector<cl_device_id> found(n);if(clGetDeviceIDs(platform,CL_DEVICE_TYPE_ALL,n,found.data(),nullptr)==CL_SUCCESS)devices.insert(devices.end(),found.begin(),found.end());}
+        std::vector<DeviceCandidate> candidates;
+        for(auto device:devices){cl_device_type type=0;cl_bool available=CL_FALSE;
+            const bool usable=clGetDeviceInfo(device,CL_DEVICE_TYPE,sizeof(type),&type,nullptr)==CL_SUCCESS &&
+                clGetDeviceInfo(device,CL_DEVICE_AVAILABLE,sizeof(available),&available,nullptr)==CL_SUCCESS && available;
+            candidates.push_back({bool(type&CL_DEVICE_TYPE_GPU),usable});}
+        const auto selected=selectDevice(candidates,index,optimizer_);if(!selected)return false;
+        cl_device_id device=devices[*selected];selectedDevice=device;cl_int error=0;
+        cl_ulong maximum=0;
+        if(clGetDeviceInfo(device,CL_DEVICE_MAX_MEM_ALLOC_SIZE,sizeof(maximum),&maximum,nullptr)!=CL_SUCCESS || !maximum)return false;
+        maxAllocation=static_cast<size_t>(std::min<cl_ulong>(maximum,std::numeric_limits<size_t>::max()));
         if(std::getenv("MIMIR_ACCEL_VERBOSE")) {
             char name[256]={};cl_device_type type=0;
             clGetDeviceInfo(device,CL_DEVICE_NAME,sizeof(name),name,nullptr);
@@ -60,6 +71,15 @@ public:
         }
         context=clCreateContext(nullptr,1,&device,nullptr,nullptr,&error);if(error!=CL_SUCCESS)return false;
         queue=clCreateCommandQueue(context,device,0,&error);if(error!=CL_SUCCESS)return false;
+        // Reference operations compile their selected entry on first use.
+        // Eagerly compiling the whole switch is costly on OpenCL CPU drivers.
+        if(!optimizer_)return true;
+        return compileGeneric(device);
+    }
+    bool compileGeneric(cl_device_id device){
+        if(kernel){clReleaseKernel(kernel);kernel=nullptr;}
+        if(program){clReleaseProgram(program);program=nullptr;}
+        cl_int error=CL_SUCCESS;
         const char* source=loss_?MimirLossKernels::opencl:optimizer_?MimirOptimizerKernels::opencl:referenceOpenCL;program=clCreateProgramWithSource(context,1,&source,nullptr,&error);if(error!=CL_SUCCESS)return false;
         error=clBuildProgram(program,1,&device,"-cl-std=CL1.2",nullptr,nullptr);
         if(error!=CL_SUCCESS){size_t n=0;clGetProgramBuildInfo(program,device,CL_PROGRAM_BUILD_LOG,0,nullptr,&n);std::string log(n,'\0');clGetProgramBuildInfo(program,device,CL_PROGRAM_BUILD_LOG,n,log.data(),nullptr);std::cerr<<"[OPENCL reference] "<<log<<'\n';return false;}
@@ -67,23 +87,37 @@ public:
     }
     cl_kernel selectKernel(const std::vector<int>& arguments){
         cl_kernel kernel=this->kernel;
-        if(!optimizer_ && parallelInvocationCount(arguments)){
+        if(!optimizer_){
             auto found=specialized.find(arguments[0]);
             if(found==specialized.end()){
                 cl_int error=CL_SUCCESS;const char* source=referenceOpenCL;
                 cl_program program=clCreateProgramWithSource(context,1,&source,nullptr,&error);
                 if(error!=CL_SUCCESS)return nullptr;
                 const std::string options="-cl-std=CL1.2 -DspecializedOperation="+std::to_string(arguments[0]);
-                if(clBuildProgram(program,1,&selectedDevice,options.c_str(),nullptr,nullptr)!=CL_SUCCESS){clReleaseProgram(program);return nullptr;}
+                if(std::getenv("MIMIR_ACCEL_VERBOSE"))std::cerr<<"[OPENCL reference] compiling operation="<<arguments[0]<<'\n';
+                if(clBuildProgram(program,1,&selectedDevice,options.c_str(),nullptr,nullptr)!=CL_SUCCESS){
+                    size_t size=0;clGetProgramBuildInfo(program,selectedDevice,CL_PROGRAM_BUILD_LOG,0,nullptr,&size);
+                    std::string log(size,'\0');clGetProgramBuildInfo(program,selectedDevice,CL_PROGRAM_BUILD_LOG,size,log.data(),nullptr);
+                    std::cerr<<"[OPENCL reference] operation="<<arguments[0]<<" build failed: "<<log<<'\n';
+                    clReleaseProgram(program);return nullptr;
+                }
+                if(std::getenv("MIMIR_ACCEL_VERBOSE"))std::cerr<<"[OPENCL reference] compiled operation="<<arguments[0]<<'\n';
                 cl_kernel compiled=clCreateKernel(program,"reference",&error);
                 if(error!=CL_SUCCESS){clReleaseProgram(program);return nullptr;}
                 found=specialized.emplace(arguments[0],std::make_pair(program,compiled)).first;
             }
             kernel=found->second.second;
+        }else if(!kernel){
+            if(!compileGeneric(selectedDevice))return nullptr;
+            kernel=this->kernel;
         }
         return kernel;
     }
     bool run(std::vector<float>& memory,const std::vector<int>& arguments) override {
+        const size_t limit=allocationLimitBytes();
+        if(memory.size()>limit/sizeof(float))
+            return !optimizer_ && runStreamedTensor(*this,memory,arguments,limit);
+        if(arguments.size()>limit/sizeof(int))return false;
         cl_kernel kernel=selectKernel(arguments);if(!kernel)return false;
         const size_t upload_bytes = optimizer_ && !loss_
             ? optimizerInputCount(arguments)*sizeof(float) : memory.size()*sizeof(float);
@@ -124,6 +158,14 @@ public:
         return ok;
     }
     bool runBatch(std::vector<float>& memory,const std::vector<std::vector<int>>& commands,const std::vector<MemoryRange>& downloads={}) override {
+        const size_t limit=allocationLimitBytes();
+        if(memory.size()>limit/sizeof(float)) {
+            if(optimizer_)return false;
+            for(const auto& range:downloads)if(range.offset>memory.size() || range.count>memory.size()-range.offset)return false;
+            for(const auto& args:commands)if(!run(memory,args))return false;
+            return true;
+        }
+        for(const auto& args:commands)if(args.size()>limit/sizeof(int))return false;
         if(optimizer_)return Device::runBatch(memory,commands,downloads);
         if(commands.empty())return true;
         std::vector<cl_kernel> kernels;for(const auto& args:commands){auto k=selectKernel(args);if(!k)return false;kernels.push_back(k);}
@@ -143,14 +185,16 @@ public:
         size_t read_bytes=0;
         const std::vector<MemoryRange> full{{0,memory.size()}};
         const auto& ranges=downloads.empty()?full:downloads;
-        for(const auto& range:ranges){
+        for(size_t i=0;i<ranges.size();++i){
+            const auto& range=ranges[i];
             if(!ok)break;
             if(range.offset>memory.size() || range.count>memory.size()-range.offset){ok=false;break;}
-            ok=clEnqueueReadBuffer(queue,cachedData,CL_FALSE,range.offset*sizeof(float),range.count*sizeof(float),memory.data()+range.offset,0,nullptr,nullptr)==CL_SUCCESS;
+            ok=clEnqueueReadBuffer(queue,cachedData,i+1==ranges.size()?CL_TRUE:CL_FALSE,range.offset*sizeof(float),range.count*sizeof(float),memory.data()+range.offset,0,nullptr,nullptr)==CL_SUCCESS;
             read_bytes+=range.count*sizeof(float);
         }
-        // Drain uploads/readbacks on every path before their host storage dies.
-        const bool drained=clFinish(queue)==CL_SUCCESS;ok=ok && drained;
+        // The final blocking read on this in-order queue completes every
+        // upload, kernel and earlier read. Failed/absent reads still drain.
+        if(!ok || ranges.empty())ok=(clFinish(queue)==CL_SUCCESS) && ok;
         if(ok){++batch_statistics_.submissions;batch_statistics_.kernels+=commands.size();batch_statistics_.uploaded_bytes+=bytes;batch_statistics_.downloaded_bytes+=read_bytes;}
         return ok;
     }
@@ -159,7 +203,7 @@ public:
 #endif
 #ifdef ENABLE_VULKAN
 class VulkanDevice final : public Device {
-    bool optimizer_=false,loss_=false;
+    bool optimizer_=false,loss_=false,mappedSegments_=false;
     VkInstance instance=VK_NULL_HANDLE;
     VkPhysicalDevice physical=VK_NULL_HANDLE;
     VkDevice device=VK_NULL_HANDLE;
@@ -189,14 +233,24 @@ class VulkanDevice final : public Device {
         VkBufferCreateInfo create{};create.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;create.size=bytes;create.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;create.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
         if(vkCreateBuffer(device,&create,nullptr,&b.buffer)!=VK_SUCCESS)return false;
         VkMemoryRequirements requirements;vkGetBufferMemoryRequirements(device,b.buffer,&requirements);
-        int type=-1;for(uint32_t i=0;i<memoryTypes.memoryTypeCount;++i){auto flags=memoryTypes.memoryTypes[i].propertyFlags;
-            if((requirements.memoryTypeBits&(1u<<i)) && (flags&(VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))==(VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)){type=i;break;}}
+        if(requirements.size>allocationLimitBytes())return false;
+        int type=-1;
+        for(uint32_t i=0;i<memoryTypes.memoryTypeCount;++i){const auto flags=memoryTypes.memoryTypes[i].propertyFlags;
+            if((requirements.memoryTypeBits&(1u<<i)) && (flags&(VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))==(VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)){
+                if(type<0)type=int(i);
+                if(mappedSegments_ && sharedMemoryRequested() && (flags&VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)){type=int(i);break;}
+            }
+        }
         if(type<0)return false;
         VkMemoryAllocateInfo alloc{};alloc.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;alloc.allocationSize=requirements.size;alloc.memoryTypeIndex=type;
         if(vkAllocateMemory(device,&alloc,nullptr,&b.memory)!=VK_SUCCESS || vkBindBufferMemory(device,b.buffer,b.memory,0)!=VK_SUCCESS || vkMapMemory(device,b.memory,0,bytes,0,&b.mapped)!=VK_SUCCESS)return false;
-        std::memcpy(b.mapped,source,std::min(bytes,initialized_bytes));return true;
+        const size_t initialized=std::min(bytes,initialized_bytes);
+        if(initialized){if(!source)return false;std::memcpy(b.mapped,source,initialized);}
+        return true;
     }
 public:
+    size_t maxAllocationBytes() const override {return static_cast<size_t>(maxRange);}
+    bool supportsStagedSegments() const override {return !optimizer_ && mappedSegments_ && sharedMemoryRequested();}
     ~VulkanDevice() override {
         if(device){vkDeviceWaitIdle(device);cachedData.reset();cachedParams.reset();batchParams.clear();for(const auto& entry:specialized)vkDestroyPipeline(device,entry.second,nullptr);if(commandPool)vkDestroyCommandPool(device,commandPool,nullptr);if(descriptorPool)vkDestroyDescriptorPool(device,descriptorPool,nullptr);if(pipeline)vkDestroyPipeline(device,pipeline,nullptr);if(layout)vkDestroyPipelineLayout(device,layout,nullptr);if(descriptors)vkDestroyDescriptorSetLayout(device,descriptors,nullptr);vkDestroyDevice(device,nullptr);}if(instance)vkDestroyInstance(instance,nullptr);
     }
@@ -205,12 +259,18 @@ public:
         VkApplicationInfo app{};app.sType=VK_STRUCTURE_TYPE_APPLICATION_INFO;app.pApplicationName="Mimir native reference";app.apiVersion=VK_API_VERSION_1_0;
         VkInstanceCreateInfo info{};info.sType=VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;info.pApplicationInfo=&app;if(vkCreateInstance(&info,nullptr,&instance)!=VK_SUCCESS)return false;
         uint32_t n=0;if(vkEnumeratePhysicalDevices(instance,&n,nullptr)!=VK_SUCCESS || !n)return false;std::vector<VkPhysicalDevice> devices(n);if(vkEnumeratePhysicalDevices(instance,&n,devices.data())!=VK_SUCCESS)return false;
-        if(optimizer_) {
-            devices.erase(std::remove_if(devices.begin(),devices.end(),[](VkPhysicalDevice d){VkPhysicalDeviceProperties p;vkGetPhysicalDeviceProperties(d,&p);return p.deviceType==VK_PHYSICAL_DEVICE_TYPE_CPU;}),devices.end());
-            if(devices.empty())return false;
-        }
-        if(index<0 || static_cast<size_t>(index)>=devices.size()){if(optimizer_)return false;index=0;}
-        physical=devices[index];VkPhysicalDeviceProperties properties;vkGetPhysicalDeviceProperties(physical,&properties);if(std::getenv("MIMIR_ACCEL_VERBOSE"))std::cerr<<"[VULKAN reference] device="<<properties.deviceName<<" type="<<properties.deviceType<<'\n';maxRange=properties.limits.maxStorageBufferRange;maxGroups=properties.limits.maxComputeWorkGroupCount[0];maxGroupsY=properties.limits.maxComputeWorkGroupCount[1];vkGetPhysicalDeviceMemoryProperties(physical,&memoryTypes);
+        std::vector<DeviceCandidate> candidates;
+        for(auto candidate:devices){VkPhysicalDeviceProperties p{};vkGetPhysicalDeviceProperties(candidate,&p);
+            uint32_t count=0;vkGetPhysicalDeviceQueueFamilyProperties(candidate,&count,nullptr);
+            std::vector<VkQueueFamilyProperties> families(count);vkGetPhysicalDeviceQueueFamilyProperties(candidate,&count,families.data());
+            const bool usable=std::any_of(families.begin(),families.end(),[](const auto& f){return f.queueCount && (f.queueFlags&VK_QUEUE_COMPUTE_BIT);});
+            candidates.push_back({p.deviceType==VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU || p.deviceType==VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU,usable});}
+        const auto selected=selectDevice(candidates,index,optimizer_);if(!selected)return false;
+        physical=devices[*selected];VkPhysicalDeviceProperties properties;vkGetPhysicalDeviceProperties(physical,&properties);if(std::getenv("MIMIR_ACCEL_VERBOSE"))std::cerr<<"[VULKAN reference] device="<<properties.deviceName<<" type="<<properties.deviceType<<'\n';maxRange=properties.limits.maxStorageBufferRange;maxGroups=properties.limits.maxComputeWorkGroupCount[0];maxGroupsY=properties.limits.maxComputeWorkGroupCount[1];vkGetPhysicalDeviceMemoryProperties(physical,&memoryTypes);
+        // Physical UMA devices and the coherent software validation device can
+        // assemble their staging segments directly into the mapped arena.
+        mappedSegments_=properties.deviceType==VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU || properties.deviceType==VK_PHYSICAL_DEVICE_TYPE_CPU;
+
         vkGetPhysicalDeviceQueueFamilyProperties(physical,&n,nullptr);std::vector<VkQueueFamilyProperties> families(n);vkGetPhysicalDeviceQueueFamilyProperties(physical,&n,families.data());uint32_t family=n;for(uint32_t i=0;i<n;++i)if(families[i].queueFlags&VK_QUEUE_COMPUTE_BIT){family=i;break;}if(family==n)return false;
         float priority=1;VkDeviceQueueCreateInfo qi{};qi.sType=VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;qi.queueFamilyIndex=family;qi.queueCount=1;qi.pQueuePriorities=&priority;VkDeviceCreateInfo di{};di.sType=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;di.queueCreateInfoCount=1;di.pQueueCreateInfos=&qi;if(vkCreateDevice(physical,&di,nullptr,&device)!=VK_SUCCESS)return false;vkGetDeviceQueue(device,family,0,&queue);
         VkDescriptorSetLayoutBinding bindings[2]{};for(int i=0;i<2;++i){bindings[i].binding=i;bindings[i].descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;bindings[i].descriptorCount=1;bindings[i].stageFlags=VK_SHADER_STAGE_COMPUTE_BIT;}
@@ -241,6 +301,10 @@ public:
         return pipeline;
     }
     bool run(std::vector<float>& memory,const std::vector<int>& arguments) override {
+        const size_t limit=allocationLimitBytes();
+        if(memory.size()>limit/sizeof(float))
+            return !optimizer_ && runStreamedTensor(*this,memory,arguments,limit);
+        if(arguments.size()>limit/sizeof(int))return false;
         VkPipeline pipeline=selectPipeline(arguments);if(!pipeline)return false;
         const uint64_t groups=(std::max(size_t(1),parallelInvocationCount(arguments))+255)/256;
         const uint64_t groupsY=(groups+maxGroups-1)/maxGroups;
@@ -277,17 +341,73 @@ public:
         return ok;
     }
     bool runBatch(std::vector<float>& memory,const std::vector<std::vector<int>>& commands,const std::vector<MemoryRange>& downloads={}) override {
+        const size_t limit=allocationLimitBytes();
+        if(memory.size()>limit/sizeof(float)) {
+            if(optimizer_)return false;
+            for(const auto& range:downloads)if(range.offset>memory.size() || range.count>memory.size()-range.offset)return false;
+            for(const auto& args:commands)if(!run(memory,args))return false;
+            return true;
+        }
+        for(const auto& args:commands)if(args.size()>limit/sizeof(int))return false;
         if(optimizer_)return Device::runBatch(memory,commands,downloads);
         if(commands.empty())return true;
-        const size_t count=commands.size(),bytes=memory.size()*sizeof(float);
+        for(const auto& range:downloads)if(range.offset>memory.size() || range.count>memory.size()-range.offset)return false;
+        return mappedBatch(memory.size(),commands,downloads,
+            [&](float* mapped){std::memcpy(mapped,memory.data(),memory.size()*sizeof(float));},
+            [&](const MemoryRange& range,const float* mapped){std::memcpy(memory.data()+range.offset,mapped+range.offset,range.count*sizeof(float));});
+    }
+    bool runStagedSegments(size_t elements,const std::vector<MemorySegment>& segments,
+            const std::vector<std::vector<int>>& commands,const std::vector<MemoryRange>& downloads={},bool download_all_when_empty=true) override {
+        if(!supportsStagedSegments() || elements>allocationLimitBytes()/sizeof(float))
+            return Device::runStagedSegments(elements,segments,commands,downloads,download_all_when_empty);
+        std::vector<DownloadSlice> plan;std::vector<MemorySegment> ordered;
+        if(!segmentPlan(elements,segments,downloads,plan,&ordered))return false;
+        if(downloads.empty() && !download_all_when_empty)plan.clear();
+        if(commands.empty())return true;
+        if(!elements)return false;
+        std::vector<MemoryRange> ranges;ranges.reserve(plan.size());
+        for(const auto& piece:plan)ranges.push_back({piece.offset,piece.count});
+        // No ranges means no host output. The shared helper's empty-list
+        // convention is a full download, so provide a zero-length sentinel.
+        if(ranges.empty())ranges.push_back({0,0});
+        size_t next=0;
+        const bool ok=mappedBatch(elements,commands,ranges,
+            [&](float* mapped){
+                size_t cursor=0;
+                for(const auto& segment:ordered)if(segment.count){
+                    std::fill(mapped+cursor,mapped+segment.offset,0.f);
+                    std::memcpy(mapped+segment.offset,segment.host,segment.count*sizeof(float));
+                    cursor=segment.offset+segment.count;
+                }
+                std::fill(mapped+cursor,mapped+elements,0.f);
+            },
+            [&](const MemoryRange&,const float* mapped){
+                if(next<plan.size()){const auto& piece=plan[next++];std::memcpy(piece.host,mapped+piece.offset,piece.count*sizeof(float));}
+            });
+        if(ok){
+            size_t saved=0;for(const auto& segment:segments)saved+=segment.count*sizeof(float);
+            for(const auto& piece:plan)saved+=piece.count*sizeof(float);
+            ++batch_statistics_.staged_segment_batches;
+            batch_statistics_.host_arena_bytes_avoided+=elements*sizeof(float);
+            batch_statistics_.host_copy_bytes_avoided+=saved;
+        }
+        return ok;
+    }
+    template<class Upload,class Download>
+    bool mappedBatch(size_t elements,const std::vector<std::vector<int>>& commands,
+            const std::vector<MemoryRange>& downloads,const Upload& upload,const Download& download) {
+        if(!elements || commands.empty())return false;
+        for(const auto& args:commands)if(args.size()<3 || args.size()>allocationLimitBytes()/sizeof(int))return false;
+        for(const auto& range:downloads)if(range.offset>elements || range.count>elements-range.offset)return false;
+        const size_t count=commands.size(),bytes=elements*sizeof(float);
         std::vector<VkPipeline> pipelines;std::vector<std::pair<uint32_t,uint32_t>> grids;
         for(const auto& args:commands){auto pipeline=selectPipeline(args);if(!pipeline)return false;pipelines.push_back(pipeline);
             const uint64_t groups=(std::max(size_t(1),parallelInvocationCount(args))+255)/256,gy=(groups+maxGroups-1)/maxGroups;
             if(gy>maxGroupsY)return false;
             grids.push_back({uint32_t((groups+gy-1)/gy),uint32_t(gy)});
         }
-        if(dataCapacity<bytes){auto replacement=std::make_unique<Buffer>();if(!createBuffer(*replacement,bytes,memory.data()))return false;cachedData=std::move(replacement);dataCapacity=bytes;}
-        else std::memcpy(cachedData->mapped,memory.data(),bytes);
+        if(dataCapacity<bytes){auto replacement=std::make_unique<Buffer>();if(!createBuffer(*replacement,bytes,nullptr,0))return false;cachedData=std::move(replacement);dataCapacity=bytes;}
+        upload(static_cast<float*>(cachedData->mapped));
         if(batchParams.size()<count){batchParams.resize(count);batchParamCapacity.resize(count,0);}
         for(size_t i=0;i<count;++i){const size_t size=commands[i].size()*sizeof(int);
             if(batchParamCapacity[i]<size){auto replacement=std::make_unique<Buffer>();if(!createBuffer(*replacement,size,commands[i].data()))return false;batchParams[i]=std::move(replacement);batchParamCapacity[i]=size;}
@@ -316,10 +436,10 @@ public:
         VkSubmitInfo submit{};submit.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO;submit.commandBufferCount=1;submit.pCommandBuffers=&cachedCommand;
         if(vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE)!=VK_SUCCESS || vkQueueWaitIdle(queue)!=VK_SUCCESS)return false;
         size_t read_bytes=0;
-        const std::vector<MemoryRange> full{{0,memory.size()}};
+        const std::vector<MemoryRange> full{{0,elements}};
         for(const auto& range:downloads.empty()?full:downloads){
-            if(range.offset>memory.size() || range.count>memory.size()-range.offset)return false;
-            std::memcpy(memory.data()+range.offset,static_cast<const float*>(cachedData->mapped)+range.offset,range.count*sizeof(float));
+            if(range.offset>elements || range.count>elements-range.offset)return false;
+            download(range,static_cast<const float*>(cachedData->mapped));
             read_bytes+=range.count*sizeof(float);
         }
         ++batch_statistics_.submissions;batch_statistics_.kernels+=count;batch_statistics_.uploaded_bytes+=bytes;batch_statistics_.downloaded_bytes+=read_bytes;return true;

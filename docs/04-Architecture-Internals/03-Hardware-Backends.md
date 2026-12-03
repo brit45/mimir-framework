@@ -12,11 +12,11 @@ Comprendre le fonctionnement interne exact des composants runtime.
 
 - [Diagrammes d'explication](#diagrammes-dexplication)
 - [Architecture générale](#architecture-générale)
-- [RuntimeConfig — configuration commune](#runtimeconfig-configuration-commune)
+- [RuntimeConfig — configuration commune](#runtimeconfig--configuration-commune)
 - [Backend CUDA (cuBLAS)](#backend-cuda-cublas)
 - [Backend ROCm (rocBLAS)](#backend-rocm-rocblas)
 - [Backend CPU](#backend-cpu)
-- [Backends Vulkan / OpenCL](#backends-vulkan-opencl)
+- [Backends Vulkan / OpenCL](#backends-vulkan--opencl)
 - [TPU et services FPGA](#tpu-et-services-fpga)
 - [Voir aussi](#voir-aussi)
 - [Étapes suivantes](#étapes-suivantes)
@@ -371,7 +371,13 @@ sur TPU. Le routeur accepte ce runtime entre OpenCL et CPU lorsqu'il lui est fou
 Les sources `FpgaRuntime.cpp`, `FpgaSession.cpp` et `FpgaIo.cpp` sont incluses
 dans `MIMIR_SOURCES`. Le service FPGA détecte la carte et négocie son firmware
 pour le buffering de dataset, les conversions F32/F16/BF16 et le contrôle
-d'intégrité des checkpoints. `MIMIR_DISABLE_FPGA=1` le désactive.
+d'intégrité des checkpoints. Une action Lua `Mimir.FPGA.set_rgb_led` peut aussi
+piloter la LED RGB intégrée si `MIMIR_FPGA_ALLOW_RGB_LED=1` est explicitement
+défini; elle est bornée à cinq secondes. Aucun GPIO non cartographié n'est
+exposé. Les broches logiques P2–P6 disposent d'une API numérique dédiée,
+désactivée par défaut par `MIMIR_FPGA_ALLOW_GPIO`; elles reviennent en haute
+impédance après un bail matériel maximal de cinq secondes. `MIMIR_DISABLE_FPGA=1`
+désactive la session.
 `FpgaRuntime::forwardLayer`, `linearForward` et les votes de types retournent
 `false` : il ne constitue pas une route de calcul neuronal dans le routeur.
 La détection ou le handshake ne démontre donc pas une accélération de layers.

@@ -30,6 +30,19 @@ struct PixelLossOptions {
 float sigmoid_scalar(float x);
 
 std::string canonical_pixel_loss_name(std::string name);
+// Shared reconstruction selection names. Categorical CE is a token/logit
+// operation and is intentionally separate from elementwise pixel losses.
+std::string canonical_reconstruction_loss_name(std::string name);
+bool is_cross_entropy_loss(const std::string& name);
+
+// Position-major raw logits [seq_len, vocab_size], followed optionally by a
+// packed model tail. One integer target per position; padding is ignored.
+// Returns mean CE and gradients for the logits prefix only. An all-PAD batch
+// returns zero loss/gradients. Invalid dimensions or non-PAD IDs are rejected.
+LossWithGrad text_cross_entropy(
+    const float* logits, size_t logits_size, const std::vector<int>& target_ids,
+    int seq_len, int vocab_size, int padding_id
+);
 
 LossWithGrad pixel_loss_and_grad(
     const float* pred,

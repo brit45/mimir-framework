@@ -1,8 +1,9 @@
 # Documentation Mímir 3.x
 
 Mímir est un framework C++ de construction, d'entraînement et d'exécution de
-modèles, pilotable depuis Lua. Sa documentation est progressive : elle permet
-de lancer un premier modèle rapidement, puis d'approfondir le moteur, les
+modèles, pilotable depuis Lua et les bridges natifs. JavaScript permet aussi
+de composer des architectures dans le script. La documentation permet
+de lancer un premier modèle, puis d’approfondir le moteur, les
 runtimes et les extensions sans changer de conventions en cours de route.
 
 > **Note**
@@ -18,10 +19,11 @@ runtimes et les extensions sans changer de conventions en cours de route.
 - [Concepts d'architecture](#concepts-darchitecture)
 - [Les bases](#les-bases)
 - [Modèles](#modèles)
-- [Référence de l'API Lua](#référence-de-lapi-lua)
+- [API et bridges](#api-et-bridges)
 - [Runtimes et matériel](#runtimes-et-matériel)
 - [Aller plus loin](#aller-plus-loin)
 - [Développement et extension](#développement-et-extension)
+- [Doctypes C/C++](#doctypes-cc)
 - [Tutoriels](#tutoriels)
 - [Conventions essentielles](#conventions-essentielles)
 - [Étapes suivantes](#étapes-suivantes)
@@ -38,13 +40,14 @@ Si vous découvrez Mímir, suivez ces pages dans l'ordre :
 
 Pour choisir un parcours adapté à votre expérience, consultez les
 [parcours d'apprentissage](01-Getting-Started/06-Learning-Paths.md).
+Pour construire l’architecture dans votre script, commencez par
+[le tutoriel JavaScript : modules, gradients et export MPK](08-Tuto/18-Tuto-Architecture-JavaScript.md).
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
   -DMIMIR_VIZ_BACKEND=NONE -DENABLE_VULKAN=OFF -DENABLE_OPENCL=OFF
 cmake --build build --parallel 2
-MIMIR_EXECUTABLE="$PWD/build/bin/mimir" \
-  ./run_mimir.sh --lua scripts/examples/inspect_vae_conv.lua
+./run_mimir.sh --lua scripts/examples/inspect_vae_conv.lua
 ```
 
 ## Prologue
@@ -60,6 +63,7 @@ MIMIR_EXECUTABLE="$PWD/build/bin/mimir" \
 - [Démarrage rapide](01-Getting-Started/00-GET-STARTED.md)
 - [Première exécution](01-Getting-Started/01-Quick-Start.md)
 - [Installation et compilation](01-Getting-Started/02-Installation.md)
+- [Bibliothèque C++ et intégration CMake](01-Getting-Started/07-Library.md)
 - [Interface en ligne de commande](01-Getting-Started/03-CLI.md)
 - [Organisation du projet](01-Getting-Started/04-Repo-Layout.md)
 - [Valider l'installation](01-Getting-Started/05-Smoketest.md)
@@ -73,6 +77,7 @@ MIMIR_EXECUTABLE="$PWD/build/bin/mimir" \
 - [Registre et builders](04-Architecture-Internals/19-Models-Registry-And-Builders.md)
 - [Planification de l'exécution](04-Architecture-Internals/22-Planning.md)
 - [Autograd et gradients](04-Architecture-Internals/13-Autograd-Gradients.md)
+- [Formules des layers et audit des runtimes](04-Architecture-Internals/23-Layer-Formula-Audit.md)
 - [Schémas : contexte, sources et régénération](graphs/README.md)
 
 ## Les bases
@@ -83,6 +88,7 @@ MIMIR_EXECUTABLE="$PWD/build/bin/mimir" \
 - [Entraînement](02-User-Guide/04-Training.md)
 - [Inférence](02-User-Guide/05-Inference.md)
 - [Scripting Lua](02-User-Guide/06-Lua-Scripting.md)
+- [Composer une architecture en JavaScript](08-Tuto/18-Tuto-Architecture-JavaScript.md)
 - [Tokenizer et encodeur](02-User-Guide/07-Tokenizer-Encoder.md)
 - [Configuration pilotée par fichier](02-User-Guide/08-Config-Driven-Scripting.md)
 - [Checkpoints](02-User-Guide/08-Checkpoints.md)
@@ -95,13 +101,15 @@ MIMIR_EXECUTABLE="$PWD/build/bin/mimir" \
 ## Modèles
 
 - [Registre des architectures](03-API-Reference/11-Architectures.md)
-- [VAE texte](02-User-Guide/11-VAEText.md)
+- [VAE texte : fenêtres, cache, reprise et logits](02-User-Guide/11-VAEText.md)
 - [Encodeur T5 pour Lumen](02-User-Guide/16-T5.md)
 - [Transformer et GPT](02-User-Guide/12-Transformer-GPT.md)
 - [Modèles de diffusion](02-User-Guide/13-Diffusion.md)
 - [VAE convolutionnel](02-User-Guide/14-VAEConv.md)
 
-## Référence de l'API Lua
+<a id="référence-de-lapi-lua"></a>
+
+## API et bridges
 
 - [Vue d'ensemble](03-API-Reference/00-API-Overview.md)
 - [Contrat du système de scripting](03-API-Reference/00-Scripting-Contract.md)
@@ -116,10 +124,12 @@ MIMIR_EXECUTABLE="$PWD/build/bin/mimir" \
 - [Mémoire](03-API-Reference/14-Memory.md)
 - [Visualisation et monitoring](03-API-Reference/15-Viz-Htop.md)
 - [Interfaces Viz : SFML, Qt, GTK, Web](02-User-Guide/17-Viz-Backends.md)
-- [Sérialisation](03-API-Reference/02-Serialization.md)
+- [Sérialisation : formats et cycle de sauvegarde](03-API-Reference/02-Serialization.md)
+- [Sérialisation : options, ONNX et imports externes](03-API-Reference/16-Serialization.md)
 - [Variables d'environnement](03-API-Reference/22-Environment-Variables.md)
 - [Bridge JavaScript](03-API-Reference/21-JavaScript-API.md)
 - [Bridge Rust](03-API-Reference/23-Rust-API.md)
+- [Bridge C#](03-API-Reference/24-CSharp-API.md)
 - [Helpers IDE centralisés](../ide/README.md)
 - [Correspondance Lua vers C++](03-API-Reference/20-Lua-API-Cpp-Mapping.md)
 
@@ -175,6 +185,19 @@ complètent la couverture ; ils ne garantissent pas une amélioration de vitesse
 - [Ajouter une entrée de scripting](06-Contributing/04-Tutorial-Add-Python-Scripting-Entry.md)
 - [Préparer une publication GitHub](06-Contributing/05-Publishing-GitHub.md)
 
+## Doctypes C/C++
+
+La section [Doctypes C/C++ : prototypes et contrats du moteur](09-Doctypes/00-INDEX.md)
+explique comment lire les déclarations, les paramètres, les retours et la durée
+de vie des objets qui composent le moteur.
+
+- [Lire les prototypes et suivre les types](09-Doctypes/00-INDEX.md)
+- [Rechercher une classe par son nom](09-Doctypes/catalogue/classes.md)
+- [Périmètre et catalogue par fichier](09-Doctypes/catalogue/index.md)
+- [Modèles, couches et tenseurs](09-Doctypes/01-Model-Layer-Tensor.md)
+- [Runtimes et planification](09-Doctypes/02-Runtimes-Planning.md)
+- [Scripting et sérialisation](09-Doctypes/03-Scripting-Serialization.md)
+
 ## Tutoriels
 
 - [Tous les tutoriels : cinq niveaux et couverture par aspect](08-Tuto/00-INDEX.md)
@@ -195,12 +218,15 @@ complètent la couverture ; ils ne garantissent pas une amélioration de vitesse
 - [Mémoire, performances et runtimes](08-Tuto/15-Tuto-Memoire-Performances-Runtimes.md)
 - [Compilation, portabilité, AMP et DDP](08-Tuto/16-Tuto-Compilation-Portabilite-AMP-DDP.md)
 - [Scripting, exports, tests et contribution](08-Tuto/17-Tuto-Scripting-Exports-Tests-Contribution.md)
+- [Architecture JavaScript : composition, apprentissage et export MPK](08-Tuto/18-Tuto-Architecture-JavaScript.md)
 
 ## Conventions essentielles
 
 Les architectures DL sont écrites en C/C++ dans une classe dérivée de `Model`.
-Lua et JSON pilotent le modèle ; ils ne définissent pas son graphe. MPK est
-l’alternative expérimentale, encore partielle pour la production. Le
+Les prototypes JavaScript utilisent aussi `nn.Module` ou `nn.Sequential` pour
+décrire un graphe validé et exécuté par le moteur natif. Lua et JSON pilotent
+les architectures du registre. MPK conserve l’architecture sans ses poids,
+avec une prise en charge partielle des graphes. Le
 [contrat des architectures](07-Devs/08-Architecture-Contract.md) est commun à
 tous les niveaux des tutoriels.
 

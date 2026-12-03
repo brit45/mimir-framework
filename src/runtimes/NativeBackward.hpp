@@ -123,7 +123,7 @@ bool execute(Engine& engine, const std::vector<const std::vector<float>*>& input
     if (!finite(dw) || !finite(db)) return false;
     // Commit once, after every device operation succeeds. A failed device can
     // be retried on another backend without double-accumulating parameters.
-    if((!dw.empty() || !db.empty()) && !RuntimeGradientCommit::parameters(layer,dw,db))return false;
+    if((!dw.empty() || !db.empty()) && !RuntimeGradientCommit::parameters(layer,dw,db,false,dw.size()))return false;
     grad_inputs=std::move(result);
     return true;
 }

@@ -23,7 +23,6 @@ void avgpool2x2_hwc(const std::vector<float>&,int,int,int,std::vector<float>&,in
 void avgpool2x2_back_hwc(const std::vector<float>&,int,int,int,std::vector<float>&);
 LossWithGrad spectral_dct_l1_hwc(const std::vector<float>&,const std::vector<float>&,int,int,int);
 }
-LossWithGrad text_cross_entropy(const float*,size_t,const std::vector<int>&,int,int,int);
 bool valid(const Request&);
 bool deviceSizeFits(const Request&);
 bool host(const Request&,LossWithGrad&);

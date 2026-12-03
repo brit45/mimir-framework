@@ -3,6 +3,7 @@
 #include "LayerMetadata.hpp"
 #include "../Model.hpp"
 #include "CheckpointState.hpp"
+#include "CheckpointLoadTransaction.hpp"
 #include "../Tokenizer.hpp"
 #include "../Encoder.hpp"
 #include "HardwareOpt.hpp"
@@ -11,6 +12,9 @@
 #include <algorithm>
 #include <iomanip>
 #include <iostream>
+#include <random>
+#include <limits>
+#include <unordered_set>
 
 namespace Mimir {
 namespace Serialization {
@@ -22,6 +26,16 @@ RawCheckpointReader::~RawCheckpointReader() {
 }
 
 bool RawCheckpointReader::load(
+    Model& model,const std::string& path,const LoadOptions& options,std::string* error
+) {
+    try {
+        CheckpointLoadTransaction transaction(model,options);
+        if(load_unchecked(model,path,options,error)){transaction.commit();return true;}
+        transaction.rollback(error);return false;
+    }catch(const std::exception& failure){if(error)*error=std::string("Raw checkpoint load error: ")+failure.what();return false;}
+}
+
+bool RawCheckpointReader::load_unchecked(
     Model& model,
     const std::string& path,
     const LoadOptions& requested_options,
@@ -109,6 +123,11 @@ bool RawCheckpointReader::load(
             if (input) {
                 json metadata; input >> metadata;
                 validate_optimizer_state(model, *model.getSerializedOptimizer(), metadata);
+                if (model.modelConfig.value("dataset_append_only_vocab", false)) {
+                    Optimizer expanded = *model.getSerializedOptimizer();
+                    model.restoreOptimizerState(expanded);
+                    model.setSerializedOptimizer(std::move(expanded));
+                }
             }
         }
         return true;
@@ -425,10 +444,19 @@ bool RawCheckpointReader::load_tensor_metadata(
         metadata_out.name = tensor_json.value("name", "");
         metadata_out.dtype = string_to_dtype(tensor_json.value("dtype", "F32"));
         metadata_out.shape = tensor_json.value("shape", std::vector<size_t>{});
-        metadata_out.byte_size = tensor_json.value("byte_size", 0);
+        if(!tensor_json.contains("byte_size") || !tensor_json["byte_size"].is_number_integer() ||
+           (tensor_json["byte_size"].is_number_integer() && !tensor_json["byte_size"].is_number_unsigned() && tensor_json["byte_size"].get<int64_t>()<0))
+            throw std::runtime_error("Invalid tensor byte_size");
+        metadata_out.byte_size = tensor_json.at("byte_size").get<size_t>();
         metadata_out.checksum = tensor_json.value("checksum", "");
         metadata_out.checksum_algo = tensor_json.value("checksum_algo", "sha256");
         metadata_out.data_file = tensor_json.value("data_file", "");
+
+        size_t elements=1;
+        for(const size_t dim:metadata_out.shape){if(dim && elements>std::numeric_limits<size_t>::max()/dim)throw std::runtime_error("Tensor shape overflow");elements*=dim;}
+        const size_t bytes=dtype_size(metadata_out.dtype);
+        if(!bytes || elements>std::numeric_limits<size_t>::max()/bytes || metadata_out.byte_size!=elements*bytes)
+            throw std::runtime_error("Tensor shape/dtype/byte_size mismatch: "+metadata_out.name);
         
         return true;
         
@@ -463,6 +491,7 @@ bool RawCheckpointReader::load_tensor_data(
             return false;
         }
         
+        if(fs::file_size(bin_path)!=metadata.byte_size){if(error)*error="Tensor file size mismatch: "+metadata.name;return false;}
         // Check size
         if (metadata.byte_size > dest_size) {
             if (error) {
@@ -505,12 +534,10 @@ bool RawCheckpointReader::verify_checksum(
     const std::string& algo
 ) {
     if (algo == "sha256") {
-        std::string input(static_cast<const char*>(data), size);
-        std::string computed = sha256(input);
+        std::string computed = sha256(data,size);
         return computed == expected_checksum;
     }
-    // Unknown algorithm - skip verification
-    return true;
+    return false; // Unknown algorithms cannot establish integrity.
 }
 
 bool RawCheckpointReader::apply_tensors_to_model(
@@ -523,7 +550,7 @@ bool RawCheckpointReader::apply_tensors_to_model(
     try {
         fs::path root_path(root);
         
-        if (!manifest.contains("tensor_index")) {
+        if (!manifest.contains("tensor_index") || !manifest["tensor_index"].is_array()) {
             if (error) {
                 *error = "Missing tensor_index in manifest";
             }
@@ -539,21 +566,24 @@ bool RawCheckpointReader::apply_tensors_to_model(
             layer_map[tensor_name] = i;
         }
         
+        std::unordered_set<std::string> loaded,entries;
         // Load each tensor
         for (const auto& t_entry : manifest["tensor_index"]) {
             std::string tensor_name = t_entry.value("name", "");
             std::string json_file = t_entry.value("json_file", "");
+            if(tensor_name.empty() || !entries.insert(tensor_name).second){if(error)*error="Empty or duplicate tensor entry: "+tensor_name;return false;}
             
             fs::path json_path = root_path / json_file;
             
             // Load metadata
             TensorMetadata t_metadata;
             if (!load_tensor_metadata(json_path.string(), t_metadata, error)) {
-                if (options.strict_mode) {
+                if (options.strict_mode || fs::exists(json_path)) {
                     return false;
                 }
                 continue;
             }
+            if(t_metadata.name!=tensor_name){if(error)*error="Tensor metadata name mismatch: "+tensor_name;return false;}
             
             // Find corresponding layer
             auto it = layer_map.find(tensor_name);
@@ -838,6 +868,7 @@ bool RawCheckpointReader::apply_tensors_to_model(
             
             // Load tensor into layer weight block
             size_t layer_idx = it->second;
+            loaded.insert(tensor_name);
             auto& layer = const_cast<Layer&>(layers[layer_idx]);
             
             if (!layer.weight_block) {
@@ -855,6 +886,23 @@ bool RawCheckpointReader::apply_tensors_to_model(
             
             // Verify size matches
             size_t actual_size = layer.weight_block->getSize();
+            const size_t previous_vocab = model.modelConfig.value("dataset_previous_vocab_size", size_t{0});
+            const size_t embedding_dim = model.modelConfig.value("d_model", size_t{0});
+            const bool append_embedding = model.modelConfig.value("type", std::string{}) == "causal_lm" &&
+                model.modelConfig.value("dataset_append_only_vocab", false) &&
+                layer.name == "causal_lm/token_embedding" && embedding_dim > 0 && previous_vocab > 0 &&
+                expected_size == previous_vocab * embedding_dim && actual_size > expected_size &&
+                actual_size % embedding_dim == 0;
+            if (append_embedding) {
+                // The tied output head uses these same rows. Read/check only the
+                // old prefix and initialize exclusively the appended rows.
+                auto* weights = layer.weight_block->getData();
+                if (!weights) throw std::runtime_error("Missing appended embedding storage");
+                std::mt19937 random(static_cast<uint32_t>(model.modelConfig.value("seed", 1337)));
+                std::normal_distribution<float> distribution(0.0f, 0.02f);
+                for (size_t i = expected_size; i < actual_size; ++i) weights[i] = distribution(random);
+                actual_size = expected_size;
+            }
             if (actual_size != expected_size) {
                 if (error) {
                     *error = "Size mismatch for " + tensor_name + ": expected " + 
@@ -988,6 +1036,16 @@ bool RawCheckpointReader::apply_tensors_to_model(
             }
         }
         
+        if(options.strict_mode)for(const auto& layer:layers){
+            if(!layer.weight_block || layer.weight_block->getSize()==0)continue;
+            const Layer* required=&layer;std::unordered_set<std::string> aliases;
+            while(!required->shared_weights_from.empty()){
+                if(!aliases.insert(required->name).second){if(error)*error="Cyclic shared checkpoint weights";return false;}
+                required=model.getLayerByName(required->shared_weights_from);
+                if(!required){if(error)*error="Unknown shared checkpoint weights: "+layer.name;return false;}
+            }
+            if(!loaded.count(required->name+"_weights")){if(error)*error="Missing tensor in strict mode: "+required->name+"_weights";return false;}
+        }
         return true;
         
     } catch (const std::exception& e) {

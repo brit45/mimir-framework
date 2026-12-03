@@ -20,6 +20,7 @@ local Args = dofile(ROOTWORK.."/scripts/modules/args.lua")
 local BaseTok = dofile(ROOTWORK.."/scripts/modules/base_tokenizer.lua")
 
 local opts = Args.parse(arg) or {}
+local TrainingDataset = dofile((ROOTWORK or ".").."/scripts/modules/training_dataset.lua")
 
 local function log_msg(s)
   local l = rawget(_G, "log")
@@ -115,7 +116,10 @@ if not (Mimir and Mimir.Tokenizer and Mimir.Dataset) then
   error("Ce script doit être lancé via le binaire mimir (Mimir.* indisponible)")
 end
 
-local dataset_root = opt_str("dataset-root", opt_str("dataset_root", "./dataset_2"))
+local dataset_selection = TrainingDataset.resolve(opts, {aliases={"dataset-root","dataset_root","corpus","context-dir"},
+  default="./dataset_2",config=type(CONF)=="table" and CONF.dataset or nil,
+  formats={"plain_utf8","annotated_images_v1"}})
+local dataset_root = dataset_selection.source
 local cache_path = opt_str("cache-path", opt_str("dataset-cache", opt_str("dataset_cache", "dataset_cache.json")))
 
 local base_tok_path = opt_str("base-tokenizer", opt_str("base_tokenizer", BaseTok.default_path()))
@@ -123,7 +127,8 @@ local max_vocab = opt_int("max-vocab", opt_int("max_vocab", 50000))
 local seq_len = opt_int("seq-len", opt_int("seq_len", 64))
 
 local max_items = opt_int("max-items", opt_int("max_items", 0))
-local min_modalities = opt_int("min-modalities", opt_int("min_modalities", 2))
+local default_modalities = dataset_selection.format == "plain_utf8" and 1 or 2
+local min_modalities = opt_int("min-modalities", opt_int("min_modalities", default_modalities))
 
 local image_w = opt_int("image-w", opt_int("image_w", 0))
 local image_h = opt_int("image-h", opt_int("image_h", 0))
@@ -181,7 +186,7 @@ end
 -- 2) Dataset cache + load
 log_msg("\n[2/4] Dataset: cache + load")
 local cache_built_ok = false
-if type(Mimir.Database) == "table" and type(Mimir.Database.load) == "function" then
+if not dataset_selection.index and type(Mimir.Database) == "table" and type(Mimir.Database.load) == "function" then
   local loader = Mimir.Database.load(dataset_root, image_w, image_h, min_modalities)
   if build_cache and loader and type(loader.cache) == "function" then
     -- IMPORTANT: selon la build, `cache(a,b,c)` peut être interprété comme (dir, w, h)
@@ -223,8 +228,8 @@ local cache_exists = file_exists(cache_path)
 local use_cache = (use_cache_opt == true) and (cache_built_ok or cache_exists)
 
 local function dataset_load(use_cache_flag)
-  return Mimir.Dataset.load(
-    dataset_root,
+  return TrainingDataset.load(
+    dataset_selection,
     image_w,
     image_h,
     min_modalities,

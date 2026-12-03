@@ -1,9 +1,12 @@
 -- Fusions train/inference et calibration activées par défaut via le lanceur :
 --   ./run_mimir.sh --lua scripts/training/train_vae_conv.lua -- <options>
+-- Dataset index : --dataset-index /chemin/dataset.index.json --dataset-profile annotations
+-- Le dossier contenant dataset.index.json est également accepté ; entraînement sur train uniquement.
 -- Désactivation : MIMIR_PLANNER_FUSION=0 ./run_mimir.sh ...
 ---@diagnostic disable: undefined-global, undefined-field, inject-field
 local Args = dofile(ROOTWORK.."/scripts/modules/args.lua")
 local opts = Args.parse(arg) or {}
+local TrainingDataset = dofile((ROOTWORK or ".").."/scripts/modules/training_dataset.lua")
 local FS = dofile(ROOTWORK.."/scripts/modules/fs.lua")
 
 local Ckpt = dofile(ROOTWORK.."/scripts/modules/checkpoint_resume.lua")
@@ -169,7 +172,11 @@ local conf_model = (type(CONF) == "table" and type(CONF.model) == "table") and C
 local conf_training = (type(CONF) == "table" and type(CONF.training) == "table") and CONF.training or {}
 local conf_dataset = (type(CONF) == "table" and type(CONF.dataset) == "table") and CONF.dataset or {}
 
-local dataset_root = opt_str("dataset-root", conf_dataset.root or "./dataset_2")
+local dataset_selection = TrainingDataset.resolve(opts, {default="./dataset_2",config=conf_dataset,
+  formats={"annotated_images_v1"}})
+local dataset_root = dataset_selection.source
+local dataset_profile, dataset_split = dataset_selection.profile, dataset_selection.split
+local indexed_dataset, index_path = dataset_selection.index ~= nil, dataset_selection.index
 local arch = opt_str("arch", opt_str("model", opt_str("model-type", conf_model.architecture or "vae_conv")))
 if arch ~= "vae_conv" then
   error("Unknown --arch: " .. tostring(arch) .. " (expected: vae_conv)")
@@ -190,6 +197,16 @@ local seed = opt_int("seed", opt_int("init-seed", conf_training.seed or 4242))
 local resume_dir_hint = nil
 if RESUME and Ckpt and Ckpt.resolve_dir then
   resume_dir_hint = Ckpt.resolve_dir(out_dir)
+  if not resume_dir_hint and FS.is_dir(out_dir) then
+    local has_checkpoint = FS.file_exists(FS.join(out_dir, "manifest.json")) or
+      FS.file_exists(FS.join(out_dir, "model", "architecture.json")) or FS.is_dir(FS.join(out_dir, "final"))
+    for _, name in ipairs(FS.list_dir(out_dir)) do
+      if name:match("^epoch_%d+") or name:match("^step[_%-]%d+") then has_checkpoint = true; break end
+    end
+    assert(not has_checkpoint,
+      "Reprise VAEConv impossible : aucun checkpoint publié complet dans " .. out_dir ..
+      ". Les sauvegardes incomplètes ou transactionnelles ne seront pas utilisées.")
+  end
 end
 
 local resume_architecture = nil
@@ -632,22 +649,38 @@ end
 -- IMPORTANT: base tokenizer commun (si texte activé)
 local base_tok_path = opt_str("base-tokenizer", BaseTok.default_path())
 do
-  -- Tokenizer base: requis pour text-cond (natif ou fallback runtime), optionnel sinon.
-  local ok_bt, err_bt = BaseTok.load_base({
-    path = base_tok_path,
-    max_vocab = opt_int("max-vocab", cfg.vocab_size or 50000),
-    require = false,
-  })
-  assert(ok_bt == true, "Base tokenizer: " .. tostring(err_bt))
+  if cfg.text_cond and resume_dir_hint then
+    -- Embedding IDs belong to this checkpoint. A base/run tokenizer cannot
+    -- reconstruct their identity when an old incomplete export omitted it.
+    local checkpoint_tokenizer = FS.join(resume_dir_hint, "tokenizer", "tokenizer.json")
+    assert(FS.file_exists(checkpoint_tokenizer),
+      "Checkpoint VAEConv conditionné incomplet : tokenizer introuvable : " .. checkpoint_tokenizer ..
+      ". Reprenez un checkpoint complet ; aucun tokenizer externe ne sera substitué.")
+    local ok_tok, err_tok = Mimir.Tokenizer.load(checkpoint_tokenizer)
+    assert(ok_tok == true, "Tokenizer du checkpoint VAEConv : " .. tostring(err_tok))
+  else
+    -- A shared tokenizer is used only for a fresh graph. Its empty fallback
+    -- needs to learn captions unless an explicit frozen policy says otherwise.
+    local ok_bt, err_bt, loaded_base = BaseTok.load_base({
+      path = base_tok_path,
+      max_vocab = opt_int("max-vocab", cfg.vocab_size or 50000),
+      require = false,
+    })
+    assert(ok_bt == true, "Base tokenizer: " .. tostring(err_bt))
+    local frozen_default = cfg.tokenizer_frozen
+    if frozen_default == nil then frozen_default = loaded_base == true end
+    cfg.tokenizer_frozen = opt_bool("tokenizer-frozen", frozen_default)
+  end
+end
+if opts["semantic-label-study"] ~= nil then
+  cfg.semantic_label_study = opt_bool("semantic-label-study", false)
 end
 
 -- NOTE: text-cond est maintenant supporté nativement par le graphe vae_conv (optionnel).
--- Compat legacy: si un ancien checkpoint image-only est repris avec --text-cond true,
--- le runtime active automatiquement un fallback tokenizer+ConditioningEncoder,
--- sans casser la compatibilité de convergence.
+-- En reprise conditionnée, les identifiants texte et les assets actifs doivent
+-- provenir du checkpoint ; un tokenizer externe ne remplace pas un asset absent.
 if cfg.text_cond then
   log("ℹ️  vae_conv: --text-cond true active le chemin multi-modal (texte optionnel) pour l'alignement image↔texte.")
-  log("   En reprise d'un ancien graphe image-only, un fallback runtime tokenizer+encoder reste disponible.")
 end
 
 -- Si latent_h/w non fournis, on dérive (downsample x8 par défaut)
@@ -939,6 +972,9 @@ end
 
 log("VAEConv train config :")
 log(string.format("  - dataset_root=%s", dataset_root))
+if indexed_dataset then
+  log(string.format("  - dataset_index=%s profile=%s split=%s", index_path, dataset_profile, dataset_split))
+end
 log(string.format("  - out_dir(resume_from)=%s", out_dir))
 log(string.format("  - output_model(save_to)=%s", save_out_dir))
 log(string.format("  - epochs=%d", epochs))
@@ -975,13 +1011,13 @@ do
 end
 
 -- Dataset
-local ok_ds, n_or_err = Mimir.Dataset.load(dataset_root, cfg.image_w, cfg.image_h, cfg.text_cond and 2 or 1, true, 'dataset_cache.json', 10240, true)
+local ok_ds, n_or_err = TrainingDataset.load(dataset_selection, cfg.image_w, cfg.image_h, cfg.text_cond and 2 or 1, true, 'dataset_cache.json', 10240, true)
 assert_ok(ok_ds, n_or_err, "Dataset.load failed")
 if (tonumber(n_or_err) or 0) == 0 then
   local min_mod = cfg.text_cond and 2 or 1
   error(string.format(
     "Dataset vide: 0 item chargé depuis '%s' (min_modalities=%d).\n" ..
-    "  - Vérifiez que le dossier existe et contient des images.\n" ..
+    "  - Vérifiez le dossier ou les entrées du profil/split sélectionné dans dataset.index.json.\n" ..
     "  - Avec --text-cond true (min_modalities=2), chaque image doit avoir une annotation .json ou un fichier .txt " ..
     "avec le même stem dans le même répertoire.\n" ..
     "  - Structure attendue: dataset_root/<stem>.jpg + <stem>.json (ou <stem>.txt)",
@@ -1029,7 +1065,7 @@ end
 -- Sauvegarde debug JSON juste avant l'entraînement (snapshot du modèle + config).
 -- NOTE: format côté C++/Lua = "debug_json" (alias: "debug", "json").
 do
-  local starttrain_path = save_out_dir .. "/starttrain.json"
+  local starttrain_path = save_out_dir .. "/starttrain.debug.json"
   FS.mkdir_p(save_out_dir)
   local ok_dbg, err_dbg = Mimir.Serialization.save(starttrain_path, "debug_json", {
     save_tokenizer = true,
@@ -1060,7 +1096,7 @@ if ok_train == false and tostring(err_train) == "STOP_REQUESTED" then
   local ok_save_stop, err_save_stop = Mimir.Serialization.save(last_dir, "raw_folder", {
     save_optimizer = true,
     save_tokenizer = cfg.text_cond,
-    save_encoder = false,
+    save_encoder = true,
     include_checksums = true,
     include_git_info = true,
     include_gradients = true,
@@ -1073,7 +1109,7 @@ if ok_train == false and tostring(err_train) == "STOP_REQUESTED" then
 
   -- Snapshot debug JSON de fin d'entraînement (cas STOP).
   do
-    local endtrain_path = last_dir .. "/endtrain.json"
+    local endtrain_path = last_dir .. "/endtrain.debug.json"
     local ok_dbg_end, err_dbg_end = Mimir.Serialization.save(endtrain_path, "debug_json", {
       save_optimizer = true,
       save_tokenizer = true,
@@ -1115,10 +1151,10 @@ FS.mkdir_p(save_out_dir)
 
 -- Snapshot debug JSON de fin d'entraînement (run normal).
 do
-  local endtrain_path = save_out_dir .. "/endtrain.json"
+  local endtrain_path = save_out_dir .. "/endtrain.debug.json"
   local ok_dbg_end, err_dbg_end = Mimir.Serialization.save(endtrain_path, "debug_json", {
     save_optimizer = true,
-    save_tokenizer = false,
+    save_tokenizer = cfg.text_cond,
     save_encoder = true,
     include_checksums = true,
     include_git_info = true,
@@ -1136,8 +1172,8 @@ do
   local st_path = save_out_dir .. "/model.safetensors"
   local ok_st, err_st = Mimir.Serialization.save(st_path, "safetensors", {
     save_optimizer = false,
-    save_tokenizer = false,
-    save_encoder = false,
+    save_tokenizer = cfg.text_cond,
+    save_encoder = true,
     include_checksums = true,
     include_git_info = true,
     include_gradients = false,
@@ -1153,8 +1189,8 @@ end
 -- atomiquement, afin de conserver tous les autres artefacts de ce run.
 local ok_save, err_save = Mimir.Serialization.save(final_checkpoint_dir, "raw_folder", {
   save_optimizer = true,
-  save_tokenizer = false,
-  save_encoder = false,
+  save_tokenizer = cfg.text_cond,
+  save_encoder = true,
   include_checksums = true,
   include_git_info = true,
   include_gradients = true,

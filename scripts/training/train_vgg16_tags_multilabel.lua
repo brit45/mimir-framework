@@ -33,6 +33,7 @@
 
 local Args = dofile(ROOTWORK.."/scripts/modules/args.lua")
 local opts = Args.parse(arg) or {}
+local TrainingDataset = dofile((ROOTWORK or ".").."/scripts/modules/training_dataset.lua")
 local FS = dofile(ROOTWORK.."/scripts/modules/fs.lua")
 
 local Ckpt = dofile(ROOTWORK.."/scripts/modules/checkpoint_resume.lua")
@@ -133,7 +134,9 @@ if arch ~= "vgg16" and arch ~= "vgg19" then
   error("--arch doit être vgg16 ou vgg19")
 end
 
-local dataset_root = opt_str("dataset-root", "dataset_2")
+local dataset_selection = TrainingDataset.resolve(opts, {default="dataset_2",
+  config=type(CONF)=="table" and CONF.dataset or nil,formats={"annotated_images_v1"}})
+local dataset_root = dataset_selection.source
 local tags_vocab_path = opt_str("tags-vocab", opt_str("tags-vocabs", ""))
 local out_dir = opt_str("out-dir", "checkpoint/vgg16_tags")
 
@@ -179,7 +182,7 @@ FS.mkdir_p(out_dir)
 
 -- Load once: automatic vocabulary discovery uses the exact native label candidates,
 -- without loading image pixels or modifying the source dataset.
-local ok_ds, n_or_err = Mimir.Dataset.load(dataset_root, image_w, image_h, 1, true, 'dataset_cache.json', 10240, true)
+local ok_ds, n_or_err = TrainingDataset.load(dataset_selection, image_w, image_h, 1, true, 'dataset_cache.json', 10240, true)
 assert_ok(ok_ds, n_or_err, "Dataset.load failed")
 log("✓ Dataset chargé: " .. tostring(n_or_err))
 
@@ -237,7 +240,7 @@ if class_composition_path == "" then
   -- Prefer the report emitted beside --tags-vocab by build_tags_vocab.lua.
   local candidates = {
     default_class_composition_path(tags_vocab_path),
-    FS.join(dataset_root, "composition.json"),
+    FS.join(dataset_selection.root, "composition.json"),
   }
   for _, candidate in ipairs(candidates) do
     if file_exists(candidate) then

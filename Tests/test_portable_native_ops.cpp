@@ -9,10 +9,12 @@
 #include <string>
 #include "runtimes/cpu/RuntimeLayerDispatch.hpp"
 #include "runtimes/ConvolutionND.hpp"
+#include "sequence_formula_reference.hpp"
 #include <cmath>
 #include <chrono>
 #include <climits>
 #include <iostream>
+#include <functional>
 #include <limits>
 #include <stdexcept>
 
@@ -80,6 +82,168 @@ static void parity_inputs(AbstractRuntime& runtime, Layer& layer, const std::vec
 static void parity(AbstractRuntime& runtime,Layer& layer,const std::vector<float>& x){parity_inputs(runtime,layer,{&x});}
 static void stage(const char* name) {
     std::cerr << "GPU_NATIVE_STAGE " << name << std::endl;
+}
+using FormulaVector=std::vector<double>;
+using FormulaInputs=std::vector<FormulaVector>;
+using FormulaOracle=std::function<FormulaVector(const FormulaInputs&,const FormulaVector&)>;
+static FormulaVector formula_values(size_t n,double scale,double phase) {
+    FormulaVector v(n);for(size_t i=0;i<n;++i)v[i]=scale*std::sin(.71*i+phase);return v;
+}
+static void formula_close(double got,double expected,const std::string& label) {
+    if(!std::isfinite(got) || std::abs(got-expected)>4e-4*(1.+std::abs(expected))) {
+        std::cerr<<label<<" GPU="<<got<<" independent reference="<<expected<<'\n';
+        throw std::runtime_error("independent formula mismatch");
+    }
+}
+// Numerical derivatives come from scalar mathematical definitions, without
+// calling CPU dispatch or reusing the device's geometry/reconstruction helpers.
+static void formula_case(AbstractRuntime& runtime,Layer layer,FormulaInputs x,const FormulaOracle& oracle,bool training=true) {
+    const std::string name=type_name(layer.type_enum);
+    std::vector<std::vector<float>> inputs;inputs.reserve(x.size());
+    for(auto& v:x)inputs.emplace_back(v.begin(),v.end());
+    std::vector<const std::vector<float>*> in;for(auto& v:inputs)in.push_back(&v);
+    FormulaVector weights;if(layer.getWeightsSize())weights.assign(layer.getWeights(),layer.getWeights()+layer.getWeightsSize());
+    const auto expected=oracle(x,weights);
+    std::vector<std::vector<float>> output;
+    require(runtimeCapabilityIsNative(runtime.queryForwardOperationCapability(layer,in,training)),"formula forward must be native");
+    require(runtime.forwardLayer(in,output,layer,training),"formula forward execution");
+    require(output.size()==1 && output[0].size()==expected.size(),"formula forward shape");
+    for(size_t i=0;i<expected.size();++i)formula_close(output[0][i],expected[i],name+" forward");
+    auto dy=formula_values(expected.size(),.7,.3);std::vector<float> go(dy.begin(),dy.end());
+    std::vector<std::vector<float>> dx;
+    require(runtimeCapabilityIsNative(runtime.queryBackwardOperationCapability(layer,in,{&go},training)),"formula backward must be native");
+    require(runtime.backwardLayer(in,{&go},dx,layer,training),"formula backward execution");
+    require(dx.size()==x.size(),"formula gradient count");
+    auto loss=[&](){auto y=oracle(x,weights);double sum=0;for(size_t i=0;i<y.size();++i)sum+=y[i]*dy[i];return sum;};
+    auto derivative=[&](double& value){const double saved=value,eps=1e-5;value=saved+eps;double plus=loss();value=saved-eps;double minus=loss();value=saved;return (plus-minus)/(2*eps);};
+    for(size_t j=0;j<x.size();++j){require(dx[j].size()==x[j].size(),"formula input gradient shape");for(size_t i=0;i<x[j].size();++i)formula_close(dx[j][i],derivative(x[j][i]),name+" dx");}
+    require(layer.grad_weights.size()==weights.size(),"formula parameter gradient shape");
+    for(size_t i=0;i<weights.size();++i)formula_close(layer.grad_weights[i],derivative(weights[i]),name+" dw");
+    if(layer.type_enum==LayerType::RMSNorm)require(layer.grad_bias.empty(),"RMSNorm has no beta derivative");
+    if((layer.type_enum==LayerType::SelfAttention || layer.type_enum==LayerType::MultiHeadAttention || layer.type_enum==LayerType::CrossAttention) && !layer.grad_bias.empty()) {
+        require(layer.grad_bias.size()==size_t(layer.embed_dim),"attention output bias mirror shape");
+        for(size_t i=0;i<layer.grad_bias.size();++i)formula_close(layer.grad_bias[i],layer.grad_weights[weights.size()-layer.grad_bias.size()+i],"attention output bias mirror");
+    }
+    std::cout<<"GPU_INDEPENDENT_FORMULA_OK "<<name<<" training="<<training<<'\n';
+}
+struct FormulaAttentionGeometry {
+    int ed=4,ked=4,heads=2,q=3,k=3;bool cross=false,causal=false;
+    int qbias=-1,obias=-1;size_t mainParameters=64;
+};
+static void formula_checks(AbstractRuntime& runtime) {
+    stage("independent-formulas");
+    {
+        Layer layer;layer.type_enum=LayerType::MultiHeadAttention;layer.embed_dim=4;layer.seq_len=2;
+        layer.num_heads=layer.num_kv_heads=2;layer.rope_theta=10000.f;layer.weights.assign(64,.1f);
+        std::vector<float>x(8,.3f),dy(8,.2f);
+        require(!runtimeCapabilityIsNative(runtime.queryForwardOperationCapability(layer,{&x},false)),"rotary GQA forward must route to a supporting runtime");
+        require(!runtimeCapabilityIsNative(runtime.queryBackwardOperationCapability(layer,{&x},{&dy},false)),"rotary GQA backward must route to a supporting runtime");
+    }
+    {
+        Layer layer;layer.type_enum=LayerType::LogSoftmax;layer.shape={1,2};layer.axis=-1;
+        std::vector<float>x{0,0},dy{1,0};std::vector<std::vector<float>>dx;
+        require(runtime.backwardLayer({&x},{&dy},dx,layer,true),"LogSoftmax exact adjoint");
+        compare(dx.at(0),{.5f,-.5f});
+    }
+    {
+        Layer layer;layer.type_enum=LayerType::Divide;
+        std::vector<float>a{2e-8f,3e-8f,-4e-8f,4,4},b{0,-1e-10f,1e-10f,2,-2},dy(5,1.f);
+        std::vector<std::vector<float>>output,dx;
+        require(runtime.forwardLayer({&a,&b},output,layer,true),"Divide clamped forward");compare(output.at(0),{2,-3,-4,2,-2});
+        require(runtime.backwardLayer({&a,&b},{&dy},dx,layer,true),"Divide clamped adjoint");compare(dx.at(0),{1e8f,-1e8f,1e8f,.5f,-.5f});compare(dx.at(1),{0,0,0,-1,-1});
+    }
+    for(auto type:{LayerType::RNN,LayerType::GRU,LayerType::LSTM})for(bool bias:{false,true}) {
+        Layer layer;layer.type_enum=type;layer.seq_len=3;layer.in_features=2;layer.out_features=3;layer.use_bias=bias;
+        int gates=type==LayerType::RNN?1:(type==LayerType::GRU?3:4);
+        auto w=formula_values(gates*3*(2+3+(bias?2:0)),.38,.8);layer.weights.assign(w.begin(),w.end());
+        formula_case(runtime,layer,{formula_values(6,.6,.3)},[=](const FormulaInputs& x,const FormulaVector& weights){return FormulaReference::recurrent_reference(type,3,2,3,bias,x[0],weights);});
+    }
+    for(bool causal:{false,true})for(auto type:{LayerType::SelfAttention,LayerType::MultiHeadAttention,LayerType::CrossAttention})for(int blocks:{0,1,4}) {
+        if(type==LayerType::CrossAttention && blocks==4)continue;
+        Layer layer;layer.type_enum=type;layer.embed_dim=layer.in_features=4;layer.num_heads=2;layer.seq_len=3;layer.causal=causal;
+        layer.use_bias=false; // Forward detects packed bias blocks by their sizes.
+        FormulaAttentionGeometry g;g.cross=type==LayerType::CrossAttention;g.causal=causal;if(g.cross)g.q=2;
+        if(blocks==4)g.qbias=64;
+        if(blocks)g.obias=64+(blocks-1)*4;
+        auto w=formula_values(64+blocks*4,.3,.7);layer.weights.assign(w.begin(),w.end());
+        FormulaInputs x{formula_values(g.q*4,.6,.2)};if(g.cross)x.push_back(formula_values(g.k*4,.7,.5));
+        formula_case(runtime,layer,x,[=](const FormulaInputs& x,const FormulaVector& weights){return FormulaReference::attention_reference(g,x[0],g.cross?x[1]:x[0],weights);});
+    }
+    for(bool causal:{false,true})for(float key_scale:{-1e10f,-1e31f}) {
+        Layer layer;layer.type_enum=LayerType::SelfAttention;layer.embed_dim=layer.in_features=layer.num_heads=1;layer.seq_len=2;layer.causal=causal;layer.weights={1,key_scale,1,1};
+        FormulaAttentionGeometry g;g.ed=g.ked=g.heads=1;g.q=g.k=2;g.causal=causal;g.mainParameters=4;
+        formula_case(runtime,layer,{{1,2}},[=](const FormulaInputs& x,const FormulaVector& w){return FormulaReference::attention_reference(g,x[0],x[0],w);});
+    }
+    for(int hint:{0,1,2})for(int count:{0,2,6}) {
+        Layer layer;layer.type_enum=LayerType::RMSNorm;layer.affine=true;layer.use_bias=true;layer.eps=.03f;
+        if(hint==0)layer.embed_dim=3;else if(hint==1)layer.shape={2,3};else layer.target_shape={2,3};
+        auto w=formula_values(count,.4,.7);layer.weights.assign(w.begin(),w.end());
+        formula_case(runtime,layer,{{-2,1,3,.5,-1,2}},[=](const FormulaInputs& x,const FormulaVector& weights){
+            FormulaVector y(x[0].size());for(size_t row=0;row<y.size()/3;++row){double sum=0;for(int d=0;d<3;++d)sum+=x[0][row*3+d]*x[0][row*3+d];double inv=1./std::sqrt(sum/3+layer.eps);for(int d=0;d<3;++d)y[row*3+d]=x[0][row*3+d]*inv*(size_t(d)<weights.size()?weights[d]:1.);}return y;
+        });
+    }
+    for(auto type:{LayerType::BatchNorm1d,LayerType::BatchNorm2d})for(bool training:{false,true}) {
+        Layer layer;layer.type_enum=type;layer.in_channels=2;layer.input_height=1;layer.input_width=3;layer.affine=layer.use_bias=layer.track_running_stats=true;
+        layer.running_mean={.4f,-.7f};layer.running_var={.6f,1.3f};layer.eps=.03f;layer.weights={1.2f,-.8f,.4f,-.1f};
+        const int spatial=type==LayerType::BatchNorm2d?3:1;
+        formula_case(runtime,layer,{formula_values(4*spatial,.9,.3)},[=](const FormulaInputs& x,const FormulaVector& w){
+            FormulaVector y(x[0].size());for(int c=0;c<2;++c){double mean=layer.running_mean[c],variance=layer.running_var[c];if(training){mean=0;for(size_t i=0;i<y.size();++i)if((i/spatial)%2==size_t(c))mean+=x[0][i];mean/=y.size()/2;variance=0;for(size_t i=0;i<y.size();++i)if((i/spatial)%2==size_t(c))variance+=(x[0][i]-mean)*(x[0][i]-mean);variance/=y.size()/2;}double inv=1./std::sqrt(variance+layer.eps);for(size_t i=0;i<y.size();++i)if((i/spatial)%2==size_t(c))y[i]=(x[0][i]-mean)*inv*w[c]+w[2+c];}return y;
+        },training);
+    }
+    {
+        Layer layer;layer.type_enum=LayerType::MaxPool2d;layer.in_channels=1;layer.input_height=3;layer.input_width=5;layer.kernel_h=2;layer.kernel_w=3;layer.stride_h=1;layer.stride_w=2;layer.pad_h=layer.pad_w=0;
+        formula_case(runtime,layer,{formula_values(15,.9,.2)},[](const FormulaInputs& x,const FormulaVector&){FormulaVector y;for(int oy=0;oy<2;++oy)for(int ox=0;ox<2;++ox){double best=-1e30;for(int ky=0;ky<2;++ky)for(int kx=0;kx<3;++kx)best=std::max(best,x[0][(oy+ky)*5+ox*2+kx]);y.push_back(best);}return y;});
+    }
+    for(auto type:{LayerType::MaxPool1d,LayerType::AvgPool1d}) {
+        Layer layer;layer.type_enum=type;layer.in_channels=2;layer.kernel_size=2;layer.stride=2;layer.padding=1;
+        formula_case(runtime,layer,{formula_values(10,.9,.2)},[=](const FormulaInputs& x,const FormulaVector&){FormulaVector y;for(int c=0;c<2;++c)for(int t=0;t<3;++t){double value=type==LayerType::MaxPool1d?-1e30:0;int count=0;for(int k=0;k<2;++k){int i=2*t+k-1;if(i<0 || i>=5)continue;++count;value=type==LayerType::MaxPool1d?std::max(value,x[0][c*5+i]):value+x[0][c*5+i];}y.push_back(type==LayerType::MaxPool1d?value:value/count);}return y;});
+    }
+    for(auto type:{LayerType::Conv1d,LayerType::DepthwiseConv2d}) {
+        Layer layer;layer.type_enum=type;layer.in_channels=layer.out_channels=2;layer.input_height=3;layer.input_width=4;layer.kernel_size=2;layer.stride=2;layer.padding=1;layer.use_bias=true;
+        const bool one=type==LayerType::Conv1d;
+        auto weights=formula_values(10,.3,.7);layer.weights.assign(weights.begin(),weights.end());
+        formula_case(runtime,layer,{formula_values(one?10:24,.7,.2)},[=](const FormulaInputs& x,const FormulaVector& w){
+            FormulaVector y;for(int oc=0;oc<2;++oc)for(int oy=0;oy<(one?3:2);++oy)for(int ox=0;ox<(one?1:3);++ox){double sum=w[8+oc];for(int ic=0;ic<2;++ic){if(!one && ic!=oc)continue;for(int ky=0;ky<2;++ky)for(int kx=0;kx<(one?1:2);++kx){int iy=2*oy+ky-1,ix=one?0:2*ox+kx-1;if(iy<0 || iy>=(one?5:3) || ix<0 || ix>=(one?1:4))continue;int wi=one?(oc*2+ic)*2+ky:oc*4+ky*2+kx;sum+=x[0][(ic*(one?5:3)+iy)*(one?1:4)+ix]*w[wi];}}y.push_back(sum);}return y;
+        });
+    }
+    {
+        Layer layer;layer.type_enum=LayerType::Linear;layer.in_features=3;layer.out_features=2;layer.seq_len=2;layer.use_bias=true;
+        auto weights=formula_values(10,.3,.7);layer.weights.assign(weights.begin(),weights.end()); // 6 weights, 2 biases, 2 unused slots.
+        formula_case(runtime,layer,{formula_values(6,.7,.2)},[](const FormulaInputs& x,const FormulaVector& w){FormulaVector y;for(int t=0;t<2;++t)for(int o=0;o<2;++o){double sum=w[6+o];for(int i=0;i<3;++i)sum+=x[0][t*3+i]*w[o*3+i];y.push_back(sum);}return y;});
+    }
+    {
+        Layer layer;layer.type_enum=LayerType::LayerNorm;layer.in_features=3;layer.affine=layer.use_bias=true;layer.eps=.03f;
+        auto weights=formula_values(8,.3,.7);layer.weights.assign(weights.begin(),weights.end()); // gamma3, beta3, unused2.
+        formula_case(runtime,layer,{{-2,1,3,.5,-1,2}},[=](const FormulaInputs& x,const FormulaVector& w){FormulaVector y(6);for(int row=0;row<2;++row){double mean=0,var=0;for(int d=0;d<3;++d)mean+=x[0][row*3+d]/3.;for(int d=0;d<3;++d)var+=(x[0][row*3+d]-mean)*(x[0][row*3+d]-mean)/3.;for(int d=0;d<3;++d)y[row*3+d]=(x[0][row*3+d]-mean)/std::sqrt(var+layer.eps)*w[d]+w[3+d];}return y;});
+    }
+    for(auto type:{LayerType::GroupNorm,LayerType::InstanceNorm2d}) {
+        Layer layer;layer.type_enum=type;layer.in_channels=2;layer.input_height=1;layer.input_width=3;layer.num_groups=1;layer.affine=layer.use_bias=true;layer.eps=.03f;
+        auto weights=formula_values(6,.3,.7);layer.weights.assign(weights.begin(),weights.end()); // gamma2, beta2, unused2.
+        formula_case(runtime,layer,{{-2,1,3,.5,-1,2}},[=](const FormulaInputs& x,const FormulaVector& w){FormulaVector y(6);const int groups=type==LayerType::InstanceNorm2d?2:1,span=6/groups;for(int g=0;g<groups;++g){double mean=0,var=0;for(int i=0;i<span;++i)mean+=x[0][g*span+i]/span;for(int i=0;i<span;++i)var+=(x[0][g*span+i]-mean)*(x[0][g*span+i]-mean)/span;for(int i=0;i<span;++i){int index=g*span+i,c=index/3;y[index]=(x[0][index]-mean)/std::sqrt(var+layer.eps)*w[c]+w[2+c];}}return y;});
+    }
+    {
+        Layer layer;layer.type_enum=LayerType::Conv2d;layer.in_channels=1;layer.out_channels=2;layer.input_height=3;layer.input_width=4;layer.kernel_size=2;layer.use_bias=true;
+        auto weights=formula_values(12,.3,.7);layer.weights.assign(weights.begin(),weights.end()); // matrix8, bias2, unused2.
+        formula_case(runtime,layer,{formula_values(12,.7,.2)},[](const FormulaInputs& x,const FormulaVector& w){FormulaVector y;for(int oc=0;oc<2;++oc)for(int oy=0;oy<2;++oy)for(int ox=0;ox<3;++ox){double sum=w[8+oc];for(int ky=0;ky<2;++ky)for(int kx=0;kx<2;++kx)sum+=x[0][(oy+ky)*4+ox+kx]*w[oc*4+ky*2+kx];y.push_back(sum);}return y;});
+    }
+    {
+        Layer layer;layer.type_enum=LayerType::Conv1d;layer.in_channels=layer.out_channels=2;layer.kernel_size=2;layer.use_bias=true;layer.weights.assign(12,.3f);
+        std::vector<float>x(10,.3f),dy(8,.2f); // Exact native parameter size is 10; this layout routes to CPU.
+        require(!runtimeCapabilityIsNative(runtime.queryForwardOperationCapability(layer,{&x},true)),"extended convolution extra parameters must be declined explicitly");
+        require(!runtimeCapabilityIsNative(runtime.queryBackwardOperationCapability(layer,{&x},{&dy},true)),"extended convolution extra parameter backward must be declined explicitly");
+        layer.type_enum=LayerType::BatchNorm1d;layer.in_channels=2;layer.weights.assign(3,.3f);dy.resize(x.size());layer.affine=true;
+        require(!runtimeCapabilityIsNative(runtime.queryForwardOperationCapability(layer,{&x},true)),"partial BatchNorm beta block must be declined explicitly");
+        require(!runtimeCapabilityIsNative(runtime.queryBackwardOperationCapability(layer,{&x},{&dy},true)),"partial BatchNorm beta backward must be declined explicitly");
+    }
+    for(auto type:{LayerType::GroupNorm,LayerType::InstanceNorm2d,LayerType::BatchNorm1d,LayerType::BatchNorm2d,LayerType::LayerNorm,LayerType::RMSNorm}) {
+        Layer layer;layer.type_enum=type;layer.in_channels=2;layer.input_height=1;layer.input_width=3;layer.num_groups=1;layer.in_features=3;layer.affine=false;
+        std::vector<float>x(6,1.f);
+        for(float invalid:{-1.f,std::numeric_limits<float>::infinity(),std::numeric_limits<float>::quiet_NaN()}) {
+            layer.eps=invalid;require(!runtimeCapabilityIsNative(runtime.queryForwardOperationCapability(layer,{&x},true)),"nonfinite/negative norm epsilon must be rejected");
+            require(!runtimeCapabilityIsNative(runtime.queryBackwardOperationCapability(layer,{&x},{&x},true)),"nonfinite/negative norm epsilon backward must be rejected");
+        }
+    }
+    std::cout<<"GPU_INDEPENDENT_FORMULAS_COMPLETE\n";
 }
 static void final_checks(AbstractRuntime& runtime, RuntimeConfig cfg) {
     {
@@ -169,11 +333,13 @@ int main(int argc,char** argv) {
         require(forward==total && backward==cpu_backward,"GPU/CPU type coverage must match CPU");
         if(!runtime.initialize(cfg)) { std::cout<<"SKIP: "<<backend<<" device unavailable\n";return 77; }
         if(argc>2) {
-            require(std::string(argv[2])=="--final-checks", "expected --final-checks");
+            if(std::string(argv[2])=="--formula-checks") {formula_checks(runtime);finish(selected,backend);return 0;}
+            require(std::string(argv[2])=="--final-checks", "expected --final-checks or --formula-checks");
             final_checks(runtime,cfg);
             finish(selected,backend);
             return 0;
         }
+        formula_checks(runtime);
         for(auto type:{LayerType::Conv3d,LayerType::Conv4d}) {
             Layer l;l.type_enum=type;l.in_channels=4;l.out_channels=6;l.groups=2;
             const bool four=type==LayerType::Conv4d;
@@ -445,8 +611,7 @@ int main(int argc,char** argv) {
             for(int i=0;i<1026;++i)l.weights[i]=.3f+.01f*(i%11);
             std::vector<float>x(1539);for(int i=0;i<1539;++i)x[i]=std::sin(i*.3f);parity(runtime,l,x);
         }
-        // Forward RMSNorm dimension hints and missing affine weights are legal
-        // CPU configurations; backward keeps the CPU's established width rule.
+        // RMSNorm uses the same width hints and missing-gamma defaults in both passes.
         for(int hint=0;hint<4;++hint)for(bool affine:{false,true}){
             Layer l;l.type_enum=LayerType::RMSNorm;l.affine=affine;l.use_bias=true;l.eps=1e-5f;
             if(hint==0)l.embed_dim=3;
@@ -472,7 +637,7 @@ int main(int argc,char** argv) {
             require(runtime.forwardLayer({&x},gpu,l,true),"partial affine GPU execution");
             require(RuntimeLayerDispatch::cpu_forward_layer({&x},cpu,l,true),"partial affine CPU reference");
             compare(gpu.at(0),cpu.at(0));
-            require(!runtimeCapabilityIsNative(runtime.queryBackwardOperationCapability(l,{&x},{&x},true)),"unsafe partial affine backward rejected");
+            parity(runtime,l,x);
         }
         for(auto type:{LayerType::Embedding,LayerType::EmbeddingBag}){
             Layer l;l.type_enum=type;l.vocab_size=6;l.embed_dim=4;l.padding_idx=0;l.weights.resize(24);
@@ -500,7 +665,9 @@ int main(int argc,char** argv) {
         {Layer l;l.type_enum=LayerType::GEGLU;l.seq_len=3;l.out_features=513;std::vector<float>x(3078);for(int i=0;i<3078;++i)x[i]=std::sin(i*.3f)*4;parity(runtime,l,x);}
         {
             Layer l;l.type_enum=LayerType::MaxPool2d;l.in_channels=1;l.input_height=l.input_width=4;l.kernel_h=3;l.kernel_w=2;l.stride_h=l.stride_w=1;
-            std::vector<float>x(16),dy(4);require(!runtimeCapabilityIsNative(runtime.queryBackwardOperationCapability(l,{&x},{&dy},true)),"reject inconsistent CPU pooling geometry");
+            std::vector<float>x(16),dy(4);require(!runtimeCapabilityIsNative(runtime.queryBackwardOperationCapability(l,{&x},{&dy},true)),"reject wrong pooling gradient shape");
+            for(size_t i=0;i<x.size();++i)x[i]=std::sin(float(i)*.7f);
+            parity(runtime,l,x);
             l.type_enum=LayerType::Permute;l.shape={2,2,4};l.permute_dims={0,0,2};
             require(!runtimeCapabilityIsNative(runtime.queryForwardOperationCapability(l,{&x},true)),"reject duplicate permutation axes");
         }

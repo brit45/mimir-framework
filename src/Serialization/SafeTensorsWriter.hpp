@@ -4,6 +4,7 @@
 #include "../include/json.hpp"
 #include <unordered_map>
 #include <vector>
+#include <functional>
 
 class Model;
 class Tokenizer;
@@ -48,7 +49,8 @@ public:
         Model& model,
         const std::string& path,
         const SaveOptions& options,
-        std::string* error = nullptr
+        std::string* error = nullptr,
+        const std::function<void(const std::string&)>& before_publish = {}
     );
     
 private:
@@ -94,7 +96,8 @@ private:
         const std::string& path,
         const json& header,
         const std::vector<TensorData>& tensors,
-        std::string* error
+        std::string* error,
+        const std::function<void(const std::string&)>& before_publish
     );
     
     /**

@@ -12,9 +12,12 @@ BASE=r'''
 `timescale 1ns/1ps
 module testbench;
 reg clk=0,rx=1; wire tx;
+tri [97:0] gpio;
+reg gpio_external_value=1'bz;
+assign gpio[0]=gpio_external_value;
 always #5 clk=~clk;
-top #(.CLOCK_HZ(8000),.BAUD(1000),.REQUEST_TIMEOUT_CYCLES(1000))
- dut(.clk25(clk),.serial_rx(rx),.serial_tx(tx));
+top #(.CLOCK_HZ(8000),.BAUD(1000),.REQUEST_TIMEOUT_CYCLES(1000),.GPIO_LEASE_CLOCK_HZ(4000))
+ dut(.clk25(clk),.serial_rx(rx),.serial_tx(tx),.gpio(gpio));
 reg [7:0] received[0:65535];integer count=0,cursor=0,bit_index;
 reg [7:0] byte_value;
 always begin
@@ -95,7 +98,7 @@ with tempfile.TemporaryDirectory(prefix='mimir-rtl-io-') as tmp:
                    'for(i=0;i<4096;i=i+1) begin',
                    'if(dut.f32_to_f16(float_samples[i])!==half_encoded[i]) $fatal(1,"F16 encode %08x expected %04x got %04x",float_samples[i],half_encoded[i],dut.f32_to_f16(float_samples[i]));',
                    'if(dut.f32_to_bf16(float_samples[i])!==bf_encoded[i]) $fatal(1,"BF16 encode %08x",float_samples[i]);end']
-    send(b'MIMIR?\x01\n');expect(b'MIMIRFPG'+struct.pack('<BBIH',1,3,15,64))
+    send(b'MIMIR?\x01\n');expect(b'MIMIRFPG'+struct.pack('<BBIH',1,5,63,64))
     send(b'@BEG\x02');expect(b'CACK')
     stream=bytearray()
     for mode in (0,1,2,3,4,5):
@@ -117,7 +120,34 @@ with tempfile.TemporaryDirectory(prefix='mimir-rtl-io-') as tmp:
     send(b'@BUF\0'+struct.pack('<HI',3,0)+b'bad')
     expect(b'XRES\xff\0\0'+bytes(4))
     send(b'@END');expect(b'CRES\0'+bytes(12))
-    statements += ['$display("FPGA_IO_RTL_OK: 65536 F16 decodes, 4096 F16/BF16 encodes, UART copy/conversion, CRC controller");','$finish;']
+    send(b'RGB!'+bytes([1,1]));expect(b'LACK')
+    statements += ['if(!dut.led_user_active || dut.led_red!==1 || dut.led_green!==0 || dut.led_blue!==0) $fatal(1,"RGB red allowlisted output");']
+    send(b'RGB!'+bytes([8,1]));expect(b'LERR')
+    statements += ['if(!dut.led_user_active || dut.led_red!==1) $fatal(1,"invalid RGB color changed output");']
+    send(b'RGB!'+bytes([2,6]));expect(b'LERR')
+    statements += ['if(!dut.led_user_active || dut.led_red!==1) $fatal(1,"invalid RGB lease changed output");']
+    send(b'RGB!'+bytes([0,0]));expect(b'LACK')
+    statements += ['if(dut.led_user_active) $fatal(1,"RGB off command did not stop output");']
+    statements += ['gpio_external_value=1;']
+    send(b'GPR?'+bytes([0]));expect(b'GRSP\x01')
+    send(b'GPI!'+bytes([0,0,0,0]));expect(b'GACK')
+    statements += ['if(dut.gpio_output_enable[0] || gpio[0]!==1) $fatal(1,"GPIO input mode must be high impedance");']
+    send(b'GPR?'+bytes([98]));expect(b'GERR\xff')
+    statements += ['gpio_external_value=1\'bz;']
+    send(b'GPI!'+bytes([0,1,1,1]));expect(b'GACK')
+    statements += ['if(!dut.gpio_output_enable[0] || gpio[0]!==1) $fatal(1,"GPIO high output");']
+    send(b'GPI!'+bytes([98,1,1,1]));expect(b'GERR')
+    send(b'GPI!'+bytes([0,1,0,6]));expect(b'GERR')
+    statements += ['if(!dut.gpio_output_enable[0] || gpio[0]!==1) $fatal(1,"invalid GPIO request changed output");']
+    send(b'GPI!'+bytes([0,1,0,1]));expect(b'GACK')
+    statements += ['if(!dut.gpio_output_enable[0] || gpio[0]!==0) $fatal(1,"GPIO low output");',
+                   'repeat(4001) @(negedge clk);',
+                   'if(dut.gpio_output_enable[0] || gpio[0]!==1\'bz) $fatal(1,"GPIO output lease did not release pad");']
+    send(b'RGB!'+bytes([7,1]));expect(b'LACK')
+    statements += ['if(!dut.led_user_active || dut.led_red!==1 || dut.led_green!==1 || dut.led_blue!==1) $fatal(1,"RGB white output");',
+                   'repeat(8001) @(negedge clk);',
+                   'if(dut.led_user_active) $fatal(1,"RGB output lease did not expire");']
+    statements += ['$display("FPGA_IO_RTL_OK: conversions, CRC controller, RGB and GPIO allowlists and leases");','$finish;']
     bench=directory/'test.v';bench.write_text(BASE.replace('// INITIAL','\n'.join(statements)))
     executable=directory/'test.out'
     subprocess.run(['iverilog','-g2012','-s','testbench','-o',str(executable),str(ROOT/'fpga/icesugar-pro/mimir_runtime/top.v'),str(bench)],check=True)

@@ -1,6 +1,53 @@
 -- Explicit CLI documentation, shared renderer in help_cli.lua.
 local Help = dofile(ROOTWORK.."/scripts/modules/help_cli.lua")
 local specs = {
+  ["encode_sentencepiece_prompt"] = {
+    script_path = "scripts/tools/encode_sentencepiece_prompt.lua",
+    description = "Créer un JSON d'IDs depuis un prompt et le tokenizer SentencePiece original d'un Llama 2, sans charger le modèle.",
+    options = {
+      "--tokenizer-model <tokenizer.model>  Modèle SentencePiece d'origine obligatoire",
+      "--prompt <texte> / --prompt-file <fichier>  Texte brut à encoder (une seule option)",
+      "--out <nouveau fichier.json>  Liste des IDs, jamais écrasée",
+      "--python <exécutable>  Python avec sentencepiece installé (défaut : .venv/bin/python si présent, sinon python3)",
+      "--add-bos / --no-add-bos  Ajouter le BOS du tokenizer (défaut : oui, convention Llama 2)",
+      "--add-eos / --no-add-eos  Ajouter le EOS du tokenizer (défaut : non)",
+    },
+    examples = {
+      "./run_mimir.sh --lua scripts/tools/encode_sentencepiece_prompt.lua -- --tokenizer-model exports/llama/original-tokenizer.model --prompt 'Bonjour' --out prompt_ids.json",
+    },
+  },
+  ["imported_llama_forward"] = {
+    script_path = "scripts/inferences/imported_llama_forward.lua",
+    description = "Exécuter un Llama importé en natif avec les IDs de son tokenizer d'origine.",
+    options = {
+      "--architecture <fichier.mpk|fichier.mpk.bin>  Architecture importée obligatoire",
+      "--weights <fichier.safetensors>, --weight <fichier>  Poids natifs séparés obligatoires",
+      "--ids-json <fichier.json>  Liste des IDs du prompt, sans padding, obligatoire",
+      "--out <fichier.json>  Logits et IDs en sortie, obligatoire",
+      "--max-new-tokens <n>  Génération gloutonne, sans cache KV (défaut : 0)",
+      "--eos-id <id>  Arrêt de génération sur cet ID facultatif",
+    },
+    examples = {
+      "./run_mimir.sh --lua scripts/inferences/imported_llama_forward.lua -- --architecture exports/llama/architecture.mpk --weights exports/llama/weights.safetensors --ids-json ids.json --out logits.json",
+    },
+  },
+  ["convert_external_safetensors"] = {
+    script_path = "scripts/tools/convert_external_safetensors.lua",
+    description = "Convertir un Llama Hugging Face en architecture MPK et poids SafeTensors Mímir séparés, entièrement en Lua.",
+    options = {
+      "--in <dossier|fichier.safetensors|fichier.safetensors.index.json>  Source locale obligatoire",
+      "--config <config.json>  Configuration HF (défaut : config.json près de la source)",
+      "--out <nouveau dossier>  Destination, jamais écrasée",
+      "--seq-len <n>  Fenêtre native, de 2 au contexte source (défaut : min(128, contexte))",
+      "--inspect-only  Vérifier la compatibilité et afficher le mapping, sans écrire ni allouer le modèle",
+      "--compile  Produire aussi architecture.mpk.bin, sans poids",
+      "--validate-native  Allouer le modèle entier en FP32 et vérifier le chargement strict des poids",
+    },
+    examples = {
+      "./run_mimir.sh --lua scripts/tools/convert_external_safetensors.lua -- --in models/llama --out exports/llama --seq-len 128",
+      "./run_mimir.sh --lua scripts/tools/convert_external_safetensors.lua -- --in models/llama --inspect-only",
+    },
+  },
   ["convert_checkpoint2safetensor"] = {
     script_path = "scripts/tools/convert_checkpoint2safetensor.lua",
     description = "Convertir un checkpoint RawFolder en SafeTensors, avec reconstruction du modèle.",
@@ -121,8 +168,9 @@ local specs = {
       "--model NAME             Nom du modèle",
       "--algo NAME              Algorithme d'optimisation (alias de --optimizer)",
       "--optimizer NAME         Algorithme d'optimisation (adamw, adam, sgd, ...)",
-      "--recon-loss NAME        Fonction de reconstruction (mse, l1, charbonnier, ...)",
+      "--recon-loss NAME        Fonction de reconstruction (ce, mse, l1, charbonnier, ...)",
       "--checkpoint PATH        Dossier checkpoint ou fichier DEBUGJSON Mímir",
+      "--debug-json PATH        Intégrer un snapshot JSONDEBUG et ses six vues 3D dans le rapport",
       "--checkpoint-dir PATH    Alias rétrocompatible de --checkpoint",
       "--strict-context         Désactive le repli sur un checkpoint global et les préférences UI",
       "-n, --no-interactive     Pas de prompts stdin",
@@ -175,6 +223,14 @@ local specs = {
   },
 }
 local M = {}
-function M.show(name) Help.auto_exit_help(assert(specs[name])) end
-function M.print(name) Help.print_help(assert(specs[name])) end
+function M.show(name)
+  local spec = specs[name]
+  if not spec then error("unknown CLI tool: "..tostring(name), 2) end
+  Help.auto_exit_help(spec)
+end
+function M.print(name)
+  local spec = specs[name]
+  if not spec then error("unknown CLI tool: "..tostring(name), 2) end
+  Help.print_help(spec)
+end
 return M

@@ -1,6 +1,8 @@
-# Scripts Mímir v3.5.0
+# Scripts Mímir
 
-Organisation des scripts Lua pour le framework Mímir.
+Organisation des workflows et outils du framework Mímir. Lua pilote les
+architectures du registre ; les bridges exposent les mêmes callbacks natifs,
+et JavaScript permet aussi de composer des modules `nn`.
 
 Cette page décrit les scripts utiles dans le workspace actuel. Elle ne reflète pas l’ancienne arborescence documentaire archivée.
 
@@ -20,13 +22,14 @@ scripts/
 
 ## Catégories
 
-### 💡 Exemples (`examples/`)
+### Exemples de scripts (`scripts/examples/`)
 
 - `inspect_vae_conv.lua` - construit et inspecte un petit VAEConv sans dataset
 - `example_conf_inference.lua` - exemple d'inférence piloté par `CONF`
 - `classify_vgg16_feat.lua` - classification à partir d'un checkpoint VGG16/VGG16Feat
+- `js_architecture.js` - module JS composé avec `nn.Module`, export MPK natif et rechargement avec ses poids séparés
 
-### 🔎 Inférences (`inferences/`)
+### Inférences (`inferences/`)
 
 - encodeurs CLIP SDXL 1 et 2
 - bloc transformer SDXL
@@ -35,7 +38,7 @@ scripts/
 
 Ces scripts nécessitent généralement des checkpoints compatibles. Afficher leur aide avant exécution.
 
-### 🧪 Tests (`tests/`)
+### Tests (`tests/`)
 
 Scripts de validation et tests:
 
@@ -47,7 +50,7 @@ Scripts de validation et tests:
 
 Usage recommandé : commence par `test_serialization_smoke.lua` si tu veux un signal rapide que le binaire, l’API Lua et la sérialisation sont tous opérationnels.
 
-### 🛠️ Outils (`tools/`)
+### Outils (`tools/`)
 
 Outils d'inspection et d'analyse:
 
@@ -80,7 +83,7 @@ Schémas utiles (SVG):
 
 ![Flux Lua JSON inspection](../docs/graphs/26_lua_json_inspection.svg)
 
-### ⚡ Benchmarks (`benchmarks/`)
+### Benchmarks (`benchmarks/`)
 
 Scripts de performance:
 
@@ -105,7 +108,7 @@ Profil personnalisé :
   --boxes 4096 --classes 80 --warmup 5 --iters 50
 ```
 
-### 🎓 Training (`training/`)
+### Entraînement (`training/`)
 
 Scripts d'entraînement:
 
@@ -116,22 +119,30 @@ Scripts d'entraînement:
 - `prepare_tokenizer_dataset.lua` - préparation tokenizer
 - `train_face_recognition_mimir.lua` - reconnaissance faciale
 
-### 📝 Templates (`templates/`)
+### Templates (`templates/`)
 
-Templates pour développement:
+Les templates utilisent directement `Mimir.Model`, `Mimir.Dataset` et
+`Mimir.Serialization`. Ils gardent les erreurs des appels natifs, sans
+`assert`, fonctions de compatibilité, bannières ni dépendances externes.
+Les noms `template_pipeline_*` sont conservés ; ces exemples ne chargent plus
+le module pipeline.
 
-- `template_new_model.lua` - Lifecycle complet bas niveau (API Mimir directe)
-- `template_pipeline_only.lua` - Pipeline minimal (via variables d'environnement)
-- `template_pipeline_args.lua` - Pipeline + args CLI + mode registry-first
-
-Choix rapide :
-
-- `template_new_model.lua` si tu dois comprendre le cycle create/allocate/init/train/save détaillé.
-- `template_pipeline_only.lua` si tu veux un exemple simple pilotable par env (pas d'args.lua).
-- `template_pipeline_args.lua` si tu veux un template production-ready avec :
-  - parsing d'arguments via `--flag value` et `--override key=val`,
-  - mode **registry-first** : `--from-registry --arch my_arch` charge la config du registre,
-  - puis fusionne tes overrides locaux avec `--d-model 256 --layers 4`, etc.
+- `template_new_model.lua` : création d’un petit `basic_mlp`, allocation,
+  initialisation, forward et sauvegarde SafeTensors.
+- `template_pipeline_only.lua` : même cycle natif, avec entraînement facultatif
+  via `MIMIR_DATASET`, `MIMIR_EPOCHS`, `MIMIR_LR`, et sauvegarde facultative via
+  `MIMIR_SAVE` et `MIMIR_FORMAT`.
+- `template_pipeline_args.lua` : config du registre via `--arch`, overrides
+  `--override key=value`, puis appels natifs. Le module partagé `Args` conserve
+  les flags CLI, `--help`, `--viz` et `--htop`. `--dataset` active l’entraînement ;
+  `--no-train` le désactive. `--save` et `--format` contrôlent la sauvegarde.
+- `template_conf_load_and_train.lua` : `create_from_config(CONF)` en mode
+  `--conf`, entraînement si `dataset.path` est renseigné, export si
+  `output.path` est renseigné.
+- `template_onnx.lua` : graphe natif vide, ajout de `Linear` et `ReLU`, export
+  ONNX, relecture puis forward. L’export ONNX couvre les graphes séquentiels
+  FLOAT32 `Linear`, `ReLU`, `Sigmoid` et `Tanh` (opset 13). Le `basic_mlp` du
+  registre contient aussi `Identity`, actuellement refusé par l’export ONNX.
 
 ## Utilisation
 
@@ -159,14 +170,17 @@ Note: conserver le separateur `--` avant les arguments du script Lua.
 ./bin/mimir --lua scripts/templates/template_pipeline_only.lua
 ./bin/mimir --lua scripts/templates/template_pipeline_args.lua -- --no-train
 
-# Mode registry-first (pipeline_args)
+# Config du registre et overrides (pipeline_args)
 ./bin/mimir --lua scripts/templates/template_pipeline_args.lua -- \
-  --from-registry --arch transformer \
-  --d-model 256 --layers 4 --heads 8 --seq-len 128 \
-  --no-train --save /tmp/transformer_demo.safetensors
+  --arch basic_mlp --override input_dim=8 --override hidden_dim=16 \
+  --override output_dim=2 --no-train --save /tmp/mlp_demo.safetensors
+
+# Export et lecture ONNX d’un graphe pris en charge
+./bin/mimir --lua scripts/templates/template_onnx.lua
 
 # Tests
 ./bin/mimir --lua scripts/tests/test_serialization_smoke.lua
+./bin/mimir --lua scripts/tests/test_pipeline_serialization.lua
 
 # Outils
 ./bin/mimir --lua scripts/tools/inspect_architectures.lua -- -a
@@ -344,10 +358,21 @@ pipe:save("model.safetensors")
 - `pipe:loadDefaultConfig(arch, patch?)` - charge la config du registre
 - `pipe:patchConfig(patch)` - fusionne des overrides
 - `pipe:getConfig()`, `pipe:getBaseConfig()` - lecture
-- `pipe:build()` - create → dtype → build → allocate → init
+- `pipe:build()` - create → dtype → allocate → init
 - `pipe:train(dataset, epochs, lr)` - entraînement
 - `pipe:infer(input)` - inférence
-- `pipe:save(path)` - sauvegarde (format déduit depuis l'extension)
+- `pipe:save(path, format?, options?)` - sauvegarde native, options transmises à
+  `Mimir.Serialization.save`. Sans format explicite : `.onnx` → ONNX,
+  `.safetensors`/`.st` → SafeTensors, `.json` → DebugJSON, sinon RawFolder.
+- `pipe:load(path, format?, options?)` - lecture native, format auto-détecté si
+  omis ; restaure les paramètres sans réinitialiser les poids.
+
+Les méthodes propagent les erreurs natives. ONNX sert à l’inférence, sans état
+optimiseur ni reprise d’entraînement. Les autres opérateurs et topologies sont
+refusés ; utiliser SafeTensors ou RawFolder pour les checkpoints de reprise.
+Pour une base ONNX compatible, voir `templates/template_onnx.lua`, qui construit
+son graphe via `create_empty` et `push_layer`.
+
 
 ## Voir aussi
 

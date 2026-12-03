@@ -2,23 +2,28 @@
 
 Cette règle s’applique à tous les tutoriels, scripts et exemples du framework.
 Une architecture de deep learning définit les couches, leurs connexions et leur
-configuration structurelle. Elle est écrite en C/C++ dans une classe C++ qui
-hérite de `Model`. L’autre voie est le format MPK, encore expérimental et pas
-entièrement exploitable en production.
+configuration structurelle. Elle peut être écrite en C/C++ dans une classe qui
+hérite de `Model`, composée en JavaScript avec `Mimir.nn`, ou décrite en MPK.
+Les opérations numériques et leurs gradients sont exécutés par le moteur natif.
 
-## Deux voies de définition
+## Voies de définition
 
 | Voie | Définition du graphe | Usage |
 | --- | --- | --- |
 | Architecture native | Classe `MyModel : public Model`, sous `src/Models/` | Voie de référence, compilée et enregistrée dans le registre. |
+| Module JavaScript | `nn.Module`, `nn.Sequential` et couches `nn`, puis `.build(...)` | Prototypage dans le script ; compilation en graphe natif `custom_graph`. |
 | MPK | Description du graphe et de ses métadonnées dans un package MPK | Expérimentation et échanges de descriptions ; prise en charge encore partielle. |
 
 Lua, JavaScript, Rust, C# et JSON pilotent les modèles exposés par le moteur.
 Ils sélectionnent une architecture, fournissent sa configuration, préparent les
 données et déclenchent entraînement, validation, inférence et sauvegarde.
-Ils ne constituent pas des langages de définition du graphe DL.
+JavaScript expose aussi une composition objet : `.build(...)` trace `forward`
+avec des tenseurs symboliques, puis `Model.create_from_graph` valide les couches,
+les formes et les connexions avant de remplacer le modèle courant. Voir
+[l’API JavaScript](../03-API-Reference/21-JavaScript-API.md#composer-une-architecture-en-javascript).
+Le descripteur natif est également accessible aux autres bridges.
 
-Une option telle que `num_layers`, `conv_mode` ou `attention` peut modifier le
+Dans une architecture enregistrée, une option telle que `num_layers`, `conv_mode` ou `attention` peut modifier le
 graphe construit : son interprétation et les couches résultantes restent
 définies dans la classe C++. Le fichier JSON fournit les valeurs, pas un
 nouveau programme de construction de couches.
@@ -39,9 +44,9 @@ class MyModel : public Model
 
 Une méthode statique `buildInto(Model&, const Config&)` peut partager la
 construction avec d’autres composants natifs. Elle appartient à la classe du
-modèle ; elle ne remplace pas l’héritage de `Model` par une topologie écrite dans
-un script. Les calculs des opérations restent dans les runtimes et passent par
-le dispatcher et le routeur.
+modèle. La composition JS utilise le constructeur générique `ScriptedGraphModel`,
+qui dérive lui aussi de `Model`. Dans les deux cas, les calculs des opérations
+restent dans les runtimes et passent par le dispatcher et le routeur.
 
 Voici une classe minimale illustrant deux primitives sans paramètres. Elle
 définit un graphe `[2,3] → SquaredReLU → ReduceMean(axis=-1) → [2,1]` :
@@ -78,9 +83,10 @@ avec `Mimir.Model.create(...)`, puis alloue et exécute le modèle.
 ## API bas niveau et checkpoints
 
 Les bindings `create_empty`, `push_layer`, `clear_layers` et `set_layer_io`
-existent dans le moteur pour les tests, la compatibilité et les mécanismes
-d’import MPK. Leur présence ne définit pas une troisième voie de conception
-d’architectures dans les tutoriels utilisateur.
+restent disponibles pour les tests, la compatibilité et les mécanismes d’import.
+Pour une architecture scriptée, préférer `nn.Module` en JavaScript ou
+`Model.create_from_graph(descriptor)` : ce dernier construit un candidat validé
+et laisse l’ancien modèle intact si le descripteur est invalide.
 
 De même, reconstruire un graphe depuis les métadonnées d’un checkpoint restaure
 une architecture déjà définie ; ce n’est pas une nouvelle méthode d’écriture
@@ -89,7 +95,7 @@ nécessaire, son tokenizer et l’état de l’optimiseur.
 
 ## Statut de MPK
 
-MPK est l’alternative expérimentale à la définition native. La validité du
+MPK transporte une description d’architecture et de configuration. La validité du
 package, son chargement et son apparition dans le registre ne démontrent pas
 que tout son graphe s’exécute correctement en entraînement et en inférence.
 Le format ne remplace pas un checkpoint de poids.
@@ -100,8 +106,10 @@ déploiement validée pour la production.
 
 ## Vérifier une contribution
 
-- La topologie native appartient à une classe dérivée de `Model`.
-- Lua et JSON configurent et exécutent cette classe via le registre.
+- La topologie native appartient à une classe dérivée de `Model`, y compris
+  `ScriptedGraphModel` pour les graphes composés par script.
+- Les modules JavaScript décrivent le graphe ; le moteur natif valide et exécute
+  les couches. Les branches dépendantes des données ne sont pas tracées.
 - Chaque nouvelle opération possède un contrat de formes et de gradients,
   implémenté dans les runtimes concernés.
 - Les tests couvrent construction, forward, backward et sauvegarde/rechargement.
@@ -110,5 +118,6 @@ déploiement validée pour la production.
 ## Étapes suivantes
 
 - [Parcours de tutoriels par niveau](../08-Tuto/00-INDEX.md)
+- [Doctypes C/C++ : prototypes et contrats](../09-Doctypes/00-INDEX.md)
 - [Construire un modèle natif](02-Building-Models-And-Layers.md)
 - [Ajouter une opération aux runtimes](../08-Tuto/05-Tuto-Ajouter-Op.md)

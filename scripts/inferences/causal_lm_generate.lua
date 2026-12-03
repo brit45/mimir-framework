@@ -1,6 +1,10 @@
 #!/usr/bin/env lua
 -- Thin CLI for the native CausalLMModel generation and conversation-memory API.
 -- Prompts are passed in full; inference sizes the native graph at runtime.
+-- --no-system-prompt: omit the system section, including checkpoint defaults.
+-- --raw-prompt: tokenize the supplied text directly (BOS only, no chat/memory enrichment).
+
+dofile(ROOTWORK .. "/scripts/modules/causal_lm_help.lua").show("inference")
 
 local Args = dofile(ROOTWORK .. "/scripts/modules/args.lua")
 local FS = dofile(ROOTWORK .. "/scripts/modules/fs.lua")
@@ -18,7 +22,8 @@ local tokenizer_path = Args.get_str(opts, "tokenizer", "")
 local prompt = Args.get_str(opts, "prompt", "")
 local prompt_file = Args.get_str(opts, "prompt-file", "")
 local interactive = Args.get_bool(opts, "interactive", false)
-local memory_disabled = Args.get_bool(opts, "no-memory", false)
+local raw_prompt = Args.get_bool(opts, "raw-prompt", false)
+local memory_disabled = raw_prompt or not Args.get_bool(opts, "memory", true)
 local checkpoint_format = Args.get_str(opts, "format", "raw_folder")
 local memory_path = Args.get_str(opts, "memory-file", "")
 
@@ -88,6 +93,7 @@ local model_config = {}
 for key, value in pairs(model_cfg) do
   if key ~= "architecture" then model_config[key] = value end
 end
+model_config.reflection_steps = model_cfg.reflection_steps or 0
 model_config.causal_arch_version = model_cfg.causal_arch_version or 1
 model_config.local_conv_kernel = model_cfg.local_conv_kernel or 0
 model_config.local_conv_dilation = model_cfg.local_conv_dilation or 1
@@ -111,12 +117,15 @@ local loaded, load_err = Mimir.Serialization.load(checkpoint, checkpoint_format,
 })
 if not loaded then fail("Serialization.load: " .. tostring(load_err)) end
 
-local system_prompt = Args.get_str(opts, "system-prompt", "")
-if system_prompt == "" and type(config.chat) == "table" then
+local use_system_prompt = not raw_prompt and opts["system-prompt"] ~= false
+    and opts["system-prompt"] ~= ""
+local system_prompt = use_system_prompt and Args.get_str(opts, "system-prompt", "") or ""
+if use_system_prompt and opts["system-prompt"] == nil and type(config.chat) == "table" then
   system_prompt = type(config.chat.system_prompt) == "string"
       and config.chat.system_prompt or ""
 end
 
+local chat_config = type(config.chat) == "table" and config.chat or {}
 local generation = {
   max_new_tokens = Args.get_int(opts, "max-new-tokens", 64),
   temperature = Args.get_num(opts, "temperature", 0.8),
@@ -125,8 +134,60 @@ local generation = {
   seed = Args.get_int(opts, "seed", 1337),
   stop_id = Args.get_int(opts, "stop-id", -1),
   system_prompt = system_prompt,
+  use_system_prompt = use_system_prompt,
+  raw_prompt = raw_prompt,
+  thinking = Args.get_bool(opts, "thinking", chat_config.thinking ~= false),
+  max_thinking_tokens = Args.get_int(opts, "max-thinking-tokens", tonumber(chat_config.max_thinking_tokens) or 32),
   use_memory = not memory_disabled,
+  trace_tokens = true,
 }
+
+local template = model_cfg.control_template
+print("[causal_lm] inference: " .. (raw_prompt and "prompt brut / contrôle libre" or
+  (type(template) == "table" and "template=" .. tostring(template.name) .. " mode=" .. tostring(template.mode) or "contrôle legacy")))
+print(string.format("[causal_lm] budget total=%d réflexion=%d thinking=%s ; tokenizer du checkpoint figé",
+  generation.max_new_tokens, generation.max_thinking_tokens, tostring(generation.thinking)))
+
+local function print_tokens(trace)
+  if type(trace) ~= "table" then
+    fail("token trace unavailable; rebuild Mimir to enable trace_tokens")
+  end
+  local usage = assert(trace.usage, "token usage unavailable; rebuild Mimir")
+  print(string.format("[usage] entrée=%d sortie=%d total=%d (réflexion=%d, incluse dans la sortie)",
+    usage.prompt_tokens, usage.completion_tokens, usage.total_tokens, usage.reasoning_tokens))
+  print(string.format("[DEBUG] prompt_length=%d", #trace.prompt))
+  for step_index, step in ipairs(trace.steps or {}) do
+    print(string.format("[DEBUG] step=%d", step_index))
+    if step.control_phase then print("[DEBUG] control_phase=" .. step.control_phase) end
+    if step.forced_control then print("[DEBUG] forced_control=true (budget de réflexion)") end
+    print(string.format("[DEBUG] logits_position=%d (base 0)", step.logits_position))
+    if step_index == 1 then
+      print(string.format("[DEBUG] first_step_logits_min=%.9g", step.first_step_logits_min))
+      print(string.format("[DEBUG] first_step_logits_max=%.9g", step.first_step_logits_max))
+      print("[DEBUG] first_step_top10_ids=[" .. table.concat(step.first_step_top10_ids, ", ") .. "]")
+      local probabilities = {}
+      for i, probability in ipairs(step.first_step_top10_probabilities) do
+        probabilities[i] = string.format("%.9g", probability)
+      end
+      print("[DEBUG] first_step_top10_probabilities=[" .. table.concat(probabilities, ", ") .. "]")
+    end
+    print(string.format("[DEBUG] selected_token_id=%d", step.selected_token_id))
+  end
+  for _, entry in ipairs({
+    { raw_prompt and "Prompt brut effectif (BOS inclus)" or "Prompt effectif", trace.prompt },
+    { "Génération (tokens tirés ou frontières de contrôle tracées)", trace.generated },
+  }) do
+    local ids = entry[2]
+    print(string.format("%s : %d token(s)", entry[1], #ids))
+    for index, id in ipairs(ids) do
+      local piece, err = Mimir.Tokenizer.detokenize({ id })
+      if piece == nil then fail("detokenize: " .. tostring(err)) end
+      -- Keep whitespace and newlines visible without changing token IDs.
+      local escaped = string.format("%q", piece):gsub("\\\n", "\\n")
+      print(string.format("  [%d] id=%d texte=%s", index, id, escaped))
+    end
+  end
+end
 
 if interactive then
   if memory_path == "" and not memory_disabled then
@@ -165,13 +226,15 @@ if interactive then
         else print(string.format("%d tour(s) mémorisé(s).", count)) end
       end
     elseif message ~= "" then
-      local response, err = Mimir.Model.causal_lm_chat(message, memory_path, generation)
+      local response, err, trace = Mimir.Model.causal_lm_chat(message, memory_path, generation)
       if response == nil then fail("native chat: " .. tostring(err)) end
+      print_tokens(trace)
       print("Assistant> " .. response)
     end
   end
 else
-  local response, err = Mimir.Model.causal_lm_generate(prompt, generation)
+  local response, err, trace = Mimir.Model.causal_lm_generate(prompt, generation)
   if response == nil then fail("native generation: " .. tostring(err)) end
+  print_tokens(trace)
   print(response)
 end

@@ -27,14 +27,14 @@ Source de vérité :
 
 ## Sur cette page
 
-- [1) Vue rapide (Lua → C++)](#1-vue-rapide-lua-c)
+- [1) Vue rapide (Lua → C++)](#1-vue-rapide-lua--c)
 - [2) Deux notions à distinguer](#2-deux-notions-à-distinguer)
-- [3) “Forward state” : pourquoi il faut snapshot](#3-forward-state-pourquoi-il-faut-snapshot)
-- [4) Routing des gradients : gradstore (par nom)](#4-routing-des-gradients-gradstore-par-nom)
+- [3) “Forward state” : pourquoi il faut snapshot](#3-forward-state--pourquoi-il-faut-snapshot)
+- [4) Routing des gradients : gradstore (par nom)](#4-routing-des-gradients--grad_store-par-nom)
 - [5) Ce qui est supporté (exemples concrets)](#5-ce-qui-est-supporté-exemples-concrets)
 - [6) Invariants et garde-fous](#6-invariants-et-garde-fous)
-- [7) Autograd.hpp : ce que c’est (et ce que ce n’est pas)](#7-autogradhpp-ce-que-cest-et-ce-que-ce-nest-pas)
-- [8) Debug : comment vérifier que le backward “fait quelque chose”](#8-debug-comment-vérifier-que-le-backward-fait-quelque-chose)
+- [7) Autograd.hpp : ce que c’est (et ce que ce n’est pas)](#7-autogradhpp--ce-que-cest-et-ce-que-ce-nest-pas)
+- [8) Debug : comment vérifier que le backward “fait quelque chose”](#8-debug--comment-vérifier-que-le-backward-fait-quelque-chose)
 - [Étapes suivantes](#étapes-suivantes)
 
 ## 1) Vue rapide (Lua → C++)
@@ -94,7 +94,7 @@ Le backward ne propage pas uniquement un vecteur unique “dx”. Il route des g
 
 Pattern :
 
-- initialisation : `grad_store["x"] = loss_gradient`
+- initialisation : `grad_store[output_tensor] = loss_gradient` ;
 - pour chaque layer (ordre inverse) :
   - on lit `grad_out = grad_store[layer.output]`
   - on consomme cette version du gradient avant toute accumulation (important pour `x → x`)
@@ -102,6 +102,15 @@ Pattern :
   - on accumule dans `grad_store[input_name]`
 
 Accumulation = somme, avec vérification de taille.
+
+`Model::backwardPass(loss_gradient)` utilise le tenseur public indiqué par
+`modelConfig.forward_output_tensor` (par défaut `x`). Le moteur C++ expose aussi
+`backwardPassFromTensor(loss_gradient, output_tensor)` pour une loss calculée sur
+une tête interne : le tenseur doit exister après le forward et son gradient doit
+avoir la même taille. Cette méthode conserve la sortie publique et les buffers
+de visualisation. Lumen différencie ainsi sa prédiction de bruit `x`, tandis que
+son image reconstruite `z` reste la sortie publique ; le décodeur de prévisualisation
+ne participe pas à cette loss de diffusion.
 
 ## 5) Ce qui est supporté (exemples concrets)
 

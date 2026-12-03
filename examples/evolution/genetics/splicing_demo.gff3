@@ -1,0 +1,8 @@
+##gff-version 3
+# Synthetic fixture only; not an NCBI reference record.
+synthetic_splicing_fixture_NOT_human_genome	synthetic	gene	1	20	.	+	.	ID=gene1
+synthetic_splicing_fixture_NOT_human_genome	synthetic	mRNA	1	20	.	+	.	ID=rna1;Parent=gene1
+synthetic_splicing_fixture_NOT_human_genome	synthetic	exon	1	6	.	+	.	Parent=rna1
+synthetic_splicing_fixture_NOT_human_genome	synthetic	exon	15	20	.	+	.	Parent=rna1
+synthetic_splicing_fixture_NOT_human_genome	synthetic	CDS	1	6	.	+	0	ID=cds1;Parent=rna1;protein_id=SYNTHETIC_PROTEIN.1;transl_table=1
+synthetic_splicing_fixture_NOT_human_genome	synthetic	CDS	15	20	.	+	0	ID=cds1;Parent=rna1;protein_id=SYNTHETIC_PROTEIN.1;transl_table=1

@@ -24,7 +24,8 @@ void equal(const std::vector<float>& actual, const std::vector<float>& expected,
 struct Result { std::vector<float> attended, q, k, v; };
 
 // Deliberately simple full-matrix reference, with the original scalar
-// reduction order, softmax epsilon, finite mask and initial maximum.
+// reduction order and softmax epsilon. Causal positions are excluded with
+// -infinity; the maximum must also support every finite valid logit.
 Result reference(const std::vector<float>& q,const std::vector<float>& k,const std::vector<float>& v,
     const std::vector<float>& da,size_t qs,size_t ks,size_t nq,size_t nk,size_t dim,size_t heads,bool causal) {
     Result r{std::vector<float>(nq*dim),std::vector<float>(nq*dim),
@@ -35,9 +36,9 @@ Result reference(const std::vector<float>& q,const std::vector<float>& k,const s
     for (size_t h=0;h<heads;++h) {
         const size_t off=h*hd;
         for (size_t i=0;i<nq;++i) {
-            float maximum=-1e30f;
+            float maximum=-std::numeric_limits<float>::infinity();
             for (size_t j=0;j<nk;++j) {
-                float score=-1e9f;
+                float score=-std::numeric_limits<float>::infinity();
                 if (!(causal && j>i)) {
                     float dot=0.f;
                     for (size_t d=0;d<hd;++d) dot+=q[i*qs+off+d]*k[j*ks+off+d];
@@ -88,17 +89,21 @@ Result reference(const std::vector<float>& q,const std::vector<float>& k,const s
     return r;
 }
 
-void caseOf(size_t nq,size_t nk,size_t dim,size_t heads,bool causal,bool extreme=false) {
+void caseOf(size_t nq,size_t nk,size_t dim,size_t heads,bool causal,bool extreme=false,float extreme_key=-1e6f) {
     const size_t qs=3*dim,ks=2*dim+5;
     const float nan=std::numeric_limits<float>::quiet_NaN();
     std::vector<float> q(nq*qs,nan),k(nk*ks,nan),v(k.size(),nan),da(nq*dim);
     for (size_t i=0;i<nq;++i)for (size_t d=0;d<dim;++d) q[i*qs+d]=extreme?1e4f:float(int((i*13+d*7)%37)-18)*.023f;
     for (size_t i=0;i<nk;++i)for (size_t d=0;d<dim;++d) {
-        k[i*ks+d]=extreme?-1e6f:float(int((i*11+d*3)%41)-20)*.017f;
+        k[i*ks+d]=extreme?extreme_key:float(int((i*11+d*3)%41)-20)*.017f;
         v[i*ks+d]=float(int((i*7+d*13)%31)-15)*.013f;
     }
     for (size_t i=0;i<da.size();++i) da[i]=float(int(i%19)-9)*.011f;
     const auto want=reference(q,k,v,da,qs,ks,nq,nk,dim,heads,causal);
+    // Independent causal oracle: the first query can read key zero only,
+    // regardless of how negative its valid score is.
+    if(extreme && causal)for(size_t d=0;d<dim;++d)
+        check(want.attended[d]==v[d],"first causal query must use only its own value");
     for (int workers:{1,3}) {
         Result got{std::vector<float>(nq*dim,17.f),std::vector<float>(nq*dim,17.f),
                    std::vector<float>(nk*dim,17.f),std::vector<float>(nk*dim,17.f)};
@@ -121,7 +126,10 @@ int main() {
                              {65,33,16,2},{129,193,16,2},{193,129,21,3},{65,7,1032,1},
                              {16,16,16,1},{17,16,16,1},{16,17,16,1},{16,16,17,1}})
                 for (bool causal:{false,true})caseOf(shape[0],shape[1],shape[2],shape[3],causal);
-            caseOf(67,69,8,2,true,true); // Finite causal mask may have nonzero probabilities.
+            caseOf(7,11,15,3,true,true);
+            caseOf(67,69,8,2,true,true); // Valid logits below the former finite mask.
+            caseOf(7,11,15,3,true,true,-1e30f);
+            caseOf(67,69,8,2,true,true,-1e30f); // Valid logits below the former maximum seed.
         }
         check(RuntimeSimd::requestIsa(original),"restore ISA");
         auto& pool=RuntimeScratch::Pool::local();pool.clear();

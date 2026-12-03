@@ -186,6 +186,12 @@ void LuaScripting::registerAPI() {
 
     lua_pushcfunction(L, lua_createModelFromConfig);
     lua_setfield(L, -2, "create_from_config");
+
+    lua_pushcfunction(L, lua_createModelFromGraph);
+    lua_setfield(L, -2, "create_from_graph");
+
+    lua_pushcfunction(L, lua_modelInstanceId);
+    lua_setfield(L, -2, "instance_id");
     
     lua_pushcfunction(L, lua_buildModel);
     lua_setfield(L, -2, "build");
@@ -539,6 +545,20 @@ void LuaScripting::registerAPI() {
     lua_setfield(L, -2, "suppressStdoutLogs");  // alias
 
     lua_setfield(L, -2, "IO");  // Mimir.IO
+
+    // ========== Sous-table "Mimir.FPGA" ==========
+    lua_newtable(L);
+    lua_pushcfunction(L, lua_fpgaSetRgbLed);
+    lua_setfield(L, -2, "set_rgb_led");
+    lua_pushcfunction(L, lua_fpgaSetRgbLed);
+    lua_setfield(L, -2, "setRgbLed");
+    lua_pushcfunction(L, lua_fpgaReadGpio);
+    lua_setfield(L, -2, "read_gpio");
+    lua_pushcfunction(L, lua_fpgaSetGpioInput);
+    lua_setfield(L, -2, "set_gpio_input");
+    lua_pushcfunction(L, lua_fpgaWriteGpio);
+    lua_setfield(L, -2, "write_gpio");
+    lua_setfield(L, -2, "FPGA");  // Mimir.FPGA
     
     // ========== Sous-table "Mimir.Memory" ==========
     lua_newtable(L);
@@ -731,6 +751,9 @@ void LuaScripting::registerAPI() {
     
     lua_pushcfunction(L, lua_saveEnhancedDebugJson);
     lua_setfield(L, -2, "save_enhanced_debug");
+
+    lua_pushcfunction(L, lua_exportArchitectureMpk);
+    lua_setfield(L, -2, "export_mpk");
     
     lua_setfield(L, -2, "Serialization");  // Mimir.Serialization
     

@@ -3,7 +3,7 @@
 // advertised by including this source in the portable generator.
 #include "CudaNativeOps.cuh"
 #include "CudaOperationGeometry.hpp"
-#include "runtimes/FiniteCheck.hpp"
+#include "runtimes/cpu/FiniteCheckDispatch.hpp"
 
 namespace CudaNativeOps {
 // Each invocation owns its destination; no scatter or floating-point atomics.
@@ -75,10 +75,10 @@ __global__ static void swiglu_backward(const float* gate,const float* value,cons
 inline bool causal_depthwise(const std::vector<float>& x,const Layer& layer,
     const CudaOperationGeometry::CausalSequence& g,std::vector<float>& result,
     const std::vector<float>* dy=nullptr,std::vector<float>* dw=nullptr){
-    if(!Mimir::RuntimeChecks::allFinite(x.data(),x.size()) ||
-       !Mimir::RuntimeChecks::allFinite(layer.getWeights(),layer.getWeightsSize()) ||
+    if(!Mimir::RuntimeChecks::allFiniteDispatched(x.data(),x.size()) ||
+       !Mimir::RuntimeChecks::allFiniteDispatched(layer.getWeights(),layer.getWeightsSize()) ||
        (dy && (!dw || dy->size()!=x.size() ||
-        !Mimir::RuntimeChecks::allFinite(dy->data(),dy->size()))))return false;
+        !Mimir::RuntimeChecks::allFiniteDispatched(dy->data(),dy->size()))))return false;
     Buffer bx,bw,by,bg,bdw;
     if(!bx.alloc(x.size()) || !bx.upload(x.data(),x.size()) ||
        !bw.alloc(layer.getWeightsSize()) || !bw.upload(layer.getWeights(),layer.getWeightsSize()) ||
@@ -98,8 +98,8 @@ inline bool causal_depthwise(const std::vector<float>& x,const Layer& layer,
         parameters.resize(g.parameters);
         if(!bdw.download(parameters.data(),parameters.size()))return false;
     }
-    if(!Mimir::RuntimeChecks::allFinite(staged.data(),staged.size()) ||
-       !Mimir::RuntimeChecks::allFinite(parameters.data(),parameters.size()))return false;
+    if(!Mimir::RuntimeChecks::allFiniteDispatched(staged.data(),staged.size()) ||
+       !Mimir::RuntimeChecks::allFiniteDispatched(parameters.data(),parameters.size()))return false;
     result=std::move(staged);
     if(dy)*dw=std::move(parameters);
     return true;
@@ -108,10 +108,10 @@ inline bool causal_depthwise(const std::vector<float>& x,const Layer& layer,
 inline bool swiglu(const std::vector<float>& gate,const std::vector<float>& value,
     std::vector<std::vector<float>>& result,const std::vector<float>* dy=nullptr){
     if(gate.empty() || gate.size()>INT_MAX || gate.size()!=value.size() ||
-       !Mimir::RuntimeChecks::allFinite(gate.data(),gate.size()) ||
-       !Mimir::RuntimeChecks::allFinite(value.data(),value.size()) ||
+       !Mimir::RuntimeChecks::allFiniteDispatched(gate.data(),gate.size()) ||
+       !Mimir::RuntimeChecks::allFiniteDispatched(value.data(),value.size()) ||
        (dy && (dy->size()!=gate.size() ||
-        !Mimir::RuntimeChecks::allFinite(dy->data(),dy->size()))))return false;
+        !Mimir::RuntimeChecks::allFiniteDispatched(dy->data(),dy->size()))))return false;
     Buffer bg,bv,by,bdg,bdu;
     if(!bg.alloc(gate.size()) || !bg.upload(gate.data(),gate.size()) ||
        !bv.alloc(value.size()) || !bv.upload(value.data(),value.size()))return false;
@@ -131,7 +131,7 @@ inline bool swiglu(const std::vector<float>& gate,const std::vector<float>& valu
            !bdu.download(staged[1].data(),gate.size()))return false;
     }else if(!by.download(staged[0].data(),gate.size()))return false;
     for(const auto& values:staged)
-        if(!Mimir::RuntimeChecks::allFinite(values.data(),values.size()))return false;
+        if(!Mimir::RuntimeChecks::allFiniteDispatched(values.data(),values.size()))return false;
     result=std::move(staged);
     return true;
 }

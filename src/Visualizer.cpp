@@ -1,11 +1,18 @@
+#include "viz/ModelMetricsTable.hpp"
 #include "viz/WorkbenchTheme.hpp"
 #include "viz/UiPrimitives.hpp"
+#include "viz/MeasuredTextWrap.hpp"
+#include "viz/ReconstructionLossSelection.hpp"
 #include "viz/WorkbenchLayout.hpp"
 #include "viz/CommandCardLayout.hpp"
 #include "viz/LatentSpaceExport.hpp"
 #include "viz/OrganicNetwork.hpp"
+#include "viz/LiveWeightDynamics.hpp"
+#include "viz/SynapseGeometry.hpp"
 #include "viz/Heatspots.hpp"
 #include "Visualizer.hpp"
+#include "viz/TipDetails.hpp"
+#include <set>
 #include "viz/DatasetBBoxBadge.hpp"
 #include "viz/FeatureProbe.hpp"
 #include "viz/LumenOutputRole.hpp"
@@ -621,8 +628,8 @@ static bool hidden_block_tip(const ParsedVizLabel& tip, bool hide_activation, bo
 }
 
 static std::string canonical_recon_loss_name(const std::string& raw_name) {
-    const std::string name = lowercase_ascii(raw_name);
-    if (name.empty() || name == "mse") return "mse";
+    const auto name = RuntimeLossGrad::canonical_reconstruction_loss_name(raw_name);
+    if (name.empty()) return "mse";
     if (name == "mae") return "l1";
     if (name == "smoothl1") return "huber";
     if (name == "nll_gaussian") return "gaussian_nll";
@@ -630,20 +637,11 @@ static std::string canonical_recon_loss_name(const std::string& raw_name) {
 }
 
 static int recon_loss_index(const std::string& raw_name) {
-    const std::string name = canonical_recon_loss_name(raw_name);
-    if (name == "l1" || name == "mae") return 1;
-    if (name == "huber" || name == "smooth_l1" || name == "smoothl1") return 2;
-    if (name == "charbonnier") return 3;
-    if (name == "gaussian_nll" || name == "nll_gaussian") return 4;
-    if (name == "bce") return 5;
-    return 0;
+    return mimir::viz::reconstructionLossIndex(raw_name);
 }
 
 static const char* recon_loss_name(int index) {
-    static constexpr const char* names[] = {
-        "mse", "mae", "huber", "charbonnier", "gaussian_nll", "bce"
-    };
-    return names[std::clamp(index, 0, 5)];
+    return mimir::viz::reconstructionLossName(index);
 }
 
 static float normalized_recon_loss(float value, const std::string& raw_name) {
@@ -1514,7 +1512,7 @@ void Visualizer::renderPanelManagerOverlay() {
     clipped.setViewport(make_rect(rows_clip.position.x/ww, rows_clip.position.y/hh, rows_clip.size.x/ww, rows_clip.size.y/hh));
     window->setView(clipped);
     const std::array<const char*, static_cast<size_t>(PanelId::Count)> fallback{{
-        "Contexte", "Tenseurs / Layers", "Images / Validation", "Entraînement", "Propriétés / Métriques", "Courbes / Loss", "Sortie"}};
+        "Contexte", "Tenseurs / Layers", "Generated / Validation", "Entraînement", "Propriétés / Métriques", "Courbes / Loss", "Sortie"}};
     for (size_t index = 0; index < panels_.size(); ++index) {
         if (!panel_manager_row_rects_[index]) continue;
         const float y = list.position.y + float(index) * kPanelManagerRowHeight - panel_manager_scroll_y_;
@@ -1752,7 +1750,7 @@ void Visualizer::initDefaultPanelsIfNeeded() {
     panels_[static_cast<size_t>(PanelId::Context)] = Panel{{margin, margin}, {context_w, top_h}, "Contexte", true, true};
     panels_[static_cast<size_t>(PanelId::Output)] = Panel{{margin + context_w + margin, margin}, {output_w, top_h}, "Sortie", true, true};
     panels_[static_cast<size_t>(PanelId::Blocks)] = Panel{{margin, margin + top_h + margin}, {left_w, middle_h}, "Tenseurs / Layers", true, true};
-    panels_[static_cast<size_t>(PanelId::Generated)] = Panel{{margin, margin + top_h + middle_h + 2.f * margin}, {left_w, bottom_h}, "Images / Validation", true, true};
+    panels_[static_cast<size_t>(PanelId::Generated)] = Panel{{margin, margin + top_h + middle_h + 2.f * margin}, {left_w, bottom_h}, "Generated / Validation", true, true};
     const float training_h=90.f;
     const float graph_h=std::clamp(usable_h*.27f,160.f,260.f);
     panels_[static_cast<size_t>(PanelId::Training)] = Panel{{right_x, margin}, {right_safe_w, training_h}, "Entraînement", true, true};
@@ -2207,7 +2205,7 @@ void Visualizer::renderModelGraphOverlay() {
     };
     box(0,0,width,height,vizgfx::Color(16,23,32));
     text(20,12,"GRAPHE DU MODELE / PLANNER   [N / Esc] Fermer",accent,17);
-    text(20,38,"Fleches / molette : parcourir | R : origine | Clic noeud : details | X : exporter PNG",muted);
+    text(20,38,"Molette : zoom | Glisser : deplacer | R : reinitialiser | Clic : details | X : PNG",muted);
     if(!model_graph_display_) {
         text(20,72,"Aucun modele attache. En attente d'un instantane du modele.",white);return;
     }
@@ -2219,6 +2217,7 @@ void Visualizer::renderModelGraphOverlay() {
         " | fusion : "+(graph.value("fusion",false)?"on":"off")+
         " | reuse : "+(graph.value("buffer_reuse",false)?"on":"off")+
         " | layers : "+std::to_string(nodes.size()),white);
+    text(20,106,Mimir::Viz::modelGraphSummary(graph),accent,12);
     if(planned) {
         const auto& plan=graph.at("plan");const auto& stats=plan.at("stats");
         text(20,86,"Estimations octets : tenseurs "+stats.at("tensor_logical_bytes").dump()+
@@ -2227,18 +2226,37 @@ void Visualizer::renderModelGraphOverlay() {
             " | transferts "+stats.at("transfer_bytes").dump()+
             " | scratch "+stats.at("scratch_peak").dump(),muted);
     } else text(20,86,"Plan indisponible : topologie seule. Les placements ne sont pas mesures.",muted);
-    const float top=114.f,bottom=std::max(top+1.f,height-174.f);
-    const float view_h=bottom-top,view_w=std::max(1.f,width-40.f);
+    const float top=134.f,bottom=std::max(top+1.f,height-174.f);
+    const float canvas_h=bottom-top,canvas_w=std::max(1.f,width-40.f);
+    model_graph_canvas_=make_rect(20.f,top,canvas_w,canvas_h);
+    const float view_h=canvas_h/model_graph_zoom_,view_w=canvas_w/model_graph_zoom_;
     const auto layout=Mimir::Viz::modelGraphTree(graph);
     const float extent_x=layout.width(),extent_y=layout.height();
     model_graph_max_x_=std::max(0.f,extent_x-view_w);
     model_graph_max_y_=std::max(0.f,extent_y-view_h);
-    model_graph_x_=std::clamp(model_graph_x_,0.f,model_graph_max_x_);
-    model_graph_y_=std::clamp(model_graph_y_,0.f,model_graph_max_y_);
+    if(!model_graph_camera_changed_) {
+        model_graph_x_=std::clamp(model_graph_x_,0.f,model_graph_max_x_);
+        model_graph_y_=std::clamp(model_graph_y_,0.f,model_graph_max_y_);
+    }
+    // Wide branching graphs may place every card outside the initial viewport.
+    // Keep a real node visible instead of presenting an apparently empty graph.
+    bool visible_node=false;
+    for(size_t i=0;i<nodes.size();++i) {
+        const auto center=layout.position(i);
+        visible_node=visible_node || (center.x+layout.card_width*.5f>=model_graph_x_ &&
+            center.x-layout.card_width*.5f<=model_graph_x_+view_w &&
+            center.y+layout.card_height*.5f>=model_graph_y_ &&
+            center.y-layout.card_height*.5f<=model_graph_y_+view_h);
+    }
+    if(!model_graph_camera_changed_ && !visible_node && !nodes.empty()) {
+        const auto center=layout.position(std::min(model_graph_selected_,nodes.size()-1));
+        model_graph_x_=std::clamp(center.x-view_w*.5f,0.f,model_graph_max_x_);
+        model_graph_y_=std::clamp(center.y-view_h*.5f,0.f,model_graph_max_y_);
+    }
     const auto old=window->getView();
     vizgfx::View view(make_rect(model_graph_x_,model_graph_y_,view_w,view_h));
     view.setViewport(make_rect(20.f/std::max(1.f,width),top/std::max(1.f,height),
-        view_w/std::max(1.f,width),view_h/std::max(1.f,height)));
+        canvas_w/std::max(1.f,width),canvas_h/std::max(1.f,height)));
     window->setView(view);
     if(!nodes.empty())model_graph_selected_=std::min(model_graph_selected_,nodes.size()-1);
     Mimir::Viz::drawModelGraphFusionBlocks(*window,layout,text);
@@ -2251,24 +2269,10 @@ void Visualizer::renderModelGraphOverlay() {
         if(x+layout.card_width<model_graph_x_ ||
            x>model_graph_x_+view_w || y+layout.card_height<model_graph_y_ ||
            y>model_graph_y_+view_h) continue;
-        const auto color=Mimir::Viz::graphLaneColor(layout.lanes[i]);
-        vizgfx::RectangleShape card({layout.card_width,layout.card_height});
-        card.setPosition({x,y});
-        card.setFillColor(i==model_graph_selected_?vizgfx::Color(43,57,76):vizgfx::Color(24,33,46));
-        card.setOutlineColor(color);
-        card.setOutlineThickness(i==model_graph_selected_?2.f:1.f);
-        window->draw(card);
-        text(x+8.f,y+5.f,std::to_string(i)+"  "+n.at("name").get<std::string>(),white,13);
-        text(x+8.f,y+25.f,n.at("type").get<std::string>()+"  |  "+
-            n.at("runtime").get<std::string>(),color,11);
-        std::string badges="params "+n.at("parameters").dump();
-        if(n.value("graph_fused",false))badges+="  | fusion";
-        if(n.value("kernel_fused",false))badges+="  | kernel";
-        if(n.value("skip",false))badges+="  | skip";
-        text(x+8.f,y+45.f,badges,muted,10);
-        const auto rect=make_rect(20.f+x-model_graph_x_,top+y-model_graph_y_,
-            layout.card_width,layout.card_height);
-        if(auto hit=rect.findIntersection(make_rect(20,top,view_w,view_h)))model_graph_hits_.push_back({*hit,i});
+        Mimir::Viz::drawModelGraphCard(*window,layout,n,i,i==model_graph_selected_,text);
+        const auto rect=make_rect(20.f+(x-model_graph_x_)*model_graph_zoom_,top+(y-model_graph_y_)*model_graph_zoom_,
+            layout.card_width*model_graph_zoom_,layout.card_height*model_graph_zoom_);
+        if(auto hit=rect.findIntersection(model_graph_canvas_))model_graph_hits_.push_back({*hit,i});
     }
     window->setView(old);
     box(0,bottom,width,height-bottom,vizgfx::Color(22,32,44));
@@ -2302,7 +2306,7 @@ void Visualizer::renderModelGraphOverlay() {
 
 void Visualizer::renderSnapshotDialog() {
     if (!snapshot_dialog_visible_ || !font_loaded) return;
-    const float width=460.f,height=292.f;
+    const float width=460.f,height=326.f;
     const float left=(float(window_width)-width)*.5f;
     const float top=(float(window_height)-height)*.5f;
     auto box=[&](float x,float y,float w,float h,vizgfx::Color color) {
@@ -2325,7 +2329,8 @@ void Visualizer::renderSnapshotDialog() {
     Option options[]={{"Fenetre actuelle",&snapshot_include_window_,true},
         {"Tips des couches (par categorie)",&snapshot_include_layer_tips_,!layer_block_images.empty()},
         {"Projection",&snapshot_include_projection_,has_projection_thumb_},
-        {"Sortie",&snapshot_include_output_,has_output_thumb_}};
+        {"Sortie",&snapshot_include_output_,has_output_thumb_},
+        {"Graphe : couches et activations",&snapshot_graph_tips_,true}};
     for(size_t i=0;i<std::size(options);++i) {
         const float y=top+70.f+float(i)*34.f;
         if(snapshot_dialog_selected_==i)box(left+12.f,y-3.f,width-24.f,30.f,vizgfx::Color(48,61,78));
@@ -2335,15 +2340,15 @@ void Visualizer::renderSnapshotDialog() {
         if(!options[i].available)label+=" (indisponible)";
         text(left+50.f,y,label,options[i].available?vizgfx::Color(230,237,244):vizgfx::Color(120,130,142));
     }
-    const float buttons_y=top+220.f;
-    const bool confirm_selected=snapshot_dialog_selected_==4;
-    const bool cancel_selected=snapshot_dialog_selected_==5;
+    const float buttons_y=top+254.f;
+    const bool confirm_selected=snapshot_dialog_selected_==5;
+    const bool cancel_selected=snapshot_dialog_selected_==6;
     box(left+width-214.f,buttons_y,104.f,34.f,confirm_selected?vizgfx::Color(58,116,112):vizgfx::Color(42,66,70));
     box(left+width-100.f,buttons_y,82.f,34.f,cancel_selected?vizgfx::Color(83,68,68):vizgfx::Color(54,51,54));
     text(left+width-197.f,buttons_y+8.f,"Exporter",vizgfx::Color(238,244,247),13);
     text(left+width-87.f,buttons_y+8.f,"Annuler",vizgfx::Color(238,244,247),13);
     if(!snapshot_dialog_error_.empty())
-        text(left+18.f,top+264.f,snapshot_dialog_error_,vizgfx::Color(255,155,130),12);
+        text(left+18.f,top+298.f,snapshot_dialog_error_,vizgfx::Color(255,155,130),12);
 }
 
 void Visualizer::renderConfigurationOverlay() {
@@ -2406,7 +2411,7 @@ void Visualizer::processEvents() {
         live_kl_warmup_steps_.store(std::max(0, live_ui_kl_warmup_steps_), std::memory_order_relaxed);
         live_kl_enabled_.store(live_ui_kl_enabled_, std::memory_order_relaxed);
         live_recon_loss_index_.store(
-            std::clamp(live_ui_recon_loss_index_, 0, 5), std::memory_order_relaxed);
+            std::clamp(live_ui_recon_loss_index_, 0, int(mimir::viz::reconstructionLossNames.size()) - 1), std::memory_order_relaxed);
         if (bump_version) {
             live_params_version_.fetch_add(1, std::memory_order_relaxed);
         }
@@ -2610,13 +2615,71 @@ void Visualizer::processEvents() {
         }
 
         if (show_latent_space_) {
+            if(latent_space_term_editing_) {
+                if(const auto* release=event.getIf<vizgfx::Event::KeyReleased>())
+                    if(release->code==vizgfx::Keyboard::Key::T)latent_space_term_open_text_=false;
+                if(const auto* text=event.getIf<vizgfx::Event::TextEntered>()) {
+                    const uint32_t c=text->unicode;
+                    if(latent_space_term_open_text_) {
+                        latent_space_term_open_text_=false;
+                        if(c=='t' || c=='T')continue;
+                    }
+                    if(c>=32 && c!=127 && c<=0x10ffff && !(c>=0xd800 && c<=0xdfff) && latent_space_term_query_.size()<128) {
+                        if(c<128)latent_space_term_query_+=char(c);
+                        else if(c<2048) {latent_space_term_query_+=char(0xc0|(c>>6));latent_space_term_query_+=char(0x80|(c&63));}
+                        else if(c<65536) {latent_space_term_query_+=char(0xe0|(c>>12));latent_space_term_query_+=char(0x80|((c>>6)&63));latent_space_term_query_+=char(0x80|(c&63));}
+                        else {latent_space_term_query_+=char(0xf0|(c>>18));latent_space_term_query_+=char(0x80|((c>>12)&63));latent_space_term_query_+=char(0x80|((c>>6)&63));latent_space_term_query_+=char(0x80|(c&63));}
+                    }
+                    continue;
+                }
+                if(const auto* key=event.getIf<vizgfx::Event::KeyPressed>()) {
+                    if(key->code==vizgfx::Keyboard::Key::Enter)latent_space_term_editing_=false;
+                    else if(key->code==vizgfx::Keyboard::Key::Escape) {latent_space_term_editing_=false;latent_space_term_query_.clear();}
+                    else if(key->code==vizgfx::Keyboard::Key::Backspace && !latent_space_term_query_.empty()) {
+                        size_t index=latent_space_term_query_.size()-1;
+                        while(index>0 && (static_cast<unsigned char>(latent_space_term_query_[index])&0xc0)==0x80)--index;
+                        latent_space_term_query_.resize(index);
+                    }
+                    continue;
+                }
+            }
             if (const auto* key = event.getIf<vizgfx::Event::KeyPressed>()) {
                 if (key->code == vizgfx::Keyboard::Key::Escape) {
                     setLatentSpaceVisible(false);
+                } else if (key->code == vizgfx::Keyboard::Key::T) {
+                    latent_space_term_editing_=true;latent_space_term_open_text_=true;latent_space_term_query_.clear();
+                    if(const auto control=std::atomic_load(&latent_space_control_)) {
+                        control->setCorrelationsEnabled(false);control->setNeuronsEnabled(false);control->setLiveWeightsEnabled(false);
+                        control->requestSnapshot();
+                    }
                 } else if (key->code == vizgfx::Keyboard::Key::R) {
                     latent_space_yaw_ = -0.55f;
                     latent_space_pitch_ = 0.25f;
                     latent_space_zoom_ = 1.0f;
+                    latent_space_pan_ = {};
+                } else if (key->code == vizgfx::Keyboard::Key::Left || key->code == vizgfx::Keyboard::Key::Right ||
+                           key->code == vizgfx::Keyboard::Key::Up || key->code == vizgfx::Keyboard::Key::Down) {
+                    const float dx=key->code==vizgfx::Keyboard::Key::Left?-.08f:key->code==vizgfx::Keyboard::Key::Right?.08f:0.f;
+                    const float dy=key->code==vizgfx::Keyboard::Key::Up?-.08f:key->code==vizgfx::Keyboard::Key::Down?.08f:0.f;
+                    if(key->shift) {latent_space_pan_.x+=dx;latent_space_pan_.y+=dy;}
+                    else {latent_space_yaw_+=dx;latent_space_pitch_=std::clamp(latent_space_pitch_+dy,-1.35f,1.35f);}
+                } else if (key->code == vizgfx::Keyboard::Key::F) {
+                    if(latent_space_displayed_projection_)for(const auto& point:latent_space_displayed_projection_->points) {
+                        if(point.label!=latent_space_selected_label_)continue;
+                        const bool topology=latent_space_displayed_projection_->neuron_mode || latent_space_displayed_projection_->live_weight_mode;
+                        const size_t index = size_t(&point - latent_space_displayed_projection_->points.data());
+                        const auto position = index < latent_space_displayed_positions_.size()
+                            ? latent_space_displayed_positions_[index]
+                            : latent_space_organic_ && topology ? mimir::viz::organicNetworkPosition(point) : point.position;
+                        const float cy=std::cos(latent_space_yaw_),sy=std::sin(latent_space_yaw_);
+                        const float cp=std::cos(latent_space_pitch_),sp=std::sin(latent_space_pitch_);
+                        const float x=position[0]*cy-position[2]*sy,z=position[0]*sy+position[2]*cy;
+                        const float y=position[1]*cp-z*sp,depth=position[1]*sp+z*cp;
+                        const auto& canvas=last_latent_space_canvas_rect_;
+                        const float scale=std::min(canvas.size.x,canvas.size.y)*.21f*latent_space_zoom_*4.5f/std::max(1.4f,6.f+depth);
+                        latent_space_pan_={-x*scale/std::max(1.f,canvas.size.x),y*scale/std::max(1.f,canvas.size.y)};
+                        break;
+                    }
                 } else if (key->code == vizgfx::Keyboard::Key::B) {
                     if (const auto control = std::atomic_load(&latent_space_control_)) {
                         latent_space_organic_ = true;
@@ -2628,6 +2691,11 @@ void Visualizer::processEvents() {
                     if(latent_space_heatspots_) if(const auto control=std::atomic_load(&latent_space_control_)) {
                         control->setLiveWeightsEnabled(true);control->setRealtimeEnabled(true);
                     }
+                } else if (key->code == vizgfx::Keyboard::Key::S) {
+                    latent_space_synapses_ = !latent_space_synapses_;
+                    if (latent_space_synapses_) if (const auto control=std::atomic_load(&latent_space_control_)) {
+                        control->setLiveWeightsEnabled(true);control->setRealtimeEnabled(true);
+                    }
                 } else if (key->code == vizgfx::Keyboard::Key::O) {
                     latent_space_organic_ = !latent_space_organic_;
                 } else if (key->code == vizgfx::Keyboard::Key::X) {
@@ -2635,6 +2703,11 @@ void Visualizer::processEvents() {
                     saveLatentSpaceExport();
                 }
             } else if (const auto* click = event.getIf<vizgfx::Event::MouseButtonPressed>()) {
+                const auto camera_point=window->mapPixelToCoords(click->position);
+                if(click->button!=vizgfx::Mouse::Button::Left && last_latent_space_canvas_rect_.contains(camera_point)) {
+                    dragging_latent_space_=true;panning_latent_space_=true;
+                    latent_space_last_mouse_=latent_space_press_mouse_=camera_point;
+                }
                 if (click->button == vizgfx::Mouse::Button::Left) {
                     const auto point = window->mapPixelToCoords(click->position);
                     if (last_latent_space_brain_rect_ && last_latent_space_brain_rect_->contains(point)) {
@@ -2642,6 +2715,11 @@ void Visualizer::processEvents() {
                             latent_space_organic_ = true;
                             control->setLiveWeightsEnabled(true);
                             control->setRealtimeEnabled(true);
+                        }
+                    } else if(last_latent_space_synapses_rect_ && last_latent_space_synapses_rect_->contains(point)) {
+                        latent_space_synapses_=!latent_space_synapses_;
+                        if(latent_space_synapses_) if(const auto control=std::atomic_load(&latent_space_control_)) {
+                            control->setLiveWeightsEnabled(true);control->setRealtimeEnabled(true);
                         }
                     } else if(last_latent_space_heatspots_rect_ && last_latent_space_heatspots_rect_->contains(point)) {
                         latent_space_heatspots_=!latent_space_heatspots_;
@@ -2712,26 +2790,45 @@ void Visualizer::processEvents() {
                             }
                         }
                     } else if (last_latent_space_canvas_rect_.contains(point)) {
-                        dragging_latent_space_ = true;
-                        latent_space_last_mouse_ = point;
+                        dragging_latent_space_ = true;panning_latent_space_=false;
+                        latent_space_last_mouse_ = latent_space_press_mouse_ = point;
                     }
                 }
             } else if (const auto* release = event.getIf<vizgfx::Event::MouseButtonReleased>()) {
-                if (release->button == vizgfx::Mouse::Button::Left)
-                    dragging_latent_space_ = false;
+                const auto point=window->mapPixelToCoords(release->position);
+                if(dragging_latent_space_ && !panning_latent_space_ &&
+                    std::abs(point.x-latent_space_press_mouse_.x)+std::abs(point.y-latent_space_press_mouse_.y)<4.f) {
+                    latent_space_selected_label_.clear();latent_space_term_query_.clear();
+                    for(const auto& hit:last_latent_space_point_hits_)if(hit.first.contains(point) &&
+                        latent_space_displayed_projection_ && hit.second<latent_space_displayed_projection_->points.size())
+                        latent_space_selected_label_=latent_space_displayed_projection_->points[hit.second].label;
+                }
+                dragging_latent_space_=false;panning_latent_space_=false;
             } else if (const auto* move = event.getIf<vizgfx::Event::MouseMoved>()) {
                 const auto point = window->mapPixelToCoords(move->position);
                 picker_mouse_ = point;
                 if (dragging_latent_space_) {
+                    if(panning_latent_space_) {
+                        latent_space_pan_.x+=(point.x-latent_space_last_mouse_.x)/std::max(1.f,last_latent_space_canvas_rect_.size.x);
+                        latent_space_pan_.y+=(point.y-latent_space_last_mouse_.y)/std::max(1.f,last_latent_space_canvas_rect_.size.y);
+                    } else {
                     latent_space_yaw_ += (point.x - latent_space_last_mouse_.x) * 0.009f;
                     latent_space_pitch_ = std::clamp(
                         latent_space_pitch_ + (point.y - latent_space_last_mouse_.y) * 0.009f,
                         -1.35f, 1.35f);
+                    }
                     latent_space_last_mouse_ = point;
                 }
             } else if (const auto* wheel = event.getIf<vizgfx::Event::MouseWheelScrolled>()) {
-                latent_space_zoom_ = std::clamp(
-                    latent_space_zoom_ * std::pow(1.12f, wheel->delta), 0.35f, 3.5f);
+                const auto point=window->mapPixelToCoords(wheel->position);
+                const auto& canvas=last_latent_space_canvas_rect_;
+                if(canvas.contains(point)) {
+                    const float zoom=std::clamp(latent_space_zoom_*std::pow(1.12f,wheel->delta),.05f,50.f);
+                    const float factor=zoom/latent_space_zoom_;
+                    latent_space_pan_.x=factor*latent_space_pan_.x+(1.f-factor)*((point.x-canvas.position.x)/std::max(1.f,canvas.size.x)-.5f);
+                    latent_space_pan_.y=factor*latent_space_pan_.y+(1.f-factor)*((point.y-canvas.position.y)/std::max(1.f,canvas.size.y)-.5f);
+                    latent_space_zoom_=zoom;
+                }
             }
             continue;
         }
@@ -2742,6 +2839,7 @@ void Visualizer::processEvents() {
                 else if(index==1 && !layer_block_images.empty()) snapshot_include_layer_tips_=!snapshot_include_layer_tips_;
                 else if(index==2 && has_projection_thumb_) snapshot_include_projection_=!snapshot_include_projection_;
                 else if(index==3 && has_output_thumb_) snapshot_include_output_=!snapshot_include_output_;
+                else if(index==4) snapshot_graph_tips_=!snapshot_graph_tips_;
                 snapshot_dialog_error_.clear();
             };
             auto confirm_snapshot=[&]() {
@@ -2760,27 +2858,27 @@ void Visualizer::processEvents() {
                     snapshot_dialog_visible_=false;
                     snapshot_dialog_error_.clear();
                 } else if(key->code==vizgfx::Keyboard::Key::Up) {
-                    snapshot_dialog_selected_=(snapshot_dialog_selected_+5)%6;
+                    snapshot_dialog_selected_=(snapshot_dialog_selected_+6)%7;
                 } else if(key->code==vizgfx::Keyboard::Key::Down || key->code==vizgfx::Keyboard::Key::Tab) {
-                    snapshot_dialog_selected_=(snapshot_dialog_selected_+1)%6;
+                    snapshot_dialog_selected_=(snapshot_dialog_selected_+1)%7;
                 } else if(key->code==vizgfx::Keyboard::Key::Space) {
-                    if(snapshot_dialog_selected_<4) toggle_option(snapshot_dialog_selected_);
+                    if(snapshot_dialog_selected_<5) toggle_option(snapshot_dialog_selected_);
                 } else if(key->code==vizgfx::Keyboard::Key::Enter) {
-                    if(snapshot_dialog_selected_<4) toggle_option(snapshot_dialog_selected_);
-                    else if(snapshot_dialog_selected_==4) confirm_snapshot();
+                    if(snapshot_dialog_selected_<5) toggle_option(snapshot_dialog_selected_);
+                    else if(snapshot_dialog_selected_==5) confirm_snapshot();
                     else snapshot_dialog_visible_=false;
                 }
             } else if(const auto* click=event.getIf<vizgfx::Event::MouseButtonPressed>()) {
                 if(click->button==vizgfx::Mouse::Button::Left) {
                     const float left=(float(window_width)-460.f)*.5f;
-                    const float top=(float(window_height)-292.f)*.5f;
+                    const float top=(float(window_height)-326.f)*.5f;
                     const float x=float(click->position.x),y=float(click->position.y);
-                    if(x>=left+12.f && x<=left+448.f && y>=top+67.f && y<top+207.f) {
+                    if(x>=left+12.f && x<=left+448.f && y>=top+67.f && y<top+237.f) {
                         const size_t option=static_cast<size_t>((y-(top+67.f))/34.f);
-                        if(option<4) { snapshot_dialog_selected_=option;toggle_option(option); }
-                    } else if(y>=top+220.f && y<=top+254.f && x>=left+246.f && x<=left+442.f) {
-                        if(x<left+360.f) { snapshot_dialog_selected_=4;confirm_snapshot(); }
-                        else { snapshot_dialog_selected_=5;snapshot_dialog_visible_=false; }
+                        if(option<5) { snapshot_dialog_selected_=option;toggle_option(option); }
+                    } else if(y>=top+254.f && y<=top+288.f && x>=left+246.f && x<=left+442.f) {
+                        if(x<left+360.f) { snapshot_dialog_selected_=5;confirm_snapshot(); }
+                        else { snapshot_dialog_selected_=6;snapshot_dialog_visible_=false; }
                     }
                 }
             }
@@ -2806,13 +2904,16 @@ void Visualizer::processEvents() {
         if (const auto* key = event.getIf<vizgfx::Event::KeyPressed>()) {
             if (show_model_graph_) {
                 if (key->code==vizgfx::Keyboard::Key::N || key->code==vizgfx::Keyboard::Key::Escape) {
-                    show_model_graph_=false;
+                    show_model_graph_=false;model_graph_dragging_=false;
                     std::atomic_load(&runtime_config_)->requestModelGraph(false);
                 } else if (key->code==vizgfx::Keyboard::Key::Down) model_graph_y_+=100.f;
                 else if (key->code==vizgfx::Keyboard::Key::Up) model_graph_y_-=100.f;
                 else if (key->code==vizgfx::Keyboard::Key::Right) model_graph_x_+=150.f;
                 else if (key->code==vizgfx::Keyboard::Key::Left) model_graph_x_-=150.f;
-                else if (key->code==vizgfx::Keyboard::Key::R) model_graph_x_=model_graph_y_=0.f;
+                else if (key->code==vizgfx::Keyboard::Key::R) {
+                    model_graph_x_=model_graph_y_=0.f;model_graph_zoom_=1.f;
+                    model_graph_dragging_=false;model_graph_camera_changed_=false;
+                }
                 else if (key->code==vizgfx::Keyboard::Key::X) model_graph_png_requested_=true;
                 continue;
             }
@@ -2837,13 +2938,33 @@ void Visualizer::processEvents() {
             }
         }
         if (show_model_graph_) {
-            if (const auto* wheel=event.getIf<vizgfx::Event::MouseWheelScrolled>())
-                model_graph_y_-=wheel->delta*80.f;
-            if (const auto* click=event.getIf<vizgfx::Event::MouseButtonPressed>()) {
-                if(click->button==vizgfx::Mouse::Button::Left)
-                    for(const auto& hit:model_graph_hits_)
-                        if(hit.first.contains({float(click->position.x),float(click->position.y)}))
-                            model_graph_selected_=hit.second;
+            if (const auto* wheel=event.getIf<vizgfx::Event::MouseWheelScrolled>()) {
+                const vizgfx::Vector2f point{float(wheel->position.x),float(wheel->position.y)};
+                if(model_graph_canvas_.contains(point)) {
+                    const float zoom=std::clamp(model_graph_zoom_*std::pow(1.15f,wheel->delta),.08f,4.f);
+                    model_graph_x_+=(point.x-model_graph_canvas_.position.x)*(1.f/model_graph_zoom_-1.f/zoom);
+                    model_graph_y_+=(point.y-model_graph_canvas_.position.y)*(1.f/model_graph_zoom_-1.f/zoom);
+                    model_graph_zoom_=zoom;model_graph_camera_changed_=true;
+                    model_graph_hits_.clear();
+                }
+            } else if (const auto* click=event.getIf<vizgfx::Event::MouseButtonPressed>()) {
+                const vizgfx::Vector2f point{float(click->position.x),float(click->position.y)};
+                if(model_graph_canvas_.contains(point)) {
+                    model_graph_dragging_=true;model_graph_last_mouse_=point;
+                    if(click->button==vizgfx::Mouse::Button::Left)
+                        for(const auto& hit:model_graph_hits_)
+                            if(hit.first.contains(point))model_graph_selected_=hit.second;
+                }
+            } else if(event.is<vizgfx::Event::MouseButtonReleased>() || event.is<vizgfx::Event::FocusLost>()) {
+                model_graph_dragging_=false;
+            } else if(const auto* move=event.getIf<vizgfx::Event::MouseMoved>()) {
+                if(model_graph_dragging_) {
+                    const vizgfx::Vector2f point{float(move->position.x),float(move->position.y)};
+                    model_graph_x_-=(point.x-model_graph_last_mouse_.x)/model_graph_zoom_;
+                    model_graph_y_-=(point.y-model_graph_last_mouse_.y)/model_graph_zoom_;
+                    model_graph_last_mouse_=point;model_graph_camera_changed_=true;
+                    model_graph_hits_.clear();
+                }
             }
             continue;
         }
@@ -2949,7 +3070,7 @@ void Visualizer::processEvents() {
                 const bool metrics_content_hit = clicked_panel == PanelId::Metrics &&
                     panelContentRect(PanelId::Metrics).contains(mouse);
                 if (metrics_content_hit && last_debug_json_button_rect_ && last_debug_json_button_rect_->contains(mouse)) {
-                    debug_json_dialog_.open();
+                    debug_json_dialog_.open(std::atomic_load(&runtime_config_)->debugJsonDirectory());
                     continue;
                 }
                 if (metrics_content_hit && last_pause_button_rect_ && last_pause_button_rect_->contains(mouse)) {
@@ -3018,7 +3139,10 @@ void Visualizer::processEvents() {
                 }
 
                 if (metrics_content_hit && last_live_recon_loss_box_.has_value() && last_live_recon_loss_box_->contains(mouse)) {
-                    live_ui_recon_loss_index_ = (live_ui_recon_loss_index_ + 1) % 6;
+                    const int next = mimir::viz::nextReconstructionLoss(live_ui_recon_loss_index_, 1,
+                        std::atomic_load(&runtime_config_));
+                    if (next == live_ui_recon_loss_index_) continue;
+                    live_ui_recon_loss_index_ = next;
                     live_overrides_enabled_.store(true, std::memory_order_relaxed);
                     publish_live_params(true);
                     continue;
@@ -3138,6 +3262,24 @@ void Visualizer::processEvents() {
                     }
                 }
                 if (selected_tip) continue;
+
+                bool toggled_generated_text = false;
+                if (clicked_panel == PanelId::Generated && panelContentRect(PanelId::Generated).contains(mouse)) {
+                    float text_y = panelContentRect(PanelId::Generated).position.y - panel_scroll_y_[static_cast<size_t>(PanelId::Generated)];
+                    for (auto& item : generated_texts_) {
+                        const vizgfx::Vector2f local_mouse{mouse.x - panelContentRect(PanelId::Generated).position.x - 10.f, mouse.y - text_y};
+                        text_y += item.layout_height;
+                        if (!item.reference.empty() && item.reference_toggle.contains(local_mouse)) {
+                            item.reference_expanded = !item.reference_expanded;
+                        } else if (!item.details.empty() && item.details_toggle.contains(local_mouse)) {
+                            item.details_expanded = !item.details_expanded;
+                        } else continue;
+                        item.layout_width = -1.f;
+                        toggled_generated_text = true;
+                        break;
+                    }
+                }
+                if (toggled_generated_text) continue;
 
                 // Sélection directe des images générées au clic.
                 bool selected_generated = false;
@@ -3431,7 +3573,7 @@ void Visualizer::processEvents() {
                 help_scroll_y_=0.f;
             }
             if (code == vizgfx::Keyboard::Key::D)
-                debug_json_dialog_.open();
+                debug_json_dialog_.open(std::atomic_load(&runtime_config_)->debugJsonDirectory());
             if (code == vizgfx::Keyboard::Key::E) {
                 snapshot_dialog_visible_=true;
                 snapshot_dialog_selected_=0;
@@ -3883,43 +4025,93 @@ bool Visualizer::saveSnapshotPng() {
         if(snapshot_include_output_ && has_output_thumb_ && !output_thumb_.pixels.empty())
             tips.push_back({&output_thumb_,output_thumb_label_,"Outputs"});
 
+        model_graph_display_=std::atomic_load(&runtime_config_)->modelGraph();
+        std::vector<int> tip_nodes(tips.size(),-1);
+        if(snapshot_graph_tips_ && model_graph_display_) {
+            const auto& nodes=model_graph_display_->at("nodes");
+            for(size_t i=0;i<tips.size();++i) {
+                size_t best=0;
+                for(size_t n=0;n<nodes.size();++n) {
+                    const auto name=nodes[n].value("name",std::string());
+                    const auto at=tips[i].label.find(name);
+                    if(!name.empty() && name.size()>best && at!=std::string::npos &&
+                       (at==0 || tips[i].label[at-1]=='/') &&
+                       (at+name.size()==tips[i].label.size() || tips[i].label[at+name.size()]=='/' ||
+                        tips[i].label[at+name.size()]==' ')) {
+                        best=name.size();tip_nodes[i]=int(n);
+                    }
+                }
+                tips[i].category=tip_nodes[i]<0 ? "Sans couche associee / projections et sorties" :
+                    std::to_string(tip_nodes[i])+" | "+nodes[tip_nodes[i]].value("name",std::string())+
+                    " | "+nodes[tip_nodes[i]].value("type",std::string());
+            }
+        }
         vizgfx::Image sheet_image;
         if(!tips.empty()) {
-            constexpr unsigned margin=18,thumb=112,cell_w=196,label_chars=26,label_line_h=15;
-            auto wrap_label=[=](const std::string& label) {
+            constexpr unsigned margin=18,thumb=112,cell_w=300,label_line_h=17;
+            auto wrap_label=[&](const std::string& value,float text_width=280.f,unsigned text_size=13) {
                 std::vector<std::string> lines;
-                for(size_t start=0;start<label.size();) {
-                    size_t end=std::min(label.size(),start+label_chars);
-                    if(end<label.size()) {
-                        while(end>start &&
-                              (static_cast<unsigned char>(label[end])&0xC0u)==0x80u) --end;
-                    }
-                    lines.push_back(label.substr(start,end-start));
-                    start=end;
-                }
-                if(lines.empty()) lines.emplace_back();
+                MimirViz::wrapMeasuredUtf8(value,text_width,[&](const std::string& part) {
+                    if(!font_loaded)return float(part.size())*float(text_size);
+                    vizgfx::Text label(font,vizgfx::String::fromUtf8(part.begin(),part.end()),text_size);
+                    const auto bounds=label.getLocalBounds();return bounds.position.x+bounds.size.x;
+                },[&](const std::string& part){lines.push_back(part);});
+                if(lines.empty())lines.emplace_back();
                 return lines;
             };
             std::vector<std::vector<std::string>> wrapped_labels;
             wrapped_labels.reserve(tips.size());
-            for(const auto& tip:tips)wrapped_labels.push_back(wrap_label(tip.label));
-            const unsigned sheet_width=std::max(base_size.x,800u);
-            const unsigned columns=std::max(1u,(sheet_width-2*margin)/cell_w);
+            for(const auto& tip:tips) {
+                auto lines=wrap_label(tip.label);
+                const BlockFrame* frame=nullptr;
+                for(const auto& candidate:last_block_frames_)if(candidate.label==tip.label) { frame=&candidate;break; }
+                auto append=[&](const std::string& value) {
+                    std::istringstream stream(value);std::string part;
+                    while(std::getline(stream,part)) {
+                        const auto wrapped=wrap_label(part);
+                        lines.insert(lines.end(),wrapped.begin(),wrapped.end());
+                    }
+                };
+                if(frame && !frame->tensor_info.empty()) {
+                    for(const auto& section:mimir::viz::decodeTipSections(frame->tensor_info)) {
+                        append(section.first);append(section.second);
+                    }
+                } else {
+                    append("Informations du tenseur : indisponibles");
+                    append("Pixels affiches : "+std::to_string(tip.image->w)+" x "+
+                        std::to_string(tip.image->h)+" x "+std::to_string(tip.image->channels));
+                }
+                wrapped_labels.push_back(std::move(lines));
+            }
+            const unsigned sheet_width=std::max(base_size.x,snapshot_graph_tips_?1800u:1000u);
+            const unsigned graph_gutter=snapshot_graph_tips_?220u:0u;
+            const unsigned columns=snapshot_graph_tips_?1u:std::max(1u,(sheet_width-2*margin)/cell_w);
             std::vector<std::string> categories;
             for(const auto& tip:tips)
                 if(std::find(categories.begin(),categories.end(),tip.category)==categories.end())
                     categories.push_back(tip.category);
+            if(snapshot_graph_tips_ && model_graph_display_) {
+                std::stable_sort(categories.begin(),categories.end(),[&](const auto& a,const auto& b) {
+                    auto id=[&](const auto& category) {
+                        for(size_t i=0;i<tips.size();++i)if(tips[i].category==category && tip_nodes[i]>=0)return tip_nodes[i];
+                        return std::numeric_limits<int>::max();
+                    };
+                    return id(a)<id(b);
+                });
+            }
             struct Row { std::vector<size_t> items; size_t label_lines=1; unsigned y=0; };
-            struct Group { std::string name; unsigned y=0; std::vector<Row> rows; };
+            struct Group { std::string name; unsigned x=0,y=0,height=0,width=560; std::vector<Row> rows; };
             std::vector<Group> groups;
             unsigned sheet_height=52;
             for(const auto& category:categories) {
                 Group group;group.name=category;group.y=sheet_height;sheet_height+=30;
                 std::vector<size_t> indexes;
                 for(size_t i=0;i<tips.size();++i)if(tips[i].category==category)indexes.push_back(i);
-                for(size_t begin=0;begin<indexes.size();begin+=columns) {
+                const size_t group_columns=snapshot_graph_tips_?std::min<size_t>(2,indexes.size()):columns;
+                if(snapshot_graph_tips_ && group_columns>1)group.width=1120;
+                for(size_t begin=0;begin<indexes.size();begin+=group_columns) {
                     Row row;row.y=sheet_height;
-                    const size_t end=std::min(indexes.size(),begin+columns);
+                    const size_t end=std::min(indexes.size(),begin+group_columns);
                     for(size_t i=begin;i<end;++i) {
                         row.items.push_back(indexes[i]);
                         row.label_lines=std::max(row.label_lines,wrapped_labels[indexes[i]].size());
@@ -3927,48 +4119,120 @@ bool Visualizer::saveSnapshotPng() {
                     sheet_height+=thumb+18+static_cast<unsigned>(row.label_lines)*label_line_h+14;
                     group.rows.push_back(std::move(row));
                 }
+                group.height=sheet_height-group.y;
                 groups.push_back(std::move(group));
             }
-            vizgfx::RenderTexture sheet(vizgfx::Vector2u(sheet_width,sheet_height));
-            sheet.clear(vizgfx::Color(24,24,30));
-            if(font_loaded) {
-                vizgfx::Text title(font,"Tips du snapshot - labels complets",18);
-                title.setPosition({float(margin),8.f});title.setFillColor(vizgfx::Color(240,240,245));sheet.draw(title);
-            }
-            for(const auto& group:groups) {
-                if(font_loaded) {
-                    vizgfx::Text header(font,vizgfx::String::fromUtf8(group.name.begin(),group.name.end()),15);
-                    header.setPosition({float(margin),float(group.y+4)});header.setFillColor(vizgfx::Color(100,215,210));sheet.draw(header);
-                }
-                for(const auto& row:group.rows) {
-                    for(size_t column=0;column<row.items.size();++column) {
-                        const auto& tip=tips[row.items[column]];
-                        const float x=float(margin+column*cell_w),y=float(row.y);
-                        vizgfx::RectangleShape frame({float(thumb+4),float(thumb+4)});
-                        frame.setPosition({x-2.f,y-2.f});frame.setFillColor(vizgfx::Color::Transparent);
-                        frame.setOutlineColor(vizgfx::Color(150,150,175));frame.setOutlineThickness(1.f);sheet.draw(frame);
-                        vizgfx::Sprite sprite(tip.image->texture);
-                        sprite.setScale(tip.image->sprite.getScale());
-                        position_sprite_centered_in_box(sprite,x,y,float(thumb));sheet.draw(sprite);
-                        if(!font_loaded) continue;
-                        const auto& lines=wrapped_labels[row.items[column]];
-                        for(size_t line=0;line<lines.size();++line) {
-                            const std::string& part=lines[line];
-                            vizgfx::Text label(font,vizgfx::String::fromUtf8(part.begin(),part.end()),11);
-                            label.setPosition({x,y+float(thumb+7+line*label_line_h)});
-                            label.setFillColor(vizgfx::Color(235,235,240));sheet.draw(label);
-                        }
+            std::map<int,std::set<int>> tip_sources;
+            if(snapshot_graph_tips_ && model_graph_display_) {
+                std::set<int> represented;
+                for(int node:tip_nodes)if(node>=0)represented.insert(node);
+                std::map<int,std::vector<int>> parents;
+                for(const auto& edge:model_graph_display_->at("edges"))
+                    parents[edge.at("to").get<int>()].push_back(edge.at("from").get<int>());
+                for(int to:represented) {
+                    auto pending=parents[to];std::set<int> visited;
+                    while(!pending.empty()) {
+                        const int from=pending.back();pending.pop_back();
+                        if(!visited.insert(from).second)continue;
+                        if(represented.count(from))tip_sources[to].insert(from);
+                        else pending.insert(pending.end(),parents[from].begin(),parents[from].end());
                     }
                 }
             }
-            sheet.display();
-            sheet_image=sheet.getTexture().copyToImage();
+            if(snapshot_graph_tips_)for(auto& group:groups) {
+                const int node=tip_nodes[group.rows.front().items.front()];
+                const auto title=wrap_label(group.name,180.f,12);
+                std::string sources="Depuis : ";
+                for(int from:tip_sources[node])sources+="#"+std::to_string(from)+" ";
+                const auto refs=wrap_label(sources,190.f,12);
+                group.height=std::max(group.height,60u+unsigned(std::max(100.f,12.f+float(title.size())*15.f))+unsigned(refs.size())*17u);
+            }
+            if(snapshot_graph_tips_) {
+                unsigned y=52,x=0,row_height=0;
+                for(auto& group:groups) {
+                    if(x && x+group.width>sheet_width) { y+=row_height+24;x=0;row_height=0; }
+                    const unsigned old_y=group.y;group.x=x;group.y=y;
+                    for(auto& row:group.rows)row.y=y+(row.y-old_y);
+                    row_height=std::max(row_height,group.height);x+=group.width;
+                }
+                y+=row_height+24;
+                sheet_height=y;
+            }
+            // Tile tall exports to stay below GPU texture limits.
+            sheet_image=vizgfx::Image({sheet_width,sheet_height},vizgfx::Color(24,24,30));
+            for(unsigned tile_y=0;tile_y<sheet_height;tile_y+=2048) {
+                const unsigned tile_height=std::min(2048u,sheet_height-tile_y);
+                vizgfx::RenderTexture sheet(vizgfx::Vector2u(sheet_width,tile_height));
+                sheet.setView(vizgfx::View(make_rect(0.f,float(tile_y),float(sheet_width),float(tile_height))));
+                sheet.clear(vizgfx::Color(24,24,30));
+                if(font_loaded) {
+                    vizgfx::Text title(font,snapshot_graph_tips_?"Tips du snapshot - graphe des couches et activations":"Tips du snapshot - informations des tenseurs",18);
+                    title.setPosition({float(margin),8.f});title.setFillColor(vizgfx::Color(240,240,245));sheet.draw(title);
+                }
+                auto line=[&](float x1,float y1,float x2,float y2) {
+                    vizgfx::VertexArray path(vizgfx::PrimitiveType::LineStrip,2);
+                    path[0]={{x1,y1},vizgfx::Color(100,180,185)};
+                    path[1]={{x2,y2},vizgfx::Color(100,180,185)};sheet.draw(path);
+                };
+                for(const auto& group:groups) {
+                    if(snapshot_graph_tips_ && !group.rows.empty()) {
+                        const auto index=group.rows.front().items.front();
+                        const int node=tip_nodes[index];
+                        const float y=float(group.rows.front().y),gx=float(group.x+margin);
+                        std::string name=node<0?"Topologie indisponible":group.name;
+                        const auto lines=wrap_label(name,180.f,12);
+                        const float card_height=std::max(100.f,12.f+float(lines.size())*15.f);
+                        vizgfx::RectangleShape card({200.f,card_height});card.setPosition({gx,y});
+                        card.setFillColor(vizgfx::Color(32,44,58));sheet.draw(card);
+                        if(font_loaded)for(size_t i=0;i<lines.size();++i) {
+                            vizgfx::Text label(font,vizgfx::String::fromUtf8(lines[i].begin(),lines[i].end()),11);
+                            label.setPosition({gx+8.f,y+5.f+float(i*15)});sheet.draw(label);
+                        }
+                        line(gx+200.f,y+30.f,gx+graph_gutter-4.f,y+30.f);
+                        std::string sources="Depuis : ";
+                        for(int from:tip_sources[node])sources+="#"+std::to_string(from)+" ";
+                        if(tip_sources[node].empty())sources+=node<0?"non associe":"entree externe";
+                        const auto refs=wrap_label(sources,190.f,12);
+                        if(font_loaded)for(size_t i=0;i<refs.size();++i) {
+                            vizgfx::Text label(font,refs[i],12);label.setPosition({gx,y+card_height+10.f+float(i)*17.f});
+                            label.setFillColor(vizgfx::Color(150,210,215));sheet.draw(label);
+                        }
+                    }
+                    if(font_loaded) {
+                        const std::string heading=snapshot_graph_tips_ ? "Couche et activations" : group.name;
+                        vizgfx::Text header(font,vizgfx::String::fromUtf8(heading.begin(),heading.end()),15);
+                        header.setPosition({float(group.x+margin),float(group.y+4)});header.setFillColor(vizgfx::Color(100,215,210));sheet.draw(header);
+                    }
+                    for(const auto& row:group.rows) {
+                        for(size_t column=0;column<row.items.size();++column) {
+                            const auto& tip=tips[row.items[column]];
+                            const float x=float(group.x+margin+graph_gutter+column*cell_w),y=float(row.y);
+                            vizgfx::RectangleShape frame({float(thumb+4),float(thumb+4)});
+                            frame.setPosition({x-2.f,y-2.f});frame.setFillColor(vizgfx::Color::Transparent);
+                            frame.setOutlineColor(vizgfx::Color(150,150,175));frame.setOutlineThickness(1.f);sheet.draw(frame);
+                            vizgfx::Sprite sprite(tip.image->texture);
+                            sprite.setScale(tip.image->sprite.getScale());
+                            position_sprite_centered_in_box(sprite,x,y,float(thumb));sheet.draw(sprite);
+                            if(!font_loaded) continue;
+                            const auto& lines=wrapped_labels[row.items[column]];
+                            for(size_t line=0;line<lines.size();++line) {
+                                const std::string& part=lines[line];
+                                vizgfx::Text label(font,vizgfx::String::fromUtf8(part.begin(),part.end()),13);
+                                label.setPosition({x,y+float(thumb+7+line*label_line_h)});
+                                label.setFillColor(vizgfx::Color(235,235,240));sheet.draw(label);
+                            }
+                        }
+                    }
+                }
+                sheet.display();
+                if(!sheet_image.copy(sheet.getTexture().copyToImage(),{0,tile_y}))return false;
+            }
         }
         if(!include_window && tips.empty()) {
             std::cerr<<"[Viz] Echec snapshot PNG: aucun contenu selectionne n'est disponible."<<std::endl;
             return false;
         }
-        const unsigned output_width=include_window?base_size.x:sheet_image.getSize().x;
+        const unsigned output_width=std::max(include_window?base_size.x:0u,sheet_image.getSize().x);
         const unsigned output_height=(include_window?base_size.y:0)+
             (tips.empty()?0:sheet_image.getSize().y);
         vizgfx::Image snapshot({output_width,output_height},vizgfx::Color(24,24,30));
@@ -4018,60 +4282,75 @@ bool Visualizer::saveModelGraphPng() {
     try {
         const auto& nodes=graph->at("nodes");
         const auto layout=Mimir::Viz::modelGraphTree(*graph);
-        constexpr float header_height=100.f;
-        const auto width=static_cast<unsigned>(std::max(640.f,std::ceil(layout.width()+32.f)));
-        const auto height=static_cast<unsigned>(std::max(220.f,std::ceil(layout.height()+header_height+12.f)));
-        constexpr unsigned tile_width=4096,tile_height=2048;
-        const vizgfx::Color background(16,23,32);
+        const Mimir::Viz::ModelGraphExportSections atlas(layout);
+        unsigned panel_width=640;
+        for(const auto& section:atlas.sections)panel_width=std::max(panel_width,unsigned(std::ceil(section.right-section.left+32.f)));
+        std::vector<std::vector<std::string>> headers(atlas.sections.size());
+        float header_height=0;
+        for(size_t section=0;section<atlas.sections.size();++section) {
+            std::vector<std::string> values={
+                "Planner : "+graph->value("mode",std::string("inconnu"))+" | "+
+                (graph->value("training",false)?"training":"inference")+" | "+std::to_string(nodes.size())+" couches",
+                Mimir::Viz::modelGraphSummary(*graph),
+                "Fusion graphe : regroupement | Kernel : fusion du planner. Memoire et placements : estimations."};
+            std::string links="Liaisons inter-sections : ";bool linked=false;
+            for(const auto& edge:layout.edges) {
+                const size_t from=atlas.sectionForNode(layout,edge.from),to=atlas.sectionForNode(layout,edge.to);
+                if(from!=to && (from==section || to==section)) {
+                    links+="#"+std::to_string(edge.from)+" (S"+std::to_string(from+1)+") -> #"+
+                        std::to_string(edge.to)+" (S"+std::to_string(to+1)+") ; ";linked=true;
+                }
+            }
+            if(linked)values.push_back(links);
+            for(const auto& value:values) {
+                const auto lines=Mimir::Viz::graphTextLines(value,std::min(1200.f,float(panel_width)-40.f),13);
+                headers[section].insert(headers[section].end(),lines.begin(),lines.end());
+            }
+            header_height=std::max(header_height,58.f+18.f*float(headers[section].size()));
+        }
+        const unsigned panel_height=unsigned(std::ceil(layout.height()+header_height+12.f));
+        const unsigned columns=std::min<unsigned>(4,std::max(1u,unsigned(std::ceil(std::sqrt(
+            float(atlas.sections.size())*float(panel_height)/float(panel_width))))));
+        const unsigned used_columns=std::min<unsigned>(columns,unsigned(atlas.sections.size()));
+        const unsigned width=used_columns*panel_width;
+        const unsigned height=((unsigned(atlas.sections.size())+used_columns-1)/used_columns)*panel_height;
+        constexpr unsigned tile_width=2048,tile_height=2048;
+        const vizgfx::Color background(16,23,32),white(230,240,246),muted(160,180,200),accent(100,215,210);
         vizgfx::Image image({width,height},background);
-        const vizgfx::Color white(230,240,246),muted(160,180,200),accent(100,215,210);
-        for(unsigned tile_y=0;tile_y<height;tile_y+=tile_height) {
-            const unsigned current_height=std::min(tile_height,height-tile_y);
-            for(unsigned tile_x=0;tile_x<width;tile_x+=tile_width) {
-                const unsigned current_width=std::min(tile_width,width-tile_x);
-                vizgfx::RenderTexture canvas({current_width,current_height});
-                canvas.clear(background);
-                auto text=[&](float x,float y,const std::string& value,vizgfx::Color color,unsigned size=13) {
-                    vizgfx::Text label(font);label.setCharacterSize(size);label.setPosition({x,y});
-                    label.setFillColor(color);
-                    label.setString(vizgfx::String::fromUtf8(value.begin(),value.end()));
-                    canvas.draw(label);
-                };
-                canvas.setView(vizgfx::View(make_rect(float(tile_x),
-                    float(tile_y)-header_height,float(current_width),float(current_height))));
-                if(tile_x==0 && tile_y==0) {
-                    text(20,-header_height+14.f,"GRAPHE COMPLET DU MODELE",accent,20);
-                    text(20,-header_height+44.f,"Planner : "+graph->value("mode",std::string("inconnu"))+
-                        " | "+(graph->value("training",false)?"training":"inference")+
-                        " | "+std::to_string(nodes.size())+" nodes",white,13);
-                    text(20,-header_height+68.f,
-                        "Connections orthogonales, fleches vers les nodes cibles.",muted,12);
-                }
-                Mimir::Viz::drawModelGraphFusionBlocks(canvas,layout,text);
-                Mimir::Viz::drawModelGraphTreeEdges(canvas,layout,std::numeric_limits<size_t>::max());
-                for(size_t i=0;i<nodes.size();++i) {
-                    const auto& node=nodes[i];
-                    const auto center=layout.position(i);
-                    const float x=center.x-layout.card_width*.5f;
-                    const float y=center.y-layout.card_height*.5f;
-                    const auto color=Mimir::Viz::graphLaneColor(layout.lanes[i]);
-                    vizgfx::RectangleShape card({layout.card_width,layout.card_height});
-                    card.setPosition({x,y});card.setFillColor(vizgfx::Color(24,33,46));
-                    card.setOutlineColor(color);card.setOutlineThickness(1.f);canvas.draw(card);
-                    text(x+8.f,y+5.f,std::to_string(i)+"  "+node.value("name",std::string()),white,13);
-                    text(x+8.f,y+25.f,node.value("type",std::string())+"  |  "+
-                        node.value("runtime",std::string("non planifie")),color,11);
-                    std::string badges="params "+node.value("parameters",nlohmann::json(0)).dump();
-                    if(node.value("graph_fused",false))badges+="  | fusion";
-                    if(node.value("kernel_fused",false))badges+="  | kernel";
-                    if(node.value("skip",false))badges+="  | skip";
-                    text(x+8.f,y+45.f,badges,muted,10);
-                }
-                canvas.display();
-                const auto tile=canvas.getTexture().copyToImage();
-                if(!image.copy(tile,{tile_x,tile_y})) {
-                    std::cerr<<"[Viz] Echec assemblage des tuiles du graphe."<<std::endl;
-                    return false;
+        for(size_t section_index=0;section_index<atlas.sections.size();++section_index) {
+            const auto& section=atlas.sections[section_index];
+            const unsigned origin_x=unsigned(section_index%used_columns)*panel_width;
+            const unsigned origin_y=unsigned(section_index/used_columns)*panel_height;
+            for(unsigned tile_y=0;tile_y<panel_height;tile_y+=tile_height) {
+                const unsigned current_height=std::min(tile_height,panel_height-tile_y);
+                for(unsigned tile_x=0;tile_x<panel_width;tile_x+=tile_width) {
+                    const unsigned current_width=std::min(tile_width,panel_width-tile_x);
+                    vizgfx::RenderTexture canvas({current_width,current_height});canvas.clear(background);
+                    auto text=[&](float x,float y,const std::string& value,vizgfx::Color color,unsigned size=13) {
+                        vizgfx::Text label(font);label.setCharacterSize(size);label.setPosition({x,y});label.setFillColor(color);
+                        label.setString(vizgfx::String::fromUtf8(value.begin(),value.end()));canvas.draw(label);
+                    };
+                    canvas.setView(vizgfx::View(make_rect(section.left+float(tile_x),float(tile_y)-header_height,
+                        float(current_width),float(current_height))));
+                    if(tile_x==0 && tile_y==0) {
+                        text(section.left+20,-header_height+12.f,"GRAPHE DU MODELE - SECTION "+
+                            std::to_string(section_index+1)+" / "+std::to_string(atlas.sections.size()),accent,20);
+                        for(size_t i=0;i<headers[section_index].size();++i)
+                            text(section.left+20,-header_height+44.f+float(i)*18.f,headers[section_index][i],muted,13);
+                    }
+                    auto local_layout=layout;
+                    local_layout.fusion_blocks.erase(std::remove_if(local_layout.fusion_blocks.begin(),local_layout.fusion_blocks.end(),
+                        [&](const auto& block){return block.x+block.width<section.left || block.x>=section.right;}),local_layout.fusion_blocks.end());
+                    Mimir::Viz::drawModelGraphFusionBlocks(canvas,local_layout,[&](float x,float y,const std::string& value,vizgfx::Color color,unsigned size) {
+                        text(std::max(section.left+12.f,x),y,value,color,size);
+                    });
+                    Mimir::Viz::drawModelGraphTreeEdges(canvas,layout,std::numeric_limits<size_t>::max());
+                    for(size_t i=0;i<nodes.size();++i)if(atlas.sectionForNode(layout,i)==section_index)
+                        Mimir::Viz::drawModelGraphCard(canvas,layout,nodes[i],i,false,text);
+                    canvas.display();
+                    if(!image.copy(canvas.getTexture().copyToImage(),{origin_x+tile_x,origin_y+tile_y})) {
+                        std::cerr<<"[Viz] Echec assemblage des sections du graphe."<<std::endl;return false;
+                    }
                 }
             }
         }
@@ -4412,9 +4691,79 @@ void Visualizer::updatePickerSelection(vizgfx::Vector2f point) {
         picker_selection_source_.tensor_sample_channels,picker_anchor_x_,picker_anchor_y_,picker_end_x_,picker_end_y_);
 }
 
+void Visualizer::renderLayerSpatialTip(const mimir::viz::LayerSpatialSnapshot& spatial,
+        const vizgfx::FloatRect& bounds,const vizgfx::FloatRect& clip,vizgfx::Color accent) {
+    const auto scene=mimir::viz::buildLayerSpatialScene(spatial);
+    if (!scene.available || scene.panels.empty()) return;
+    const auto visible=bounds.findIntersection(clip);
+    if (!visible || visible->size.x<=0.f || visible->size.y<=0.f) return;
+    last_layer_spatial_tip_rect_=bounds;
+    const auto old_view=window->getView();
+    vizgfx::View viewport(*visible);
+    viewport.setViewport(make_rect(visible->position.x/float(std::max(1,window_width)),
+        visible->position.y/float(std::max(1,window_height)),
+        visible->size.x/float(std::max(1,window_width)),visible->size.y/float(std::max(1,window_height))));
+    window->setView(viewport);
+    vizgfx::RectangleShape background(bounds.size);background.setPosition(bounds.position);
+    background.setFillColor(vizgfx::Color(13,18,28));background.setOutlineColor(vizgfx::Color(70,88,112));
+    background.setOutlineThickness(1.f);window->draw(background);
+    const auto isometric=[](const std::array<float,3>& p) {
+        return vizgfx::Vector2f{.8660254f*p[0]-.5f*p[2],-.76f*p[1]+.28f*(p[0]+p[2])};
+    };
+    std::array<float,2> minimum{{std::numeric_limits<float>::max(),std::numeric_limits<float>::max()}},maximum{{-minimum[0],-minimum[1]}};
+    for(const auto& panel:scene.panels)for(unsigned corner=0;corner<8;++corner) {
+        std::array<float,3> position;
+        for(size_t axis=0;axis<3;++axis)position[axis]=(corner&(1u<<axis))?panel.maximum[axis]:panel.minimum[axis];
+        const auto p=isometric(position);
+        minimum[0]=std::min(minimum[0],p.x);minimum[1]=std::min(minimum[1],p.y);
+        maximum[0]=std::max(maximum[0],p.x);maximum[1]=std::max(maximum[1],p.y);
+    }
+    const float scale=std::min((bounds.size.x-28.f)/std::max(.01f,maximum[0]-minimum[0]),
+        (bounds.size.y-38.f)/std::max(.01f,maximum[1]-minimum[1]));
+    const auto project=[&](const std::array<float,3>& position) {
+        const auto p=isometric(position);
+        return vizgfx::Vector2f{bounds.position.x+bounds.size.x*.5f+(p.x-(minimum[0]+maximum[0])*.5f)*scale,
+            bounds.position.y+bounds.size.y*.5f+(p.y-(minimum[1]+maximum[1])*.5f)*scale};
+    };
+    const auto line=[&](vizgfx::Vector2f a,vizgfx::Vector2f b,vizgfx::Color color) {
+        vizgfx::VertexArray vertices(vizgfx::PrimitiveType::LineStrip,2);
+        vertices[0].position=a;vertices[1].position=b;vertices[0].color=vertices[1].color=color;window->draw(vertices);
+    };
+    for(const auto& panel:scene.panels) {
+        for(unsigned corner=0;corner<8;++corner)for(unsigned axis=0;axis<3;++axis)if(!(corner&(1u<<axis))) {
+            std::array<float,3> a,b;
+            for(size_t dimension=0;dimension<3;++dimension)
+                a[dimension]=b[dimension]=(corner&(1u<<dimension))?panel.maximum[dimension]:panel.minimum[dimension];
+            b[axis]=panel.maximum[axis];line(project(a),project(b),vizgfx::Color(116,148,182,150));
+        }
+    }
+    double amplitude=0.;for(const auto& sample:spatial.samples)
+        if(std::isfinite(sample.value))amplitude=std::max(amplitude,std::abs(double(sample.value)));
+    for(const auto& point:scene.points) {
+        if(point.sample_index>=spatial.samples.size())continue;
+        const auto& sample=spatial.samples[point.sample_index];if(!std::isfinite(sample.value))continue;
+        const auto p=project(point.position);
+        const float value=amplitude>0.?float(std::abs(double(sample.value))/amplitude):0.f;
+        const auto alpha=uint8_t(90.f+165.f*std::sqrt(value));
+        const auto color=sample.value>0.f?vizgfx::Color(239,116,99,alpha):sample.value<0.f?
+            vizgfx::Color(94,167,235,alpha):vizgfx::Color(150,160,177,120);
+        vizgfx::RectangleShape marker({3.5f,3.5f});marker.setPosition({p.x-1.75f,p.y-1.75f});marker.setFillColor(color);
+        window->draw(marker);
+        const auto hit=make_rect(p.x-4.f,p.y-4.f,8.f,8.f);
+        if(visible->contains(p))last_layer_spatial_tip_hits_.push_back({hit,point.sample_index});
+    }
+    if(font_loaded) {
+        vizgfx::Text caption(font);caption.setCharacterSize(10);caption.setFillColor(accent);
+        const std::string axes=scene.axis_names[0]+" × "+scene.axis_names[1]+" × "+scene.axis_names[2];
+        caption.setString(vizgfx::String::fromUtf8(axes.begin(),axes.end()));caption.setPosition({bounds.position.x+8.f,bounds.position.y+5.f});window->draw(caption);
+    }
+    window->setView(old_view);
+}
+
 void Visualizer::renderZoomOverlay() {
     last_picker_text_.clear();
     last_picker_rect_.reset();
+    last_layer_spatial_tip_rect_.reset();last_layer_spatial_tip_hits_.clear();last_layer_spatial_tip_text_.clear();
     picker_image_rect_.reset(); picker_image_clip_.reset(); picker_selection_rect_.reset();
     if (!window) return;
 
@@ -4665,8 +5014,10 @@ void Visualizer::renderZoomOverlay() {
             row(picker_selection_raw_?"Tenseur : capture figee":"Pixels affiches uint8 : capture figee");
             wrapped_row("Source : "+picker_selection_source_.label);
             if(!picker_selection_source_.tensor_info.empty()) {
-                std::istringstream info(picker_selection_source_.tensor_info);
-                for(std::string line;std::getline(info,line);) wrapped_row("Tensor : "+line);
+                for (const auto& section : mimir::viz::decodeTipSections(picker_selection_source_.tensor_info)) {
+                    wrapped_row(section.first);
+                    wrapped_row(section.second);
+                }
             }
             if(picker_selection_raw_) {
                 row(vector_preview?"Vecteur 1D projete sur une grille de preview":"Carte d'activations spatiale");
@@ -4892,43 +5243,63 @@ void Visualizer::renderZoomOverlay() {
     draw_value("model", parsed.model.empty() ? std::string("visualizer") : parsed.model);
     draw_value("source", display_tag == "?" ? std::string("synthetic") : std::string("model"));
 
-    if (selected_frame && !selected_frame->tensor_info.empty()) {
-        draw_section("STATISTIQUES DU TENSEUR");
-        std::istringstream info(selected_frame->tensor_info);
-        size_t detail_index = 0;
-        for (std::string line; std::getline(info, line);) {
-            size_t start = 0;
-            while (start <= line.size()) {
-                const size_t separator = line.find(" | ", start);
-                std::string item = line.substr(start,
-                    separator == std::string::npos ? std::string::npos : separator - start);
-                const size_t first = item.find_first_not_of(" \t\r");
-                if (first != std::string::npos) {
-                    item.erase(0, first);
-                    const size_t last = item.find_last_not_of(" \t\r");
-                    item.erase(last + 1);
-                    ++detail_index;
-                    const size_t key_end = item.find_first_of(":=");
-                    std::string heading;
-                    std::string value;
-                    if (key_end != std::string::npos && key_end + 1 < item.size() &&
-                        !(item[key_end] == ':' && item.compare(key_end, 3, "://") == 0)) {
-                        heading = item.substr(0, key_end);
-                        value = item.substr(key_end + 1);
-                        const size_t value_first = value.find_first_not_of(" \t");
-                        value = value_first == std::string::npos
-                            ? std::string() : value.substr(value_first);
-                    } else {
-                        heading = "Détail " + std::to_string(detail_index);
-                        value = std::move(item);
-                    }
-                    draw_tensor_subsection(heading, value);
+    if(selected_frame) {
+        const auto& spatial=selected_frame->spatial;
+        const bool spatial_layer=spatial.spatial_rank>0 || spatial.shape.size()>=2 ||
+            spatial.layer_type.find("Conv")!=std::string::npos;
+        if(spatial_layer) {
+            draw_section("COMPOSITION DL EN 3D");
+            const auto scene=mimir::viz::buildLayerSpatialScene(spatial);
+            std::ostringstream dimensions;
+            for(size_t axis=0;axis<spatial.shape.size();++axis)
+                dimensions << (axis?" × ":"") << (axis<spatial.axes.size()?spatial.axes[axis]:"D"+std::to_string(axis))
+                    << '=' << spatial.shape[axis];
+            last_layer_spatial_tip_text_=spatial.layer_type+" · "+spatial.layout+" · "+dimensions.str();
+            if(!scene.available) {
+                last_layer_spatial_tip_text_+=" · "+(spatial.reason.empty()?scene.reason:spatial.reason);
+                draw_text("Géométrie indisponible : "+(spatial.reason.empty()?scene.reason:spatial.reason),11,vizgfx::Color(215,184,132));
+            } else {
+                draw_text(dimensions.str(),11,vizgfx::Color(218,230,242),true);
+                const auto bounds=make_rect(text_x,text_y,text_w,190.f);
+                renderLayerSpatialTip(spatial,bounds,make_rect(text_x,pad+8.f,text_w,sidebar_h-16.f),accent);
+                text_y+=196.f;
+                for(const auto& panel:scene.panels)draw_text(panel.label,10,vizgfx::Color(169,189,212));
+                std::ostringstream samples;samples << scene.points.size() << " valeurs exactes · " << scene.panels.size()
+                    << '/' << scene.total_panels << " facettes" << (spatial.sampled||scene.sampled?" · échantillonné":"");
+                draw_text(samples.str(),10,vizgfx::Color(169,189,212));last_layer_spatial_tip_text_+=" · "+samples.str();
+                const auto dimensions_string=[](const std::vector<int>& extents) {
+                    std::string value;for(int extent:extents)value+=(value.empty()?"":"×")+std::to_string(extent);return value;
+                };
+                if(!spatial.input_shape.empty())draw_value("entrée",dimensions_string(spatial.input_shape));
+                if(!spatial.kernel.empty()) {
+                    draw_value("noyau",dimensions_string(spatial.kernel));draw_value("stride",dimensions_string(spatial.stride));
+                    draw_value("padding",dimensions_string(spatial.padding));draw_value("dilation",dimensions_string(spatial.dilation));
+                    draw_value("groupes",std::to_string(spatial.groups));
                 }
-                if (separator == std::string::npos) break;
-                start = separator + 3;
+                draw_text("Axes à échelle commune ; canaux et tranches supplémentaires explicitement séparés.",10,vizgfx::Color(169,189,212));
+                draw_text("Source : "+spatial.source,10,vizgfx::Color(169,189,212));
+                std::string inspected="Survolez les points 3D pour lire indice, coordonnées et valeur capturée.";
+                for(const auto& hit:last_layer_spatial_tip_hits_)if(hit.first.contains(picker_mouse_) && hit.second<spatial.samples.size()) {
+                    const auto& sample=spatial.samples[hit.second];std::ostringstream value;
+                    value << '[' << sample.index << "] (";
+                    for(size_t axis=0;axis<sample.coordinates.size();++axis)value << (axis?",":"") << sample.coordinates[axis];
+                    value << ") = " << std::setprecision(8) << sample.value;inspected=value.str();break;
+                }
+                draw_text(inspected,10,vizgfx::Color(218,230,242));last_layer_spatial_tip_text_+=" · "+inspected;
             }
         }
     }
+
+    if (selected_frame && !selected_frame->tensor_info.empty()) {
+        draw_section("STATISTIQUES DU TENSEUR");
+        for (const auto& section : mimir::viz::decodeTipSections(selected_frame->tensor_info))
+            draw_tensor_subsection(section.first, section.second);
+    }
+    // Structured templates own their metrics. Generic image/training summaries
+    // remain available on ordinary tensor tips and the main Metrics panel.
+    const bool template_details=selected_frame &&
+        selected_frame->tensor_info.rfind("@mimir-tip-sections-v1\n",0)==0;
+    if (!template_details) {
     draw_section("STATISTIQUES DES PIXELS AFFICHES");
     draw_value("shape", std::to_string(img->w) + " x " + std::to_string(img->h) +
         " x " + std::to_string(img->channels));
@@ -4996,6 +5367,7 @@ void Visualizer::renderZoomOverlay() {
         std::to_string(current_allocator_memory_mb) + " MB allocator");
     draw_value("optimiseur", optimizerTypeName(static_cast<OptimizerType>(current_opt_type)));
     draw_value("optim step", std::to_string(current_opt_step));
+    }
     draw_text(show_picker_tooltip_ ? "I: info-bulle ON" : "I: info-bulle OFF", 11, vizgfx::Color(164,174,190));
     draw_text(show_feature_probe_ ? "F: features ON | Molette: defiler" : "F: features OFF | Molette: defiler", 11, vizgfx::Color(164,174,190));
     zoom_info_scroll_max_ = std::max(0.0f, text_y + zoom_info_scroll_ - (pad + sidebar_h) + 16.0f);
@@ -5239,7 +5611,16 @@ void Visualizer::addGeneratedImage(const std::vector<uint8_t>& image, int w, int
     }
 }
 
+void Visualizer::addGeneratedText(const std::string& prompt,const std::string& generation,
+                                  const std::string& reference,const std::string& details,bool validation) {
+    if (!enabled) return;
+    generated_texts_.push_back({prompt,generation,reference,details,validation,{}});
+    if (generated_texts_.size()>16) generated_texts_.erase(generated_texts_.begin());
+}
+
 void Visualizer::beginValidationImages() {
+    generated_texts_.erase(std::remove_if(generated_texts_.begin(),generated_texts_.end(),
+        [](const GeneratedText& text){return text.validation;}),generated_texts_.end());
     generated_images.erase(generated_images.begin(), generated_images.begin() + validation_image_count_);
     validation_image_count_ = 0;
     focus_generated_index_ = 0;
@@ -5268,14 +5649,15 @@ void Visualizer::setDatasetImage(const std::vector<uint8_t>& pixels, int w, int 
 
 void Visualizer::setDatasetText(const std::string& raw_text, const std::string& tags, const std::string& tokenized, const std::string& encoded) {
     if (!enabled) return;
-    const bool changed = dataset_text_raw != raw_text || dataset_text_tags != tags ||
-                         dataset_text_tokens != tokenized || dataset_text_encoded != encoded;
-    dataset_text_raw = raw_text;
-    dataset_text_tags = tags;
-    dataset_text_tokens = tokenized;
-    dataset_text_encoded = encoded;
+    std::string* current[]={&dataset_text_raw,&dataset_text_tags,&dataset_text_tokens,&dataset_text_encoded};
+    const std::string* incoming[]={&raw_text,&tags,&tokenized,&encoded};
+    for(size_t i=0;i<static_cast<size_t>(DatasetTextSection::Count);++i) {
+        if(*current[i]==*incoming[i]) continue;
+        *current[i]=*incoming[i];
+        dataset_text_layouts_[i].width=-1.f;
+        dataset_text_scroll_y_[i]=0.f;
+    }
     has_dataset_text = (!dataset_text_raw.empty() || !dataset_text_tags.empty() || !dataset_text_tokens.empty() || !dataset_text_encoded.empty());
-    if (changed) dataset_text_scroll_y_.fill(0.0f);
 }
 
 void Visualizer::setProjectionImage(const std::vector<uint8_t>& pixels, int w, int h, int channels, const std::string& label) {
@@ -5370,8 +5752,7 @@ void Visualizer::setLayerBlockImages(const std::vector<BlockFrame>& frames) {
         const std::string source = lowercase_ascii(
             parsed.path + " " + parsed.layer_path + " " + parsed.extra);
         if (source.find("out_concat") != std::string::npos ||
-            source.find("out_pack") != std::string::npos ||
-            source.find("/vec") != std::string::npos) {
+            source.find("out_pack") != std::string::npos) {
             continue;
         }
 
@@ -5678,6 +6059,10 @@ void Visualizer::updateMetrics(int epoch, int batch, float loss, float lr, float
     }
 }
 
+void Visualizer::setModelMetricText(const std::map<std::string, std::string>& text) {
+    current_model_metric_text_ = text;
+}
+
 void Visualizer::setModelMetrics(const std::map<std::string, double>& metrics) {
     current_model_metrics_ = metrics;
 }
@@ -5709,6 +6094,7 @@ void Visualizer::addLossPoint(float loss) {
 }
 
 void Visualizer::clearImages() {
+    generated_texts_.clear();
     generated_images.clear();
     validation_image_count_ = 0;
     detections_.clear();
@@ -6588,6 +6974,17 @@ void Visualizer::renderLayerBlocks() {
 
         position_sprite_centered_in_box(entry.img->sprite, static_cast<float>(x), static_cast<float>(y), static_cast<float>(thumb));
         window->draw(entry.img->sprite);
+        if(font_loaded && bi>=0 && size_t(bi)<layer_block_labels.size() &&
+           std::any_of(last_block_frames_.begin(),last_block_frames_.end(),[&](const BlockFrame& candidate) {
+               return candidate.label==layer_block_labels[size_t(bi)] && candidate.spatial.available;
+           })) {
+            vizgfx::RectangleShape badge({27.f,16.f});badge.setPosition({float(x+thumb-29),float(y+3)});
+            badge.setFillColor(vizgfx::Color(69,55,99,240));badge.setOutlineColor(vizgfx::Color(179,149,228));
+            badge.setOutlineThickness(1.f);window->draw(badge);
+            vizgfx::Text caption(font);caption.setCharacterSize(11);caption.setStyle(vizgfx::Text::Bold);
+            caption.setFillColor(vizgfx::Color(236,221,255));caption.setPosition({float(x+thumb-24),float(y+3)});
+            caption.setString("3D");window->draw(caption);
+        }
 
         vizgfx::RectangleShape label(vizgfx::Vector2f(static_cast<float>(thumb), static_cast<float>(label_h)));
         label.setPosition(vizgfx::Vector2f(static_cast<float>(x), static_cast<float>(y + thumb + 3)));
@@ -6649,7 +7046,7 @@ void Visualizer::renderLayerBlocks() {
 }
 
 void Visualizer::renderGeneratedImages() {
-    if (generated_images.empty()) {
+    if (generated_images.empty() && generated_texts_.empty()) {
         setPanelContentHeight(PanelId::Generated, 0.0f);
         last_generated_rects_.clear();
         last_generated_indices_.clear();
@@ -6671,8 +7068,6 @@ void Visualizer::renderGeneratedImages() {
     const size_t start_idx = 0;
     const int content_rows = std::max(1, static_cast<int>(
         (n + static_cast<size_t>(cols) - 1) / static_cast<size_t>(cols)));
-    setPanelContentHeight(PanelId::Generated,
-        static_cast<float>(content_rows * cell_h));
 
     last_generated_rects_.clear();
     last_generated_indices_.clear();
@@ -6699,6 +7094,80 @@ void Visualizer::renderGeneratedImages() {
         }
     }
 
+    float text_height=0.f;
+    if (font_loaded) {
+        const float width=std::max(32.f,std::min(900.f,area.size.x-40.f));
+        for (auto& item:generated_texts_) {
+            if(item.layout_width!=width) {
+                item.lines.clear();item.layout_height=0.f;item.layout_width=width;
+                item.layout_stage=item.layout_cursor=0;item.layout_paragraph_end=size_t(-1);item.layout_complete=false;
+                item.reference_toggle={};item.details_toggle={};
+            }
+            if(!item.layout_complete) {
+                struct Section {const std::string* value;unsigned size;vizgfx::Color color;float before,after;int toggle=0;};
+                const bool report=item.prompt=="Bilan fixe du pré-entraînement";
+                const std::string heading=report?"Bilan de validation":item.validation?"Validation":"Génération";
+                const std::string prompt_label="Prompt",response_label=report?"Mesures":"Réponse du modèle";
+                const std::string reference_button=item.reference_expanded?"[-] Masquer la référence":"[+] Voir la référence";
+                const std::string details_button=item.details_expanded?"[-] Masquer les paramètres":"[+] Paramètres de génération";
+                const vizgfx::Color muted(175,185,200),accent(120,200,255);
+                std::vector<Section> sections{{&heading,18,accent,0,14}};
+                if(!report) {
+                    sections.push_back({&prompt_label,13,muted,0,6});
+                    sections.push_back({&item.prompt,15,vizgfx::Color(225,230,240),0,14});
+                }
+                sections.push_back({&response_label,13,muted,8,6});
+                sections.push_back({&item.generation,16,vizgfx::Color(180,245,195),0,18});
+                if(!item.reference.empty()) {
+                    sections.push_back({&reference_button,14,accent,0,6,1});
+                    if(item.reference_expanded) sections.push_back({&item.reference,15,vizgfx::Color(195,200,210),0,6});
+                }
+                if(!item.details.empty()) {
+                    sections.push_back({&details_button,14,accent,0,6,2});
+                    if(item.details_expanded) sections.push_back({&item.details,13,muted,0,6});
+                }
+                vizgfx::Text measurement(font);size_t budget=64;
+                while(item.layout_stage<sections.size() && budget) {
+                    const auto& section=sections[item.layout_stage];
+                    if(item.layout_cursor==0) {
+                        item.layout_height+=section.before;
+                        const vizgfx::FloatRect toggle{{0.f,item.layout_height},{width,26.f}};
+                        if(section.toggle==1)item.reference_toggle=toggle;
+                        if(section.toggle==2)item.details_toggle=toggle;
+                    }
+                    measurement.setCharacterSize(section.size);
+                    item.layout_cursor=MimirViz::wrapMeasuredUtf8Page(*section.value,width,[&](const std::string& line) {
+                        measurement.setString(vizgfx::String::fromUtf8(line.begin(),line.end()));
+                        return measurement.getLocalBounds().size.x;
+                    },[&](std::string line) {
+                        item.lines.push_back({std::move(line),section.size,section.color,item.layout_height});
+                        item.layout_height+=float(section.size+5);--budget;
+                    },item.layout_cursor,budget,&item.layout_paragraph_end);
+                    if(item.layout_cursor>=section.value->size()) {
+                        item.layout_height+=section.after;++item.layout_stage;item.layout_cursor=0;item.layout_paragraph_end=size_t(-1);
+                    }
+                }
+                if(item.layout_stage==sections.size()) {item.layout_height+=16.f;item.layout_complete=true;}
+            }
+            const float item_y=float(start_y)+text_height;
+            if(item_y+item.layout_height>=area.position.y && item_y<=area.position.y+area.size.y) {
+                vizgfx::Text text(font);
+                // Cached lines are ordered: locate the visible range without
+                // drawing or measuring the rest of a long validation reference.
+                auto first=std::lower_bound(item.lines.begin(),item.lines.end(),area.position.y-item_y-24.f,
+                    [](const auto& line,float y){return line.y<y;});
+                for(auto line=first;line!=item.lines.end();++line) {
+                    const float y=item_y+line->y;
+                    if(y>area.position.y+area.size.y)break;
+                    text.setCharacterSize(line->size);text.setFillColor(line->color);
+                    text.setString(vizgfx::String::fromUtf8(line->text.begin(),line->text.end()));
+                    text.setPosition({float(start_x+10),y});window->draw(text);
+                }
+            }
+            text_height+=item.layout_height;
+        }
+    }
+    setPanelContentHeight(PanelId::Generated,text_height+(n ? float(content_rows*cell_h) : 0.f));
     for (size_t i = 0; i < n; ++i) {
         auto& img = generated_images[start_idx + i];
         
@@ -6706,7 +7175,7 @@ void Visualizer::renderGeneratedImages() {
         int row = static_cast<int>(i / static_cast<size_t>(cols));
         
         int x = start_x + col * cell_w;
-        int y = start_y + row * cell_h;
+        int y = start_y + static_cast<int>(text_height) + row * cell_h;
 
         // Cadre
         vizgfx::RectangleShape frame(vizgfx::Vector2f(img_display_size + 4, img_display_size + 4));
@@ -7012,6 +7481,73 @@ void Visualizer::renderLossGraph() {
     }
 }
 
+void Visualizer::updateLiveWeightDisplay(
+    const std::shared_ptr<const mimir::viz::LatentSpaceProjection>& projection,
+    bool realtime, double now) {
+    if (!projection || !projection->live_weight_mode) return;
+    constexpr double duration = .25;
+    const auto previous_positions = latent_space_live_weight_positions_;
+    bool new_target = false;
+    if (projection != latent_space_live_weight_projection_) {
+        auto scene = mimir::viz::buildLiveWeightDynamicsScene(*projection);
+        const auto& positions = scene.positions;
+        const auto previous = latent_space_live_weight_projection_;
+        const bool compatible = previous && projection->live_weight_baseline_available &&
+            projection->optimizer_step >= previous->optimizer_step &&
+            previous->generation == projection->generation &&
+            previous->live_weight_epoch == projection->live_weight_epoch &&
+            previous->model_name == projection->model_name && previous->architecture == projection->architecture;
+        std::unordered_map<std::string,size_t> old_indices;
+        if (compatible) for (size_t i = 0; i < latent_space_live_weight_labels_.size(); ++i)
+            old_indices.emplace(latent_space_live_weight_labels_[i], i);
+        std::vector<std::array<float,3>> from, current;
+        from.reserve(positions.size()); current.reserve(positions.size());
+        std::vector<std::string> labels; labels.reserve(positions.size());
+        new_target = !compatible || positions.size() != latent_space_live_weight_targets_.size();
+        for (size_t i = 0; i < positions.size(); ++i) {
+            const auto label = mimir::viz::liveWeightPointIdentity(projection->points[i]);
+            labels.push_back(label);
+            const auto old = old_indices.find(label);
+            if (old == old_indices.end() || old->second >= latent_space_live_weight_positions_.size()) {
+                from.push_back(positions[i]); current.push_back(positions[i]); new_target = true;
+            } else {
+                const size_t index = old->second;
+                from.push_back(latent_space_live_weight_from_[index]);
+                current.push_back(latent_space_live_weight_positions_[index]);
+                if (positions[i] != latent_space_live_weight_targets_[index]) new_target = true;
+            }
+        }
+        if (new_target) {
+            // A new capture starts at the coordinates actually seen. Newly
+            // sampled identities start at their own measured target.
+            from = current;
+            latent_space_live_weight_elapsed_ = realtime && compatible ? 0. : duration;
+        }
+        latent_space_live_weight_projection_ = projection;
+        latent_space_live_weight_labels_ = std::move(labels);
+        latent_space_live_weight_from_ = std::move(from);
+        latent_space_live_weight_positions_ = std::move(current);
+        latent_space_live_weight_targets_ = positions;
+        latent_space_live_weight_scene_ = std::move(scene);
+    }
+    // Stopping realtime freezes the current transition. Resuming does not
+    // integrate wall time spent paused; equal targets never restart motion.
+    if (!new_target && realtime && latent_space_live_weight_was_realtime_)
+        latent_space_live_weight_elapsed_ = std::min(duration, latent_space_live_weight_elapsed_ +
+            std::clamp(now - latent_space_live_weight_last_time_, 0., duration));
+    const float t = float(std::clamp(latent_space_live_weight_elapsed_ / duration, 0., 1.));
+    const float eased = t * t * (3.f - 2.f * t);
+    if (realtime || new_target) for (size_t i = 0; i < latent_space_live_weight_positions_.size(); ++i)
+        for (size_t axis = 0; axis < 3; ++axis)
+            latent_space_live_weight_positions_[i][axis] = t == 1.f ? latent_space_live_weight_targets_[i][axis] :
+                latent_space_live_weight_from_[i][axis] + eased *
+                    (latent_space_live_weight_targets_[i][axis] - latent_space_live_weight_from_[i][axis]);
+    if (latent_space_live_weight_positions_ != previous_positions)
+        ++latent_space_live_weight_geometry_revision_;
+    latent_space_live_weight_was_realtime_ = realtime;
+    latent_space_live_weight_last_time_ = now;
+}
+
 bool Visualizer::saveLatentSpaceExport() {
     const auto snapshot = latent_space_displayed_projection_;
     const auto control = std::atomic_load(&latent_space_control_);
@@ -7031,10 +7567,13 @@ bool Visualizer::saveLatentSpaceExport() {
         mimir::viz::LatentSpaceExportView view;
         view.organic = latent_space_displayed_organic_;
         view.heatspots = latent_space_displayed_heatspots_;
+        view.synapses = latent_space_displayed_synapses_;
         view.yaw = latent_space_displayed_yaw_; view.pitch = latent_space_displayed_pitch_;
+        view.pan_x=latent_space_displayed_pan_.x;view.pan_y=latent_space_displayed_pan_.y;
         view.zoom = latent_space_displayed_zoom_; view.correlation_threshold = latent_space_displayed_threshold_;
         view.correlation_show_all_candidates = latent_space_displayed_correlation_all_candidates_;
         view.width = latent_space_displayed_canvas_width_; view.height = latent_space_displayed_canvas_height_;
+        view.displayed_positions = latent_space_displayed_positions_;
         if (snapshot->correlation_mode)
             view.correlation_collected_observations = latent_space_displayed_correlation_observations_;
         const auto document = mimir::viz::latentSpaceExportDocument(*snapshot, view);
@@ -7075,6 +7614,7 @@ bool Visualizer::saveLatentSpaceExport() {
             std::unique_ptr<VizWindow> original;
             const int old_width = window_width, old_height = window_height;
             const float old_yaw = latent_space_yaw_, old_pitch = latent_space_pitch_, old_zoom = latent_space_zoom_;
+            const auto old_pan=latent_space_pan_;
             const float old_threshold = latent_space_correlation_threshold_;
             const bool old_all_candidates = latent_space_correlation_show_all_candidates_;
             const auto old_mouse = picker_mouse_;
@@ -7084,6 +7624,7 @@ bool Visualizer::saveLatentSpaceExport() {
                 window = std::move(original);
                 window_width = old_width; window_height = old_height;
                 latent_space_yaw_ = old_yaw; latent_space_pitch_ = old_pitch; latent_space_zoom_ = old_zoom;
+                latent_space_pan_=old_pan;
                 latent_space_correlation_threshold_ = old_threshold; picker_mouse_ = old_mouse;
                 latent_space_correlation_show_all_candidates_ = old_all_candidates;
                 latent_space_export_status_ = old_status; latent_space_export_rendering_ = false;
@@ -7094,6 +7635,7 @@ bool Visualizer::saveLatentSpaceExport() {
             window_width = static_cast<int>(latent_space_displayed_window_size_.x);
             window_height = static_cast<int>(latent_space_displayed_window_size_.y);
             latent_space_yaw_ = latent_space_displayed_yaw_; latent_space_pitch_ = latent_space_displayed_pitch_;
+            latent_space_pan_=latent_space_displayed_pan_;
             latent_space_zoom_ = latent_space_displayed_zoom_; latent_space_correlation_threshold_ = latent_space_displayed_threshold_;
             latent_space_correlation_show_all_candidates_ = latent_space_displayed_correlation_all_candidates_;
             latent_space_export_status_ = latent_space_displayed_export_status_;
@@ -7152,8 +7694,10 @@ bool Visualizer::saveLatentSpaceExport() {
 void Visualizer::setLatentSpaceVisible(bool visible) {
     show_latent_space_=visible;
     if(!visible){
-        dragging_latent_space_=false;
+        latent_space_term_editing_=latent_space_term_open_text_=false;
+        dragging_latent_space_=false;panning_latent_space_=false;
         latent_space_displayed_projection_.reset();
+        latent_space_displayed_positions_.clear();
         last_latent_space_export_rect_.reset();
         last_latent_space_realtime_rect_.reset();
         last_latent_space_correlations_rect_.reset();
@@ -7288,12 +7832,26 @@ void Visualizer::renderLatentSpaceOverlay() {
     if (!architecture.empty() && architecture != model_label) model_label += " (" + architecture + ")";
     draw_text("Projection 3D : " + (model_label.empty() ? std::string("modèle courant") : model_label), left + 20.f, top + 13.f,
               18, vizgfx::Color(205, 177, 244), true);
-    draw_text("Glisser : tourner  |  Molette : zoom  |  R : réinitialiser  |  Échap : fermer",
+    if(projection && !latent_space_term_query_.empty()) {
+        latent_space_selected_label_.clear();
+        for(const auto& point:projection->points)if(point.token.id>=0 &&
+            (point.token.term.find(latent_space_term_query_)!=std::string::npos || std::to_string(point.token.id)==latent_space_term_query_)) {
+            latent_space_selected_label_=point.label;break;
+        }
+    }
+    draw_text(latent_space_term_editing_ ? "Terme capturé : "+latent_space_term_query_+"_ · Entrée : choisir · Échap : annuler" :
+              !latent_space_term_query_.empty() ? "Terme capturé : "+latent_space_term_query_+
+                  (latent_space_selected_label_.empty()?" · aucun terme correspondant":" · F : centrer")+" · T : changer · R : reset" :
+              "T : terme · clic / F : centrer · droit/milieu : déplacer · glisser : tourner · molette : zoom · R : reset",
               left + 20.f, top + 42.f, 12, vizgfx::Color(188, 198, 213));
 
     last_latent_space_realtime_rect_=make_rect(left+20.f,top+64.f,142.f,24.f);
     const bool realtime=latent_space_export_rendering_ ? latent_space_displayed_realtime_
         : control && control->realtime_enabled.load(std::memory_order_acquire);
+    const double capture_now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (!latent_space_export_rendering_ && live_weights && projection)
+        updateLiveWeightDisplay(projection, realtime, capture_now);
+    const bool live_weight_metrics = live_weights && projection && latent_space_live_weight_scene_.available;
     const bool realtime_available=latent_space_export_rendering_ ? latent_space_displayed_available_
         : control && control->available.load(std::memory_order_acquire);
     const size_t collected_observations = latent_space_export_rendering_
@@ -7411,6 +7969,14 @@ void Visualizer::renderLatentSpaceOverlay() {
     draw_text("Réseau vivant [B]", last_latent_space_brain_rect_->position.x + 6.f,
         last_latent_space_brain_rect_->position.y + 3.f, 12, vizgfx::Color(223,233,244));
     const bool heatspots=latent_space_export_rendering_ ? latent_space_displayed_heatspots_ : latent_space_heatspots_;
+    const bool synapses=latent_space_export_rendering_ ? latent_space_displayed_synapses_ : latent_space_synapses_;
+    last_latent_space_synapses_rect_=control_rect(156.f);
+    vizgfx::RectangleShape synapse_button(last_latent_space_synapses_rect_->size);
+    synapse_button.setPosition(last_latent_space_synapses_rect_->position);
+    synapse_button.setFillColor(synapses?vizgfx::Color(68,91,125):vizgfx::Color(31,38,50));
+    window->draw(synapse_button);
+    draw_text(std::string(synapses?"✓ ":"")+"Synapses [S]",last_latent_space_synapses_rect_->position.x+6.f,
+        last_latent_space_synapses_rect_->position.y+3.f,12,vizgfx::Color(223,233,244));
     last_latent_space_heatspots_rect_=control_rect(156.f);
     vizgfx::RectangleShape heatspot_button(last_latent_space_heatspots_rect_->size);
     heatspot_button.setPosition(last_latent_space_heatspots_rect_->position);
@@ -7503,7 +8069,9 @@ void Visualizer::renderLatentSpaceOverlay() {
     std::vector<std::string> live_weight_footer;
     float live_weight_footer_height = 16.f;
     if (live_weights) {
-        live_weight_footer.push_back("Poids appris sur le graphe DL · X : profondeur · Y/Z : unités et coefficients par couche");
+        live_weight_footer.push_back(live_weight_metrics
+            ? "Structure mesurée · X : profondeur · Y : profil des poids · Z : amplitude / variation"
+            : "Structure seule : aucun coefficient associé disponible · X : profondeur · Y/Z : grille des unités");
         std::ostringstream counts;
         counts << (projection ? projection->neuron_total_layers : 0) << " couches et entrées · "
                << (projection ? projection->live_weight_coefficients.size() : 0) << '/'
@@ -7524,8 +8092,10 @@ void Visualizer::renderLatentSpaceOverlay() {
               << " · couches indisponibles " << (projection ? projection->live_weight_skipped_layers : 0)
               << " · couches partageant des poids " << (projection ? projection->live_weight_shared_layers : 0);
         live_weight_footer.push_back(signs.str());
-        if (heatspots) live_weight_footer.push_back("Heatspots : bleu/vert → jaune → rouge · densité projetée des variations |Δw| relatives. Aucun point chaud sans variation mesurée.");
-        if (organic) live_weight_footer.push_back("Volumes corticaux symboliques · ramifications décoratives · halos : variations mesurées des poids, pas des décharges biologiques.");
+        if (heatspots) live_weight_footer.push_back("Heatspots : bleu/vert → jaune → rouge · pics locaux des variations |Δw| relatives; les zones faibles ne s’additionnent pas. Aucun point chaud sans variation mesurée.");
+        if (synapses) live_weight_footer.push_back("Synapses : marqueurs à contour violet sur les liaisons vérifiées ; chaque repère identifie un coefficient. Les biais restent des paramètres locaux.");
+        live_weight_footer.push_back("La forme suit les coefficients capturés et leurs variations ; transitions lissées entre captures. Sans mesure, le placement reste structurel.");
+        if (organic) live_weight_footer.push_back("Style organique : ramifications décoratives · halos : variations mesurées des poids, pas des décharges biologiques.");
         live_weight_footer.push_back("Cyan : w > 0 · orange : w < 0 · gris : w = 0 · épaisseur et lumière : |w| · halo jaune : variation mesurée Δw ≠ 0.");
         live_weight_footer.push_back(std::string(realtime ? "Actualisation active, captures espacées d’au moins 250 ms. "
             : "Vue figée ; activez Temps réel ou actualisez depuis Pilotage. ") +
@@ -7546,6 +8116,7 @@ void Visualizer::renderLatentSpaceOverlay() {
     canvas.setOutlineThickness(1.f);
     window->draw(canvas);
     last_latent_space_point_hits_.clear();
+    last_latent_space_synapse_hits_.clear();
     last_latent_space_correlation_edge_hits_.clear();
     last_latent_space_neuron_edge_hits_.clear();
     last_latent_space_live_weight_edge_hits_.clear();
@@ -7576,9 +8147,13 @@ void Visualizer::renderLatentSpaceOverlay() {
     };
 
     size_t hovered_index = std::numeric_limits<size_t>::max();
+    size_t hovered_synapse = std::numeric_limits<size_t>::max();
+    mimir::viz::SynapseScene synapse_scene;
     size_t hovered_edge_index = std::numeric_limits<size_t>::max();
     int hovered_edge_kind = 0; // 1: Pearson, 2: routing, 3: learned coefficient.
     float hovered_distance = 100.f;
+    std::vector<std::array<float,3>> frame_positions;
+    uint64_t frame_geometry_revision = 0;
     if (projection && !projection->points.empty() && (!correlations || projection->correlation_ready)) {
         const auto& canvas_rect=last_latent_space_canvas_rect_;
         const auto clip_rect=make_rect(canvas_rect.position.x+1.f,canvas_rect.position.y+1.f,
@@ -7592,9 +8167,9 @@ void Visualizer::renderLatentSpaceOverlay() {
         const float cp = std::cos(latent_space_pitch_);
         const float sp = std::sin(latent_space_pitch_);
         const float center_x = last_latent_space_canvas_rect_.position.x +
-            last_latent_space_canvas_rect_.size.x * 0.5f;
+            last_latent_space_canvas_rect_.size.x * (0.5f+latent_space_pan_.x);
         const float center_y = last_latent_space_canvas_rect_.position.y +
-            last_latent_space_canvas_rect_.size.y * 0.5f;
+            last_latent_space_canvas_rect_.size.y * (0.5f+latent_space_pan_.y);
         const float base_scale = std::min(last_latent_space_canvas_rect_.size.x,
             last_latent_space_canvas_rect_.size.y) * 0.21f * latent_space_zoom_;
         struct ScreenPoint { float x; float y; float depth; };
@@ -7620,10 +8195,10 @@ void Visualizer::renderLatentSpaceOverlay() {
             draw_text(label, end.x + 5.f, end.y - 8.f, 11, color, true);
         };
         draw_axis({{2.8f, 0.f, 0.f}}, vizgfx::Color(230, 105, 105), topology ? "Profondeur" : "PC1");
-        draw_axis({{0.f, 2.8f, 0.f}}, vizgfx::Color(105, 215, 135), topology ? "Unités Y" : "PC2");
-        draw_axis({{0.f, 0.f, 2.8f}}, vizgfx::Color(105, 160, 235), topology ? "Unités Z" : "PC3");
+        draw_axis({{0.f, 2.8f, 0.f}}, vizgfx::Color(105, 215, 135), live_weight_metrics ? "Profil poids" : topology ? "Unités Y" : "PC2");
+        draw_axis({{0.f, 0.f, 2.8f}}, vizgfx::Color(105, 160, 235), live_weight_metrics ? "Amplitude / Δ" : topology ? "Unités Z" : "PC3");
 
-        const double organic_now=std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        const double organic_now = capture_now;
         if(!latent_space_export_rendering_ && projection!=latent_space_displayed_projection_)
             latent_space_organic_capture_time_=organic_now;
         const float organic_age=static_cast<float>(organic_now-latent_space_organic_capture_time_);
@@ -7632,13 +8207,24 @@ void Visualizer::renderLatentSpaceOverlay() {
         size_t organic_pulses=0;
         const auto organic_scene = (organic || heatspots) ? mimir::viz::buildOrganicNetworkScene(*projection)
                                             : mimir::viz::OrganicNetworkScene{};
-        for (size_t i=0;i<projection->points.size();++i)
-            screen_points.push_back(transform(organic ? organic_scene.positions[i] : projection->points[i].position));
+        if (live_weights) {
+            frame_positions = latent_space_export_rendering_ ? latent_space_displayed_positions_
+                                                            : latent_space_live_weight_positions_;
+            frame_geometry_revision = latent_space_export_rendering_ ? latent_space_displayed_geometry_revision_
+                                                                    : latent_space_live_weight_geometry_revision_;
+        } else {
+            frame_positions.reserve(projection->points.size());
+            for (size_t i = 0; i < projection->points.size(); ++i)
+                frame_positions.push_back(organic ? organic_scene.positions[i] : projection->points[i].position);
+        }
+        for (const auto& position : frame_positions) screen_points.push_back(transform(position));
+        if (synapses && live_weights) synapse_scene=mimir::viz::buildSynapseScene(*projection,frame_positions);
         if(heatspots && live_weights) {
-            const std::array<float,5> key{{latent_space_yaw_,latent_space_pitch_,latent_space_zoom_,clip_rect.size.x,clip_rect.size.y}};
+            const std::array<float,7> key{{latent_space_yaw_,latent_space_pitch_,latent_space_zoom_,clip_rect.size.x,clip_rect.size.y,latent_space_pan_.x,latent_space_pan_.y}};
             bool ready=true;
             if(projection!=latent_space_heatspot_cached_projection_ || key!=latent_space_heatspot_cache_key_ ||
-               organic!=latent_space_heatspot_cached_organic_) {
+               organic!=latent_space_heatspot_cached_organic_ ||
+               frame_geometry_revision != latent_space_heatspot_cached_geometry_revision_) {
                 std::vector<mimir::viz::HeatspotSample> samples;samples.reserve(screen_points.size());
                 for(size_t i=0;i<screen_points.size();++i)if(organic_scene.plasticity[i]>0.f)
                     samples.push_back({(screen_points[i].x-clip_rect.position.x)/clip_rect.size.x,
@@ -7653,6 +8239,7 @@ void Visualizer::renderLatentSpaceOverlay() {
                 if(ready) {
                     latent_space_heatspot_texture_.setSmooth(true);
                     latent_space_heatspot_cached_projection_=projection;latent_space_heatspot_cache_key_=key;
+                    latent_space_heatspot_cached_geometry_revision_ = frame_geometry_revision;
                     latent_space_heatspot_cached_organic_=organic;
                 }
             }
@@ -7700,6 +8287,7 @@ void Visualizer::renderLatentSpaceOverlay() {
             // both endpoints have left it after a zoom or camera rotation.
             vizgfx::Vector2f start{first.x, first.y}, end{second.x, second.y};
             if (!clip_link_segment(start, end)) return;
+            const bool curved=organic && !(synapses && &hits==&last_latent_space_live_weight_edge_hits_);
             auto stroke = [&](vizgfx::Color stroke_color, float width) {
                 const float sx = end.x - start.x, sy = end.y - start.y;
                 const float length = std::sqrt(sx * sx + sy * sy);
@@ -7720,7 +8308,7 @@ void Visualizer::renderLatentSpaceOverlay() {
                         append_stroke_vertex(stroke_start, vizgfx::Color(0,0,0,0));
                     }
                     append_stroke_vertex(stroke_start, stroke_color);
-                    if (organic) {
+                    if (curved) {
                         const float bend = std::min(24.f, length * .14f);
                         for (int part = 1; part < 12; ++part) {
                             const float t = float(part) / 12.f;
@@ -7737,8 +8325,8 @@ void Visualizer::renderLatentSpaceOverlay() {
             const auto original_start = start;
             const float edge_dx=end.x-start.x, edge_dy=end.y-start.y;
             const float edge_length=std::hypot(edge_dx,edge_dy);
-            const float bend=organic ? std::min(24.f,edge_length*.14f) : 0.f;
-            const int parts=organic ? 12 : 1;
+            const float bend=curved ? std::min(24.f,edge_length*.14f) : 0.f;
+            const int parts=curved ? 12 : 1;
             for(int part=1;part<=parts;++part) {
                 const float t=float(part)/float(parts), curve=4.f*t*(1.f-t)*bend;
                 end={original_start.x+edge_dx*t-(edge_length>0.f?edge_dy/edge_length:0.f)*curve,
@@ -7762,6 +8350,25 @@ void Visualizer::renderLatentSpaceOverlay() {
                 start=end;
             }
         };
+        if(!topology && !correlations)for(size_t source=0;source<projection->points.size();++source) {
+            const auto& point=projection->points[source];
+            const auto& start_point=screen_points[source];
+            const bool inspect=point.label==latent_space_selected_label_ ||
+                (clip_rect.contains(picker_mouse_) && std::hypot(start_point.x-picker_mouse_.x,start_point.y-picker_mouse_.y)<10.f);
+            if(!inspect || point.token.id<0)continue;
+            for(const auto& neighbor:point.token.neighbors) {
+                if(neighbor.point>=screen_points.size())continue;
+                const auto& target=screen_points[neighbor.point];
+                vizgfx::Vector2f first{start_point.x,start_point.y},last{target.x,target.y};
+                if(!clip_link_segment(first,last))continue;
+                vizgfx::VertexArray line(vizgfx::PrimitiveType::LineStrip,2);
+                line[0].position=first;line[1].position=last;
+                line[0].color=line[1].color=vizgfx::Color(116,214,238,195);window->draw(line);
+                std::ostringstream relation;relation << projection->points[neighbor.point].token.term
+                    << " cos=" << std::fixed << std::setprecision(2) << neighbor.cosine;
+                draw_text(relation.str(),last.x+7.f,last.y-10.f,11,vizgfx::Color(180,235,247));
+            }
+        }
         if (correlations) {
             for (size_t index = 0; index < correlation_edges.size(); ++index) {
                 const auto& edge = correlation_edges[index];
@@ -7791,7 +8398,7 @@ void Visualizer::renderLatentSpaceOverlay() {
                     ? static_cast<float>(std::sqrt(std::abs(coefficient.delta) / live_max_delta)) : 0.f;
                 draw_link(index, edge.source, edge.target, live_weight_color(coefficient.value),
                     last_latent_space_live_weight_edge_hits_, 1.f + 3.f * static_cast<float>(amplitude), change);
-                if(animate_plasticity && change>0.f && organic_pulses<512 &&
+                if(animate_plasticity && !synapses && change>0.f && organic_pulses<512 &&
                    edge.source<screen_points.size() && edge.target<screen_points.size()) {
                     const auto& a=screen_points[edge.source];const auto& b=screen_points[edge.target];
                     const float dx=b.x-a.x,dy=b.y-a.y,length=std::hypot(dx,dy);
@@ -7817,7 +8424,7 @@ void Visualizer::renderLatentSpaceOverlay() {
                 if(point.neuron_is_operation || point.live_weight_coefficient!=std::numeric_limits<size_t>::max())continue;
                 const auto center=screen_points[i];
                 for(unsigned branch=0;branch<4;++branch) {
-                    const auto tip=transform(mimir::viz::organicDendriteTip(point,organic_scene.positions[i],branch));
+                    const auto tip=transform(mimir::viz::organicDendriteTip(point,frame_positions[i],branch));
                     vizgfx::Vector2f a{center.x,center.y},b{tip.x,tip.y};
                     if(!clip_link_segment(a,b))continue;
                     if(!network_strokes.empty())append_stroke_vertex(network_strokes.back().position,vizgfx::Color(0,0,0,0));
@@ -7901,6 +8508,10 @@ void Visualizer::renderLatentSpaceOverlay() {
                     marker.setOutlineThickness(1.f);
                 }
             } else marker.setFillColor(group_color(point.group));
+            if(point.label==latent_space_selected_label_) {
+                marker.setOutlineColor(vizgfx::Color(255,236,138));marker.setOutlineThickness(2.5f);
+                if(!point.token.term.empty())draw_text(point.token.term,screen_point.x+9.f,screen_point.y-20.f,12,vizgfx::Color(255,236,138),true);
+            }
             if (organic) {
                 auto disc = [&](float radius, vizgfx::Color color) {
                     const int rows = int(std::floor(radius));
@@ -7940,11 +8551,34 @@ void Visualizer::renderLatentSpaceOverlay() {
             }
         }
 
+        if (synapses && live_weights) {
+            for (size_t index=0; index<synapse_scene.markers.size(); ++index) {
+                const auto& synapse=synapse_scene.markers[index];
+                if (synapse.source>=screen_points.size() || synapse.target>=screen_points.size()) continue;
+                const auto projected=transform(synapse.position);
+                const vizgfx::Vector2f center{projected.x,projected.y};
+                if (!clip_rect.contains(center)) continue;
+                vizgfx::RectangleShape marker({6.f,6.f});
+                marker.setPosition({center.x-3.f,center.y-3.f});
+                const auto color=live_weight_color(synapse.value);
+                marker.setFillColor(vizgfx::Color(color.r,color.g,color.b,250));
+                marker.setOutlineColor(vizgfx::Color(230,174,255));marker.setOutlineThickness(1.5f);
+                window->draw(marker);
+                const auto hit=make_rect(std::max(clip_rect.position.x,center.x-6.f),
+                    std::max(clip_rect.position.y,center.y-6.f),
+                    std::min(clip_rect.position.x+clip_rect.size.x,center.x+6.f)-std::max(clip_rect.position.x,center.x-6.f),
+                    std::min(clip_rect.position.y+clip_rect.size.y,center.y+6.f)-std::max(clip_rect.position.y,center.y-6.f));
+                last_latent_space_synapse_hits_.push_back({hit,index});
+                if (hit.contains(picker_mouse_)) hovered_synapse=index;
+            }
+        }
+
         // Footer and hover cards belong to the overlay, outside the plot clip.
         window->setView(screen_view);
 
         std::ostringstream axes;
-        if (topology) axes << "X : profondeur du graphe · Y/Z : grille des unités par couche";
+        if (live_weight_metrics) axes << "X : profondeur · Y : profil des poids · Z : amplitude / variation";
+        else if (topology) axes << "X : profondeur du graphe · Y/Z : grille des unités par couche";
         else axes << "ACP : PC1 " << std::fixed << std::setprecision(1)
              << projection->explained_variance_percent[0] << "%  |  PC2 "
              << projection->explained_variance_percent[1] << "%  |  PC3 "
@@ -8041,7 +8675,10 @@ void Visualizer::renderLatentSpaceOverlay() {
         }
     }
 
-    if (projection && (hovered_index < projection->points.size() ||
+    if(projection && !latent_space_selected_label_.empty())
+        for(size_t index=0;index<projection->points.size();++index)
+            if(projection->points[index].label==latent_space_selected_label_) {hovered_index=index;break;}
+    if (projection && (hovered_synapse < synapse_scene.markers.size() || hovered_index < projection->points.size() ||
         (correlations && hovered_edge_index < correlation_edges.size()) ||
         (topology && hovered_edge_kind == 2 && hovered_edge_index < projection->neuron_links.size()) ||
         (live_weights && hovered_edge_kind == 3 && hovered_edge_index < projection->live_weight_links.size())) && font_loaded) {
@@ -8058,7 +8695,26 @@ void Visualizer::renderLatentSpaceOverlay() {
             if (!coefficient.mapped)
                 tip << "\nCoefficient local : correspondance entre neurones non établie.";
         };
-        if (hovered_index < projection->points.size()) {
+        if (hovered_synapse < synapse_scene.markers.size()) {
+            const auto& synapse=synapse_scene.markers[hovered_synapse];
+            tip << "SYNAPSE · coefficient échantillonné sur sa liaison vérifiée\n";
+            if (synapse.coefficient_index<projection->live_weight_coefficients.size())
+                describe_coefficient(projection->live_weight_coefficients[synapse.coefficient_index]);
+            tip << "\n" << projection->points[synapse.source].label << "\n→ "
+                << projection->points[synapse.target].label;
+            tip << "\nPosition sur liaison : " << std::fixed << std::setprecision(3) << synapse.along;
+            tip << " · repère " << synapse.lane_index+1 << '/' << synapse.lane_count;
+            if (!synapse.kernel_coordinate.empty()) {
+                tip << "\nCoordonnée réelle du noyau [";
+                for (size_t axis=0;axis<synapse.kernel_coordinate.size();++axis)
+                    tip << (axis?", ":"") << synapse.kernel_coordinate[axis];
+                tip << "] / [";
+                for (size_t axis=0;axis<synapse.kernel_shape.size();++axis)
+                    tip << (axis?", ":"") << synapse.kernel_shape[axis];
+                tip << "]";
+            }
+            tip << "\nPosition diagnostique dérivée du lien ; aucune nouvelle connexion créée.";
+        } else if (hovered_index < projection->points.size()) {
             const auto& point = projection->points[hovered_index];
             if (live_weights && point.live_weight_coefficient < projection->live_weight_coefficients.size()) {
                 describe_coefficient(projection->live_weight_coefficients[point.live_weight_coefficient]);
@@ -8069,7 +8725,8 @@ void Visualizer::renderLatentSpaceOverlay() {
                 else tip << " · unité " << point.neuron_unit_index << " / " << point.neuron_layer_units;
                 if (point.layer >= 0) tip << "\nCouche " << point.layer;
                 else tip << "\nEntrée du réseau";
-                tip << "\nPosition : profondeur du graphe et grille locale à la couche.";
+                tip << (live_weights ? "\nPosition : profil des poids et variation mesurée, à profondeur du graphe conservée."
+                                    : "\nPosition : profondeur du graphe et grille locale à la couche.");
             } else if (correlations) {
                 tip << point.label << "\n";
                 tip << mimir::viz::latentVectorGroupName(point.group);
@@ -8101,6 +8758,41 @@ void Visualizer::renderLatentSpaceOverlay() {
                     tip << " · plage=" << point.feature_offset << ':' << point.feature_offset + point.sampled_dimension;
                 if (point.layer >= 0) tip << " · bloc=" << point.layer;
                 if (point.sequence_position >= 0) tip << " · position=" << point.sequence_position;
+                if(point.token.id>=0) {
+                    tip << "\nTerme : " << point.token.term << " · token #" << point.token.id;
+                    tip << "\nVecteur [";
+                    for(size_t k=0;k<point.token.components.size();++k)tip << (k?", ":"") << point.token.components[k];
+                    tip << (point.sampled_dimension>point.token.components.size()?", …]":"]");
+                    if(point.token.energy_defined)
+                        tip << "\nH énergie (fenêtre)=" << point.token.energy_entropy_bits << " bits · dimensions effectives=" << std::exp2(point.token.energy_entropy_bits);
+                    else tip << "\nH énergie indisponible : vecteur nul";
+                    if(point.token.prediction_entropy_bits>=0.f)
+                        tip << "\nH prochain token (T=1)=" << point.token.prediction_entropy_bits << " bits";
+                    tip << "\nVoisins capturés de cette couche (avant ACP) :";
+                    for(const auto& neighbor:point.token.neighbors)if(neighbor.point<projection->points.size()) {
+                        tip << "\n" << projection->points[neighbor.point].token.term << " · cos=" << neighbor.cosine;
+                        if(neighbor.pearson_defined)tip << " · r composantes=" << neighbor.pearson;
+                    }
+                    tip << "\nProximité apprise, pas une preuve de sens. H énergie : pᵢ=vᵢ²/Σv².";
+                }
+            }
+            if (live_weights && hovered_index < frame_positions.size()) {
+                if (hovered_index < latent_space_live_weight_scene_.signals.size()) {
+                    const auto& signal = latent_space_live_weight_scene_.signals[hovered_index];
+                    if (signal.measured) {
+                        tip << "\nProfil " << (signal.from_layer ? "agrégé de la couche" : signal.scope == "coefficient"
+                            ? "du coefficient" : "des coefficients incidents") << " : " << signal.coefficient_count
+                            << " coefficients capturés\nMoyenne=" << std::scientific << std::setprecision(4)
+                            << signal.mean_weight << " · RMS=" << signal.rms_weight;
+                        if (signal.delta_count)
+                            tip << "\nΔ moyen=" << signal.mean_delta << " · RMS Δ=" << signal.rms_delta
+                                << " · " << signal.delta_count << " coefficients comparés";
+                        else tip << "\nVariation non mesurée : référence indisponible.";
+                    } else tip << "\nAucun coefficient associé capturé : placement structurel.";
+                }
+                const auto& position = frame_positions[hovered_index];
+                tip << "\nCoordonnées affichées : " << std::fixed << std::setprecision(3)
+                    << position[0] << ", " << position[1] << ", " << position[2];
             }
         } else if (live_weights && hovered_edge_kind == 3) {
             const auto& edge = projection->live_weight_links[hovered_edge_index];
@@ -8146,8 +8838,12 @@ void Visualizer::renderLatentSpaceOverlay() {
               last_latent_space_close_rect_->position.y + 3.f, 18, vizgfx::Color(240, 222, 230), true);
     if (!latent_space_export_rendering_) {
         latent_space_displayed_projection_ = export_available ? projection : nullptr;
+        latent_space_displayed_positions_ = std::move(frame_positions);
+        latent_space_displayed_geometry_revision_ = frame_geometry_revision;
         latent_space_displayed_organic_ = organic;
         latent_space_displayed_heatspots_ = heatspots;
+        latent_space_displayed_synapses_ = synapses;
+        latent_space_displayed_pan_=latent_space_pan_;
         latent_space_displayed_yaw_ = latent_space_yaw_;
         latent_space_displayed_pitch_ = latent_space_pitch_;
         latent_space_displayed_zoom_ = latent_space_zoom_;
@@ -8454,42 +9150,6 @@ void Visualizer::renderMetrics() {
 
     // Texte best-effort
     if (font_loaded) {
-        auto wrap_lines = [&](const std::string& value, float width) {
-            std::vector<std::string> out;
-            vizgfx::Text probe(font);
-            probe.setCharacterSize(12);
-            auto fits = [&](const std::string& text) {
-                probe.setString(vizgfx::String::fromUtf8(text.begin(), text.end()));
-                const auto bounds = probe.getLocalBounds();
-                return bounds.position.x + bounds.size.x <= width;
-            };
-            std::istringstream paragraphs(value);
-            for (std::string paragraph; std::getline(paragraphs, paragraph);) {
-                std::istringstream words(paragraph);
-                std::string line, word;
-                while (words >> word) {
-                    const std::string candidate = line.empty() ? word : line + " " + word;
-                    if (fits(candidate)) { line = candidate; continue; }
-                    if (!line.empty()) { out.push_back(std::move(line)); line.clear(); }
-                    if (fits(word)) { line = word; continue; }
-                    // Long token IDs/URLs must wrap without splitting UTF-8 or
-                    // leaking into the scrollbar's reserved gutter.
-                    for (size_t offset = 0; offset < word.size();) {
-                        const unsigned char lead = static_cast<unsigned char>(word[offset]);
-                        const size_t count = std::min(word.size() - offset,
-                            size_t(lead < 0x80 ? 1 : (lead & 0xe0) == 0xc0 ? 2 : (lead & 0xf0) == 0xe0 ? 3 : 4));
-                        const auto character = word.substr(offset, count);
-                        if (!line.empty() && !fits(line + character)) {
-                            out.push_back(std::move(line)); line.clear();
-                        }
-                        line += character; offset += count;
-                    }
-                }
-                if (!line.empty() || paragraph.empty()) out.push_back(std::move(line));
-            }
-            return out;
-        };
-
         auto drawText = [&](int y_offset, const std::string& s) {
             vizgfx::Text t(font);
             t.setFont(font);
@@ -8510,7 +9170,7 @@ void Visualizer::renderMetrics() {
             t.setStyle(vizgfx::Text::Bold);
             t.setFillColor(color);
             t.setPosition(vizgfx::Vector2f(static_cast<float>(metrics_x + 6), static_cast<float>(metrics_y + y_offset + 1)));
-            t.setString(title);
+            t.setString(vizgfx::String::fromUtf8(title.begin(), title.end()));
             window->draw(t);
         };
 
@@ -8547,14 +9207,14 @@ void Visualizer::renderMetrics() {
             key.setFillColor(accent);
             key.setPosition(vizgfx::Vector2f(static_cast<float>(metrics_x + 8),
                                          static_cast<float>(metrics_y + y_offset)));
-            key.setString(label);
+            key.setString(vizgfx::String::fromUtf8(label.begin(), label.end()));
             window->draw(key);
             vizgfx::Text val(font);
             val.setCharacterSize(12);
             val.setFillColor(vizgfx::Color(228, 231, 238));
             val.setPosition(vizgfx::Vector2f(static_cast<float>(metrics_x) + std::max(112.f, key.getLocalBounds().size.x + 20.f),
                                          static_cast<float>(metrics_y + y_offset)));
-            val.setString(value);
+            val.setString(vizgfx::String::fromUtf8(value.begin(), value.end()));
             window->draw(val);
         };
 
@@ -8860,9 +9520,48 @@ void Visualizer::renderMetrics() {
         drawTableRow(extra_y + 7 * line_height, "OPT", std::string(optimizerTypeName(static_cast<OptimizerType>(current_opt_type))) + "  step=" + std::to_string(current_opt_step) + "  wd=" + format_decimal(current_opt_weight_decay, 10), vizgfx::Color(215, 180, 80));
 
         int validation_header_y = extra_y + 8 * line_height;
-        if (!current_model_metrics_.empty()) {
+        if (!current_model_metrics_.empty() || !current_model_metric_text_.empty()) {
             drawSection(validation_header_y, "MÉTRIQUES DU MODÈLE", vizgfx::Color(180, 145, 235));
             int metric_y = validation_header_y + 22;
+            vizgfx::Text key(font), val(font);
+            key.setCharacterSize(12); key.setStyle(vizgfx::Text::Bold);
+            val.setCharacterSize(12);
+            auto measureKey=[&](const std::string& text) {
+                key.setString(vizgfx::String::fromUtf8(text.begin(),text.end()));
+                return key.getLocalBounds().size.x;
+            };
+            auto measureValue=[&](const std::string& text) {
+                val.setString(vizgfx::String::fromUtf8(text.begin(),text.end()));
+                return val.getLocalBounds().size.x;
+            };
+            float key_width=112.f;
+            for(const auto& [name,value]:current_model_metrics_)key_width=std::max(key_width,measureKey(name));
+            for(const auto& [name,value]:current_model_metric_text_)key_width=std::max(key_width,measureKey(name));
+            auto drawModelRow=[&](const std::string& name,const std::string& value) {
+                const auto layout=MimirViz::layoutMetricsTableRow(name,value,float(panel_w),key_width,measureKey,measureValue);
+                vizgfx::RectangleShape row({float(panel_w),layout.height});
+                row.setPosition({float(metrics_x),float(metrics_y+metric_y-2)});
+                row.setFillColor(vizgfx::Color(48,48,48));window->draw(row);
+                vizgfx::RectangleShape mark({3.f,layout.height});mark.setPosition(row.getPosition());
+                mark.setFillColor(vizgfx::Color(150,190,235));window->draw(mark);
+                key.setFillColor(vizgfx::Color(150,190,235));
+                val.setFillColor(vizgfx::Color(228,231,238));
+                for(size_t i=0;i<layout.keys.size();++i) {
+                    key.setString(vizgfx::String::fromUtf8(layout.keys[i].begin(),layout.keys[i].end()));
+                    key.setPosition({float(metrics_x)+8.f,float(metrics_y+metric_y)+15.f*i});window->draw(key);
+                }
+                for(size_t i=0;i<layout.values.size();++i) {
+                    val.setString(vizgfx::String::fromUtf8(layout.values[i].begin(),layout.values[i].end()));
+                    val.setPosition({float(metrics_x)+layout.value_x,float(metrics_y+metric_y)+15.f*i});window->draw(val);
+                }
+                metric_y+=int(std::ceil(layout.height))+3;
+            };
+            // Show the effective dataset template before numerical training metrics.
+            for(const auto& name : {"Template dataset","Mode du template","Profil dataset","Format dataset",
+                                    "Balises du template","Rôles du template"}) {
+                const auto found=current_model_metric_text_.find(name);
+                if(found!=current_model_metric_text_.end())drawModelRow(found->first,found->second);
+            }
             for (const auto& [name, value] : current_model_metrics_) {
                 std::string text = format_decimal(value, 8);
                 if (std::isfinite(value) && value != 0.0 && (std::abs(value) < 1e-6 || std::abs(value) >= 1e8)) {
@@ -8870,9 +9569,7 @@ void Visualizer::renderMetrics() {
                     precise << std::setprecision(7) << std::defaultfloat << value;
                     text = precise.str();
                 }
-                drawTableRow(metric_y, name, text,
-                             vizgfx::Color(150, 190, 235));
-                metric_y += line_height;
+                drawModelRow(name,text);
             }
             validation_header_y = metric_y + 4;
         }
@@ -8987,7 +9684,7 @@ void Visualizer::renderMetrics() {
                 {"PROMPT",  &dataset_text_raw,     vizgfx::Color(100, 190, 235), DatasetTextSection::Prompt},
                 {"TAGS",    &dataset_text_tags,    vizgfx::Color(100, 215, 145), DatasetTextSection::Tags},
                 {"TOKENS",  &dataset_text_tokens,  vizgfx::Color(225, 175, 70),  DatasetTextSection::Tokens},
-                {"ENCODER", &dataset_text_encoded, vizgfx::Color(190, 125, 230), DatasetTextSection::Encoder},
+                {dataset_text_tags.rfind("CausalLM",0)==0 ? (dataset_text_tags.find("autorégressive")!=std::string::npos ? "SORTIE / GÉNÉRATION" : "SORTIE TOP-1 / PASSAGE") : "ENCODER", &dataset_text_encoded, vizgfx::Color(190, 125, 230), DatasetTextSection::Encoder},
             };
             const int card_h = 104;
             const int title_h = 22;
@@ -9018,14 +9715,27 @@ void Visualizer::renderMetrics() {
                 title.setStyle(vizgfx::Text::Bold);
                 title.setFillColor(card.color);
                 title.setPosition(vizgfx::Vector2f(card_x + 7.f, card_y + 2.f));
-                title.setString(card.title);
+                const auto& card_layout=dataset_text_layouts_[index];
+                title.setString(std::string(card.title)+(card_layout.width>=0.f && card_layout.cursor<card.value->size()?"  (chargement...)":""));
                 window->draw(title);
 
                 const auto text_area = make_rect(card_x + inner_pad, card_y + title_h + inner_pad,
                     std::max(0.f, card_w - 2 * inner_pad - inner_gutter),
                     static_cast<float>(card_h - title_h - 2 * inner_pad));
                 dataset_text_content_rects_[index] = text_area;
-                const auto lines = wrap_lines(*card.value, std::max(1.f, text_area.size.x - 2.f));
+                auto& layout=dataset_text_layouts_[index];
+                const float width=std::max(1.f,text_area.size.x-2.f);
+                if(layout.width!=width) {
+                    layout.lines.clear();layout.cursor=0;layout.paragraph_end=size_t(-1);layout.width=width;
+                }
+                if(layout.cursor<card.value->size()) {
+                    vizgfx::Text probe(font);probe.setCharacterSize(12);
+                    layout.cursor=MimirViz::wrapMeasuredUtf8Page(*card.value,width,[&](const std::string& line) {
+                        probe.setString(vizgfx::String::fromUtf8(line.begin(),line.end()));
+                        const auto bounds=probe.getLocalBounds();return bounds.position.x+bounds.size.x;
+                    },[&](std::string line){layout.lines.push_back(std::move(line));},layout.cursor,64,&layout.paragraph_end);
+                }
+                const auto& lines=layout.lines;
                 const float content_h = static_cast<float>(lines.size() * text_line_h);
                 const float viewport_h = text_area.size.y;
                 dataset_text_scroll_max_[index] = std::max(0.f, content_h - viewport_h);
@@ -9050,15 +9760,15 @@ void Visualizer::renderMetrics() {
                     clip_view.setViewport(make_rect(clip_left / ww, clip_top / hh,
                         (clip_right - clip_left) / ww, (clip_bottom - clip_top) / hh));
                     window->setView(clip_view);
-                    float text_y = text_area.position.y - dataset_text_scroll_y_[index];
-                    for (const auto& line : lines) {
-                        vizgfx::Text text(font);
-                        text.setCharacterSize(12);
-                        text.setFillColor(vizgfx::Color(225, 229, 237));
-                        text.setPosition(vizgfx::Vector2f(text_area.position.x + 1.f, text_y));
-                        text.setString(vizgfx::String::fromUtf8(line.begin(), line.end()));
+                    const float text_y=text_area.position.y-dataset_text_scroll_y_[index];
+                    const size_t first=std::min(lines.size(),size_t(std::max(0.f,std::floor((clip_top-text_y)/text_line_h))));
+                    const size_t last=std::min(lines.size(),first+size_t(std::ceil((clip_bottom-clip_top)/text_line_h))+2);
+                    vizgfx::Text text(font);text.setCharacterSize(12);
+                    text.setFillColor(vizgfx::Color(225,229,237));
+                    for(size_t line=first;line<last;++line) {
+                        text.setPosition({text_area.position.x+1.f,text_y+float(line*text_line_h)});
+                        text.setString(vizgfx::String::fromUtf8(lines[line].begin(),lines[line].end()));
                         window->draw(text);
-                        text_y += static_cast<float>(text_line_h);
                     }
                     window->setView(metrics_view);
                 }

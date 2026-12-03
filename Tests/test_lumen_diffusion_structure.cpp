@@ -15,6 +15,7 @@
 #include <limits>
 #include <filesystem>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 
 using json = nlohmann::json;
@@ -595,6 +596,12 @@ int main() {
     vae_preview_optimizer.type = OptimizerType::SGD;
     vae_preview_optimizer.decay_strategy = LRDecayStrategy::NONE;
     vae_preview_optimizer.weight_decay = .1f;
+    std::unordered_map<std::string,std::vector<float>> decoder_before_training;
+    for (const auto& layer : adaptive_lumen.getLayers()) {
+        if (layer.name.rfind("lumen/reconstruction/decoder/", 0) != 0 || !layer.getWeightsSize()) continue;
+        decoder_before_training[layer.name] = std::vector<float>(
+            layer.getWeights(), layer.getWeights() + layer.getWeightsSize());
+    }
     const auto vae_preview_stats = adaptive_lumen.trainDiffusionStep(
         std::vector<unsigned char>(8 * 8 * 3, 127), "test", 123U, vae_preview_optimizer, 1e-4f);
     TASSERT_TRUE(std::isfinite(vae_preview_stats.loss));
@@ -603,6 +610,18 @@ int main() {
     TASSERT_TRUE(adaptive_lumen.getTensor("x").size() == 2 * 2 * 2);
     TASSERT_TRUE(adaptive_lumen.getTensor("z").size() == 8 * 8 * 3);
     TASSERT_TRUE(adaptive_lumen.modelConfig["output_dim"] == 8 * 8 * 3);
+    TASSERT_TRUE(adaptive_lumen.modelConfig["forward_output_tensor"] == "z");
+    double denoiser_gradient_energy = 0;
+    for (const auto& layer : adaptive_lumen.getLayers()) {
+        const auto snapshot = decoder_before_training.find(layer.name);
+        if (snapshot != decoder_before_training.end()) {
+            TASSERT_TRUE(std::equal(snapshot->second.begin(), snapshot->second.end(), layer.getWeights()));
+            for (float gradient : layer.grad_weights) TASSERT_TRUE(gradient == 0.f);
+        } else {
+            for (float gradient : layer.grad_weights) denoiser_gradient_energy += double(gradient) * gradient;
+        }
+    }
+    TASSERT_TRUE(denoiser_gradient_energy > 0);
     const auto one_pass_z = adaptive_lumen.getTensor("z");
     const auto independently_decoded = adaptive_lumen.decodeTestImage(
         adaptive_lumen.getTensor("lumen/reconstruction/clean_latent"));

@@ -2,6 +2,7 @@
 #include "runtimes/GpuPointwiseFusion.hpp"
 #include "runtimes/portable/PortableWorkBudget.hpp"
 #include "runtimes/portable/PointwiseFusionIds.hpp"
+#include "runtimes/portable/PortableTensorStreaming.hpp"
 #include "runtimes/cpu/CpuRuntime.hpp"
 #include "runtimes/cuda/CudaRuntime.hpp"
 #include "runtimes/rocm/RocmRuntime.hpp"
@@ -93,6 +94,28 @@ static void routing(AbstractRuntime& gpu,CpuRuntime& cpu) {
     router.setRuntimes(nullptr,nullptr,nullptr,nullptr,&cpu);
 }
 static void packing() {
+    struct BoundedDevice final : PortableStaging::Device {
+        size_t calls=0;
+        size_t maxAllocationBytes()const override{return 128;}
+        bool run(std::vector<float>& m,const std::vector<int>& a)override {
+            check(m.size()*sizeof(float)<=maxAllocationBytes(),"oversized streamed allocation");++calls;
+            if(a[0]!=34)return false;
+            for(int i=0;i<a[5];++i)m[a[4]+i]=std::max(0.f,m[a[3]+i]);
+            return true;
+        }
+    } bounded;
+    const size_t stream_count=1031;
+    std::vector<float> arena(1+2*stream_count,-99.f);
+    for(size_t i=0;i<stream_count;++i)arena[1+i]=float(int(i%17)-8);
+    std::vector<int> stream_args{34,256,5,1,int(1+stream_count),int(stream_count),0,0};
+    check(PortableStaging::runStreamedTensor(bounded,arena,stream_args,128),"streamed unary failed");
+    check(bounded.calls>1,"streaming did not split tensor");
+    for(size_t i=0;i<stream_count;++i)check(arena[1+stream_count+i]==std::max(0.f,arena[1+i]),"streamed unary changed output");
+    const auto calls=bounded.calls;
+    stream_args[3]=INT_MAX;
+    check(!PortableStaging::runStreamedTensor(bounded,arena,stream_args,128) && bounded.calls==calls,"invalid streamed range submitted");
+    stream_args[0]=52;
+    check(!PortableStaging::runStreamedTensor(bounded,arena,stream_args,128),"unsupported reduction was streamed");
     auto nodes=layers({"Identity","LeakyReLU","ReLU"});
     std::vector<const Layer*> chain;for(auto& node:nodes)chain.push_back(&node);
     std::vector<float> x{-.5f,0.f,1.f},short_input{1.f};

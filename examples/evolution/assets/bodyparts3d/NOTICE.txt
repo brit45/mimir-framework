@@ -1,0 +1,7 @@
+BodyParts3D, © The Database Center for Life Science licensed under CC Attribution 4.0 International
+License: https://creativecommons.org/licenses/by/4.0/
+Source: https://dbarchive.biosciencedbc.jp/data/bodyparts3d/LATEST/
+Source SHA-256: ac7d9ab0b3d75b4c75445f0f39e3782f309bbb321d2191f449773107ae504793
+Changes: OBJ triangulation, coordinate rotation and uniform scale, binary packing. No further polygon reduction.
+The provider archive is the 99% polygon-reduction distribution.
+Adult male reference atlas, not a genome-derived individual or a developmental atlas.

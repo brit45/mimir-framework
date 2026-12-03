@@ -1,8 +1,10 @@
 #include "Model.hpp"
+#include "test_utils.hpp"
+#include "Planning/ExecutionCalibration.hpp"
 #include "runtimes/RuntimeRouter.hpp"
 #include "runtimes/optimizers/OptimizerDispatch.hpp"
 #include <chrono>
-#include <thread>
+#include <atomic>
 #include <iostream>
 #include <stdexcept>
 static void require(bool b,const char* why){if(!b)throw std::runtime_error(why);}
@@ -24,7 +26,10 @@ public:
         if(last_sample_outlier)delay=(calls==1||calls==6)?0:2000;
         if(delay) {
             const auto until=std::chrono::steady_clock::now()+std::chrono::microseconds(delay);
-            while(std::chrono::steady_clock::now()<until)std::this_thread::yield();
+            // Yield can stretch both 200us and 2ms trials to the same scheduler
+            // quantum under load, hiding the intentional latency difference.
+            while(std::chrono::steady_clock::now()<until)
+                std::atomic_signal_fence(std::memory_order_seq_cst);
         }
         if(fail){r.weights[0]=900;if(r.first_moment)r.first_moment[0]=900;return false;}
         optimizerHostStep(r);return true;
@@ -51,8 +56,11 @@ int main(){try{
     router.setRuntimes(nullptr,&first,nullptr,&second,nullptr);
     step(router,s,&second);int probes=first.calls;int wins=second.calls;
     step(router,s,&second);require(first.calls==probes&&second.calls==wins+1,"cached route reprobed on every update");
-    // Exactly 1024 committed updates per shape trigger refresh, not 1024 probe calls.
-    for(int i=2;i<1024;++i)step(router,s,&second);
+    // Identical parameter blocks share timings, but each gets 1024 updates
+    // before refresh. More layers must not multiply the probe frequency.
+    State other_block;
+    for(int i=2;i<1024;++i){step(router,s,&second);step(router,other_block,&second);}
+    require(first.calls==probes,"shared parameter shapes accelerated refresh");
     first.delay_us=0;second.delay_us=2000;
     step(router,s,&first);require(first.calls>probes,"changed performance was never remeasured");
     // Same pointers and same shape, but replaced runtime configuration.
@@ -85,6 +93,30 @@ int main(){try{
     first.fail=true;second.fail=true;auto before=larger.w;auto before_m=larger.m;AbstractRuntime* selected=&first;
     require(!router.dispatchOptimizer(larger.request(),&selected)&&!selected,"failed routes accepted");
     require(larger.w==before&&larger.m==before_m,"failed calibration/dispatch corrupted state");
+    setTestEnvironment("MIMIR_RUNTIME_AUTOTUNE","1");
+    setTestEnvironment("MIMIR_RUNTIME_AUTOTUNE_PER_PASS","1");
+    TimedRuntime budget_host("CPU"),budget_device("CUDA");budget_device.delay_us=2000;
+    State first_shape(47),second_shape(53);
+    router.setRuntimes(nullptr,&budget_device,nullptr,nullptr,&budget_host);
+    {
+        Mimir::Planning::Calibration::PassBudgetScope first_pass(true);
+        step(router,first_shape,&budget_host);
+        require(budget_host.calls==1 && budget_device.calls==0,"cold optimizer replayed timing probes");
+    }
+    {
+        Mimir::Planning::Calibration::PassBudgetScope warm(false);
+        step(router,first_shape,&budget_host);
+        const int measured=budget_device.calls;
+        require(measured>=6,"deferred optimizer route entered cache as calibrated");
+        step(router,second_shape,&budget_host);
+        require(budget_device.calls==measured,"optimizer exceeded per-pass calibration budget");
+        step(router,first_shape,&budget_host);
+        require(budget_device.calls==measured,"exhausted pass ignored cached optimizer route");
+    }
+    const int before_deferred=budget_device.calls;
+    step(router,second_shape,&budget_host);
+    require(budget_device.calls>=before_deferred+6,"direct optimizer never calibrated deferred shape");
+    unsetTestEnvironment("MIMIR_RUNTIME_AUTOTUNE_PER_PASS");
     router.setRuntimes(nullptr,nullptr,nullptr,nullptr,nullptr);
     std::cout<<"OPTIMIZER_SELECTION_OK median, refresh, generation, device, atomic state\n";
     return 0;

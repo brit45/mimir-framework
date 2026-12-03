@@ -37,6 +37,19 @@ namespace Mimir::Planning::ExecutionPolicy
         CpuScope(const CpuScope &) = delete;
         CpuScope &operator=(const CpuScope &) = delete;
     };
+    // VAE training may use bounded row parallelism when route calibration is
+    // disabled. Other models retain the existing measured/serial policy.
+    class VaeCpuMatmulScope {
+        bool previous_;
+    public:
+        explicit VaeCpuMatmulScope(bool enabled);
+        ~VaeCpuMatmulScope();
+        VaeCpuMatmulScope(const VaeCpuMatmulScope&) = delete;
+        VaeCpuMatmulScope& operator=(const VaeCpuMatmulScope&) = delete;
+    };
+    bool vaeCpuOptimizations();
+    int vaeConvolutionWorkers(size_t independent,size_t work);
+    int vaeMatmulWorkers(size_t rows,size_t columns,size_t reduction);
     int cpuWorkers(size_t independent_work);
     std::vector<int> cpuCandidates(bool ordered_reduction = false);
     std::vector<CpuAlgorithm> cpuAlgorithms(bool pointwise_convolution);

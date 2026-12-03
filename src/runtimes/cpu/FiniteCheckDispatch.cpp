@@ -23,6 +23,36 @@ bool scalar(const float* values,size_t count) {
     }
     return true;
 }
+bool sumScalar(const float* a,const float* b,size_t count) {
+    for(size_t i=0;i<count;++i){const float sum=a[i]+b[i];if(!scalar(&sum,1))return false;}
+    return true;
+}
+#ifdef MIMIR_FINITE_MULTIVERSION
+MIMIR_FINITE_TARGET("sse2") bool sumSse(const float* a,const float* b,size_t count) {
+    const __m128i exponent=_mm_set1_epi32(0x7f800000);size_t i=0;
+    for(;count-i>=4;i+=4) {
+        const auto bits=_mm_castps_si128(_mm_add_ps(_mm_loadu_ps(a+i),_mm_loadu_ps(b+i)));
+        if(_mm_movemask_epi8(_mm_cmpeq_epi32(_mm_and_si128(bits,exponent),exponent)))return false;
+    }
+    return sumScalar(a+i,b+i,count-i);
+}
+MIMIR_FINITE_TARGET("avx2") bool sumAvx2(const float* a,const float* b,size_t count) {
+    const __m256i exponent=_mm256_set1_epi32(0x7f800000);size_t i=0;
+    for(;count-i>=8;i+=8) {
+        const auto bits=_mm256_castps_si256(_mm256_add_ps(_mm256_loadu_ps(a+i),_mm256_loadu_ps(b+i)));
+        if(_mm256_movemask_epi8(_mm256_cmpeq_epi32(_mm256_and_si256(bits,exponent),exponent)))return false;
+    }
+    return sumScalar(a+i,b+i,count-i);
+}
+MIMIR_FINITE_TARGET("avx512f") bool sumAvx512(const float* a,const float* b,size_t count) {
+    const __m512i exponent=_mm512_set1_epi32(0x7f800000);size_t i=0;
+    for(;count-i>=16;i+=16) {
+        const auto bits=_mm512_castps_si512(_mm512_add_ps(_mm512_loadu_ps(a+i),_mm512_loadu_ps(b+i)));
+        if(_mm512_cmpeq_epi32_mask(_mm512_and_si512(bits,exponent),exponent))return false;
+    }
+    return sumScalar(a+i,b+i,count-i);
+}
+#endif
 #ifdef MIMIR_FINITE_MULTIVERSION
 MIMIR_FINITE_TARGET("sse2") bool sse(const float* values,size_t count) {
     const __m128i exponent=_mm_set1_epi32(0x7f800000);size_t i=0;
@@ -78,4 +108,20 @@ bool allFiniteDispatched(const float* values,size_t count) {
 #endif
     return scalar(values,count);
 }
+bool allFiniteSumDispatched(const float* a,const float* b,size_t count) {
+    if(!count)return true;
+    if(!a || !b)return false;
+#ifdef MIMIR_FINITE_MULTIVERSION
+    if constexpr(sizeof(float)==4 && std::numeric_limits<float>::is_iec559) {
+        if(count>=32)switch(RuntimeSimd::selectedIsa()) {
+            case RuntimeSimd::Isa::AVX512:return sumAvx512(a,b,count);
+            case RuntimeSimd::Isa::AVX2:return sumAvx2(a,b,count);
+            case RuntimeSimd::Isa::AVX:case RuntimeSimd::Isa::SSE2:return sumSse(a,b,count);
+            default:break;
+        }
+    }
+#endif
+    return sumScalar(a,b,count);
+}
+
 }

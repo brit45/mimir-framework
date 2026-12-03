@@ -30,6 +30,10 @@ struct LiveWeightSample {
     size_t target_layer = liveWeightNoLayer;
     size_t input_unit = 0;
     size_t output_unit = 0;
+    // Exact O,I/groups,spatial storage coordinates when the convolution packing
+    // is verified. Empty for dense, bias, or unknown parameter geometry.
+    std::vector<size_t> kernel_shape;
+    std::vector<size_t> kernel_coordinate;
 };
 
 struct LiveWeightNetworkSnapshot {

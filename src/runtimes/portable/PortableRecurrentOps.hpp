@@ -4,8 +4,8 @@ namespace PortableNativeOps {
 using namespace PortableStaging;
 // Compatibility reference kernels: recurrent time/order dependencies execute
 // serially on device. This is Native coverage, not an optimized recurrent engine.
-// Separate forward/backward formulas intentionally follow the existing CPU
-// contracts, including their legacy gate/state update ordering.
+// Every gate at a timestep reads the same previous hidden vector. The
+// backward reconstructs those same states before applying their adjoints.
 inline bool recurrent(const std::vector<float>& x,std::vector<float>& y,const Layer& l,const CudaOperationGeometry::Recurrent& g,
     const std::vector<float>* dy=nullptr,std::vector<float>* dw=nullptr){
     Buffer bx,bw,bg,by,bdw,workspace;int* status=nullptr;

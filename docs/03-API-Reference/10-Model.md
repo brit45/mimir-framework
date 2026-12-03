@@ -11,7 +11,8 @@ Trouver rapidement le contrat API réel et les paramètres utilisables.
 
 `Mimir.Model` pilote le modèle courant : création depuis le registre, allocation
 des poids, forward/backward et entraînement. Le graphe natif est défini en
-C/C++ dans une classe dérivée de `Model`, puis configuré depuis Lua ou JSON.
+C/C++ dans une classe dérivée de `Model`, ou composé en JavaScript avec
+[`nn.Module` et `nn.Sequential`](21-JavaScript-API.md#composer-une-architecture-en-javascript).
 MPK est l'alternative expérimentale, encore partielle pour la production ; les
 bindings bas niveau de manipulation de couches servent aux tests et aux imports.
 
@@ -26,7 +27,7 @@ Source C++ : `src/scriptings/Lua/luaScripting/LuaScripting.cpp` — liaisons Lua
 - [Cycle de vie d'un modèle](#cycle-de-vie-dun-modèle)
 - [Création et construction](#création-et-construction)
 - [Paramètres (poids)](#paramètres-poids)
-- [Exécution (forward / backward)](#exécution-forward-backward)
+- [Exécution (forward / backward)](#exécution-forward--backward)
 - [Entraînement haut-niveau](#entraînement-haut-niveau)
 - [API native du modèle causal](#api-native-du-modèle-causal)
 - [Recon-Loss supportées (état actuel)](#recon-loss-supportées-état-actuel)
@@ -57,6 +58,25 @@ Détails du cycle de vie : [docs/02-User-Guide/02-Model-Lifecycle.md](../02-User
 ---
 
 ## Création et construction
+
+### `Mimir.Model.create_from_graph(descriptor)`
+
+Construit un modèle `custom_graph` avec des couches et connexions explicites.
+Le descripteur contient `name`, `config`, `input_shape`, `outputs` et `layers`.
+Chaque couche indique `name`, `type`, `params`, `inputs` et `output` ; le moteur
+déduit son nombre de paramètres et contrôle les formes et références.
+La sortie unique doit désigner un tenseur existant. Une erreur laisse le modèle
+courant intact. Allocation et initialisation restent des étapes séparées.
+
+Ce point d’entrée est partagé par les bridges ; `nn.Module.build(...)` fournit
+la composition objet JS et appelle ensuite allocation et initialisation.
+Les formes sont fixes, les opérateurs sont ceux du contrat `custom_graph`
+décrit dans l’API JS. `Serialization.export_mpk(...)` conserve ce graphe pour
+un rechargement via `Model.create(path)`.
+
+`Model.instance_id()` renvoie une identité de l’instance native courante.
+Elle n’est pas sauvegardée dans les checkpoints et permet aux objets JS de
+refuser les appels lorsqu’un autre modèle est devenu actif.
 
 ### `Mimir.Model.create(name, cfg?)`
 
@@ -92,6 +112,13 @@ assert(ok, err)
 Un chemin existant terminé par `.mpk` ou `.mpk.bin` est également accepté : le
 package est décodé, vérifié puis créé via le registre. Ce chemin expérimental
 ne charge pas les poids d'un checkpoint.
+
+Pour `causal_lm`, `tie_word_embeddings=true` (défaut) partage la matrice
+d'embedding avec la tête de sortie ; `false` alloue une tête indépendante.
+L'[importeur Lua Llama](../02-User-Guide/16-Import-External-Llama.md) utilise
+ce réglage pour respecter la configuration HF et écrit les poids séparément
+du MPK. Le tokenizer HF reste externe ; la passe native accepte ses IDs
+sans les réindexer.
 
 `create_from_config(full_config) -> (true, architecture) | (false, err)` sélectionne
 le modèle à partir d'une configuration complète. `get_config() -> table | (nil, err)`
@@ -176,14 +203,16 @@ taille brute, multipliez par `bytes` du dtype correspondant, disponible via
 
 ## Exécution (forward / backward)
 
-### `Mimir.Model.forward(input, training?)`
+### `Mimir.Model.forward(input, training?, options?)`
 
 ```
 Mimir.Model.forward(input: table, training?: bool = true)
     -> table<float> | (nil, string)
+Mimir.Model.forward(prompt: string, training?: bool = false, options?: {top_k: int})
+    -> table<float> | table | (nil, string)  -- forme texte réservée à vae_text
 ```
 
-Exécute le forward pass du modèle. `input` peut prendre deux formes :
+Exécute le forward pass du modèle. Les entrées en tableau ont deux formes :
 
 **Forme liste** — pour un seul tenseur d'entrée :
 
@@ -228,6 +257,61 @@ assert(output, err)
 -- Training
 local output = Mimir.Model.forward({ __input__ = ids }, true)
 ```
+
+---
+
+### Prompt naturel VAEText et export top-k
+
+Avec le modèle courant `vae_text`, `forward` accepte aussi une chaîne :
+
+```lua
+local logits, err = Mimir.Model.forward("Le chat dort.", false)
+assert(logits, err)
+local compact, compact_err = Mimir.Model.forward("Le chat dort.", false, {top_k = 5})
+assert(compact, compact_err)
+```
+
+La chaîne déclenche une inférence déterministe sur la moyenne latente. Elle
+utilise le tokenizer du modèle, sans enrichir son vocabulaire. Cette forme ne
+change pas l'encodage enregistré : `text_tokenization="bpe"` applique les
+sous-mots BPE ; `"words"` conserve les recherches de mots entiers. Un checkpoint
+sans ce champ reste en `words` pour préserver ses poids et ses IDs. Elle ne
+prépare pas de backward, même si un flag `training=true` est fourni ; utiliser
+`false` explicitement. Les chaînes vides et les prompts dépassant `seq_len`
+tokens, balises BOS/EOS incluses lorsqu'elles existent, sont refusés.
+
+Sans `top_k`, le résultat est une liste de `seq_len * vocab_size` logits bruts,
+à plat dans l'ordre position puis identifiant du token. La forme à entrées
+nommées conserve la sortie complète du graphe VAE, avec ses statistiques
+latentes et têtes auxiliaires. Les logits correspondent à la reconstruction
+du prompt fourni.
+
+`top_k` doit être un entier compris entre 1 et `vocab_size`. La sélection est
+calculée nativement avant le transfert vers Lua. La table renvoyée contient :
+
+| Champ | Contenu |
+| --- | --- |
+| `seq_len`, `vocab_size`, `top_k` | Dimensions et nombre de candidats par position |
+| `layout`, `task` | `"position_major_top_k"`, `"reconstruction"` |
+| `positions[i].token_ids` | `top_k` IDs zéro-basés, classés par logit décroissant ; égalités départagées par ID croissant |
+| `positions[i].logits` | Les logits bruts correspondants, sans softmax |
+| `reconstruction_ids` | Un ID argmax par position |
+| `reconstruction` | Texte décodé depuis ces IDs |
+
+Les tableaux Lua et `positions` sont indexés à partir de 1 ; les IDs de tokens
+restent zéro-basés. Le cache LRU natif retient l'encodage d'au plus 32 prompts,
+pour 256 Kio de texte et d'IDs. Il est invalidé si le tokenizer ou le mode
+`text_tokenization` change.
+Les logits sont recalculés avec les poids courants à chaque appel.
+
+Pour exporter ces résultats en JSON, voir
+[`vae_text_logits.lua`](../../scripts/inferences/vae_text_logits.lua) et le
+[guide VAEText](../02-User-Guide/11-VAEText.md#prompt-naturel-et-logits).
+Ce script ajoute `reconstruction_active_ids` et `reconstruction_active`, limités
+aux positions de contenu du prompt, hors PAD/BOS/EOS, et affiche cette vue dans
+le terminal. Les logits, positions et champs `reconstruction_ids` /
+`reconstruction` conservent leurs `seq_len` positions complètes ; les slots PAD
+ne possèdent pas de cible de reconstruction supervisée.
 
 ---
 
@@ -294,6 +378,75 @@ assert(Mimir.Model.train(50, 1e-4))
 
 > **Note :** si le processus reçoit `Ctrl+C` pendant l'entraînement, Mímir effectue un checkpoint d'interruption propre avant de terminer (si `cfg.checkpoint_dir` est défini).
 
+### Parcours texte VAEText
+
+`Model.train()` lit ces champs dans le `modelConfig` de `vae_text` :
+
+| Champ | Défaut et contrat |
+| --- | --- |
+| `text_context_version` | `3` pour un nouveau modèle : requêtes latentes apprises et décodeur à attention croisée sur `z`. Les versions `1` et `2` conservent leur graphe historique |
+| `decoder_causal` | `false` en version 3 : reconstruction parallèle. Les versions 1 et 2 utilisent leur valeur sauvegardée, ou `true` si elle est absente |
+| `text_mask_warmup_steps` | `1000` pour un nouveau modèle version 3 : le ratio de masquage croît de zéro jusqu'à `text_mask_ratio`. `0` applique immédiatement le ratio demandé |
+| `posterior_warmup_steps` | `3000` pour un nouveau modèle version 3 : l'entraînement utilise d'abord `z=mu`, puis autorise le bruit latent si `stochastic_latent=true` |
+| `posterior_noise_warmup_steps` | `1000` pour un nouveau modèle version 3 : après la période déterministe, l'écart type du bruit augmente progressivement jusqu'à sa valeur complète. `0` l'active immédiatement à la fin de cette période |
+| `text_window_mode` | `"sample"` si absent dans l'API native ; le script officiel choisit `"all"` pour un nouveau run |
+| `text_tokenization` | `"words"` si absent dans l'API native ; `"bpe"` exige un tokenizer BPE. Le script officiel résout `--text-tokenization auto` selon le tokenizer chargé pour un nouveau run et sauvegarde le résultat |
+| `steps_per_epoch` | `0` : une passe complète sur toutes les fenêtres ; entier positif : budget de mises à jour par époque, curseur conservé à l'époque suivante |
+| `text_token_cache_dir` | `<checkpoint_dir>/token-cache` ; le script utilise `<out-dir>/token-cache` ou le dossier `--output-model` |
+| `text_token_cache_block_bytes` | `262144` octets ; bloc natif entre 1 et 16 Mio, option du script au moins 64 octets |
+| `autosave_every_steps` | `0` : sauvegardes en pas désactivées ; positif : checkpoints `step_N` en mode `all` |
+| `text_window_trace` | `false` ; `true` écrit `text_windows.jsonl` pour inspecter les fenêtres |
+| `validate_every_steps` | `0` si absent dans la boucle native, `100` dans le script officiel ; positif : cadence de validation en pas optimiseur |
+| `validate_items` | `8` : nombre maximal de fenêtres fixes évaluées, réparties entre les sources de validation disponibles |
+| `validate_window_stride_tokens` | `8 * seq_len` : distance entre deux fenêtres d'une même source ; doit être au moins `seq_len` |
+
+Les trois warmups ci-dessus sont sauvegardés et repris avec leur compteur
+optimiseur. Un ancien checkpoint sans ces champs conserve la valeur `0` ;
+leur absence ne lui applique pas le curriculum des nouveaux modèles. Le
+masquage effectif et l'amplitude du bruit sont publiés sous
+`text_mask_ratio_effective` et `posterior_noise_scale_effective`. La validation
+et l'inférence de reconstruction utilisent toujours la moyenne latente, sans
+masquage. La version décrit la topologie : la changer ne convertit pas des
+poids existants. Utiliser un nouveau dossier et `--resume false` pour entraîner
+la version 3 plutôt que reprendre un checkpoint 1 ou 2.
+
+Le mode `all` consomme toutes les fenêtres d'un fichier texte brut avant de
+passer au suivant, sans mélanger fichiers et splits. La dernière fenêtre est
+complétée par PAD. BOS/EOS sont ceux du fichier tokenisé. Le cache incrémental
+persiste les tokens déjà préparés et contrôle les sources indexées avant leur
+utilisation ; voir [le contrat Dataset](13-Dataset.md#cache-de-fenêtres-vaetext).
+Les captions d'annotations passent par le mode historique `sample`. Les deux
+parcours, la validation et les prompts utilisent le même `text_tokenization`.
+Les métriques `input_tokens`, `input_unk_tokens` et `input_unk_ratio` comptent
+les entrées propres avant masquage, hors PAD/BOS/EOS ; le ratio est entre 0 et 1.
+
+Les fenêtres de validation sont préparées au premier passage de validation,
+après une mise à jour, puis réutilisées. Une source peut fournir plusieurs
+fenêtres aux offsets `0`, `validate_window_stride_tokens`, puis leurs multiples,
+dans la limite de sa longueur et du budget `validate_items`. Le mode `all`
+ne tokenise que le préfixe nécessaire à ces fenêtres et conserve le curseur
+d'entraînement. Le bilan `validation_metrics.jsonl` indique
+`window_protocol="fixed_stride_v1"`, `window_stride_tokens`, ainsi que
+`token_offset` et `active_tokens` pour chaque fenêtre. La source vient du split
+de validation indexé ou du holdout de fichiers ; `validate_holdout=false`
+permet explicitement une mesure sur les fichiers d'entraînement.
+
+Le checkpoint conserve `training_state.completed_epochs`, `global_step` et
+`training_state.text_windows` : identité du corpus/tokenizer, `data_pass`,
+`file_position`, `token_offset`, `epoch_step` et métadonnées des sources.
+L'ordre des fichiers est déterminé par la seed et la passe du corpus. Le
+curseur désigne le prochain token à entraîner. Charger les poids seuls ne
+reconstitue pas ce parcours ; utiliser le script officiel avec `--resume` et
+son checkpoint tokenizer/optimiseur. Les anciens checkpoints sans mode restent
+en `sample` et `words`, et une reprise refuse les changements de parcours,
+d'encodage ou de budget. Passer un ancien run en BPE exige un nouveau run.
+
+Sans budget de pas connu (`all`, `steps_per_epoch=0`), la boucle exige
+`decay_strategy="none"` ; le script le configure par défaut et n'invente pas
+un nombre de pas depuis le nombre de fichiers. Un warmup explicite reste
+possible. Le [guide VAEText](../02-User-Guide/11-VAEText.md#parcours-complet-et-cache-de-tokens)
+donne les commandes et les limites de reprise.
+
 ## API native du modèle causal
 
 Ces méthodes exigent le modèle courant `causal_lm`. La préparation, le sampler,
@@ -317,7 +470,24 @@ seul un nouvel apprentissage de merges. Les modes de reconstruction explicite
 restent configurables dans le [guide causal](../02-User-Guide/12-Transformer-GPT.md#tokenizer).
 
 Options de génération : `max_new_tokens=128`, `top_k=40`, `temperature=0.8`,
-`top_p=0.95`, `seed=1337`, `stop_id=-1`, `use_memory=true`, `system_prompt=""`.
+`top_p=0.95`, `seed=1337`, `stop_id=-1`, `use_memory=true`, `system_prompt=""`, `use_system_prompt=true`,
+`raw_prompt=false`, `thinking=true` et `max_thinking_tokens=32`.
+Avec `trace_tokens=true`, les deux méthodes renvoient `(texte, nil, trace)` :
+`trace.prompt` contient les IDs effectifs, `trace.generated` les tokens émis,
+et `trace.steps` les diagnostics natifs. Chaque pas donne `prompt_length`,
+`logits_position` (base 0), `selected_token_id`, `control_phase` et
+`forced_control`. Le premier pas fournit aussi `first_step_logits_min`,
+`first_step_logits_max`, `first_step_top10_ids` et
+`first_step_top10_probabilities`. Une frontière forcée est signalée explicitement.
+`raw_prompt` ignore formatage, mémoire et contraintes de contrôle ; le BOS reste
+ajouté. L'inférence ne modifie pas le tokenizer.
+
+Pour un index, la préparation lit tous les documents des profils et splits afin
+de compléter le vocabulaire, en conservant les IDs et fusions BPE existants.
+Les compteurs `tokenizer_scan_documents`, `tokenizer_scan_bytes` et
+`tokenizer_scan_scope` sont accessibles via `Mimir.Model.get_config()`.
+Les poids apprennent uniquement sur le `train` du profil sélectionné.
+Le `control_template` résolu depuis l'index est sauvegardé dans le checkpoint.
 Le contexte d'inférence s'adapte au prompt et au budget de génération ; sa taille
 reste soumise à la mémoire et au coût du calcul. `seq_len` définit la fenêtre
 d'entraînement, sans promettre un contexte physiquement illimité.
@@ -339,7 +509,7 @@ Le paramètre `modelConfig.recon_loss` est interprété selon le chemin d'entra�
 | --- | --- | --- | --- |
 | `mse` | `l2` | générale | défaut dans la plupart des chemins |
 | `mae` | `l1` | générale | erreur absolue moyenne |
-| `bce` | - | générale | binary cross-entropy |
+| `bce` | - | reconstruction de pixels | binary cross-entropy, cibles dans `[0,1]` ; incompatible avec les logits de tokens VAEText |
 | `huber` | - | générale | `delta` configurable |
 | `smoothl1` | `smooth_l1` | générale | équivalent Huber |
 | `charbonnier` | - | générale | robuste, `eps` configurable |
@@ -349,9 +519,28 @@ Le paramètre `modelConfig.recon_loss` est interprété selon le chemin d'entra�
 
 | Valeur `recon_loss` | Disponibilité | Notes |
 | --- | --- | --- |
-| `ce` | VAEText | cross-entropy token-level |
+| `ce` | VAEText à logits | cross-entropy par token, moyennée sur les positions non PAD |
 | `cross_entropy` | VAEText | alias de `ce` |
+| `cross-entropy` | VAEText | alias de `ce` |
 | `xent` | VAEText | alias court |
+
+`ce` consomme des logits bruts de forme `seq_len × vocab_size` et une liste
+d'IDs entiers ; elle calcule un log-softmax stable et son gradient, sans
+one-hot dense. La loss et son gradient passent par le routeur commun de pertes
+(`RuntimeLossGrad::text_cross_entropy` / opération `CrossEntropy`). Le runtime
+retenu dépend des capacités disponibles et de sa politique de sélection ;
+choisir CE ne force pas un backend GPU.
+
+Les menus Recon-Loss de Viz et de htop ainsi que l'éditeur de configuration
+affichent `ce` pour une tête de logits VAEText. Les alias sont normalisés vers
+`ce`, y compris en entrée de la CLI `--recon-loss`. Les pertes de pixels ne
+sont pas proposées à cette tête. Les configurations Lua/JavaScript/Rust
+utilisent le même champ `recon_loss` et la même validation native.
+
+Le CSV historique du moniteur nomme encore `mse` sa colonne de reconstruction,
+même lorsque la loss sélectionnée est CE. Avec `recon_loss=ce` explicitement
+présent dans les métadonnées ou `show-graph --recon-loss ce`, le rapport lit
+cette colonne comme une CE et l'étiquette `Reconstruction (ce)`.
 
 ### Hyperparamètres associés
 
@@ -364,7 +553,10 @@ Selon le type choisi, ces clés de config peuvent s'appliquer :
 ### Important
 
 - Certains chemins internes publient `recon_loss_type` avec des valeurs comme `bce_logits` pour l'affichage/monitoring; ce label peut être émis même si la clé `recon_loss` n'est pas utilisée telle quelle dans la config.
-- Si une valeur n'est pas reconnue par un modèle, un fallback explicite vers `mse` peut être appliqué.
+- Une tête de logits VAEText exige `ce` : une perte de pixels telle que `bce`
+  est refusée avant le calcul des gradients. Le chemin de reconstruction de
+  pixels refuse également `ce`, car il ne possède ni IDs de classes ni axe
+  vocabulaire. Ces incompatibilités ne se replient pas vers `mse`.
 
 ---
 

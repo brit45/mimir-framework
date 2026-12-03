@@ -26,7 +26,20 @@ static void validateRelations(const Request& r) {
     }
 }
 bool valid(const Request& r) {
-    return r.count && r.prediction && (r.operation==Operation::Pool || r.operation==Operation::PoolBackward || r.target);
+    if (!r.count || !r.prediction ||
+        (r.operation!=Operation::Pool && r.operation!=Operation::PoolBackward && !r.target)) return false;
+    if (r.operation==Operation::Pixel && is_cross_entropy_loss(r.type)) return false;
+    if (r.operation==Operation::CrossEntropy) {
+        if (r.width<2 || r.height<1 || r.channels!=1 ||
+            size_t(r.width)>std::numeric_limits<size_t>::max()/size_t(r.height) ||
+            r.count!=size_t(r.width)*size_t(r.height)) return false;
+        for (int position=0; position<r.height; ++position) {
+            const float label=r.target[position];
+            if (!std::isfinite(label) || (label!=-1.f &&
+                (label<0.f || double(label)>=double(r.width) || std::trunc(label)!=label))) return false;
+        }
+    }
+    return true;
 }
 bool deviceSizeFits(const Request& r) {
     if(!valid(r) || r.count>size_t(INT_MAX/32))return false;
@@ -164,18 +177,32 @@ static LossWithGrad dispatch(const Request& r) {
     return result;
 }
 LossWithGrad pixel_loss_and_grad(const float* p,const float* t,size_t n,const std::string& type,const PixelLossOptions& o) {
+    if(is_cross_entropy_loss(type))
+        throw std::invalid_argument("Categorical reconstruction CE requires text_cross_entropy logits, integer targets and vocabulary dimensions");
     if(!n || !p || !t)return Host::pixel_loss_and_grad(p,t,n,type,o);
     Request r;r.prediction=p;r.target=t;r.count=n;r.type=type;r.options=o;validateRelations(r);return dispatch(r);
 }
 LossWithGrad pixel_loss_and_grad(const std::vector<float>& p,const std::vector<float>& t,const std::string& type,const PixelLossOptions& o) {
+    if(is_cross_entropy_loss(type))
+        throw std::invalid_argument("Categorical reconstruction CE requires text_cross_entropy logits, integer targets and vocabulary dimensions");
     if(p.size()!=t.size())return {};
     return pixel_loss_and_grad(p.data(),t.data(),p.size(),type,o);
 }
 LossWithGrad text_cross_entropy(const float* logits,size_t logits_size,const std::vector<int>& ids,int seq,int vocab,int padding) {
-    Request r;r.operation=Operation::CrossEntropy;r.width=std::max(2,vocab);r.height=std::max(1,seq);r.channels=1;r.count=size_t(r.width)*r.height;
+    if(seq<1 || vocab<2 || ids.size()!=size_t(seq) ||
+       size_t(vocab)>std::numeric_limits<size_t>::max()/size_t(seq))
+        throw std::invalid_argument("Invalid categorical reconstruction dimensions or target count");
+    Request r;r.operation=Operation::CrossEntropy;r.type="ce";r.width=vocab;r.height=seq;r.channels=1;r.count=size_t(vocab)*size_t(seq);
     if(!logits || logits_size<r.count)throw std::invalid_argument("Invalid reconstruction logits");
     std::vector<float> targets(r.count,-1.f);
-    for(size_t i=0;i<std::min(ids.size(),size_t(r.height));++i)if(ids[i]>=0 && ids[i]<r.width && (padding<0 || ids[i]!=padding))targets[i]=float(ids[i]);
+    for(size_t i=0;i<ids.size();++i) {
+        if(ids[i]==padding)continue;
+        if(ids[i]<0 || ids[i]>=vocab)
+            throw std::invalid_argument("Categorical reconstruction target outside vocabulary");
+        if(double(float(ids[i]))!=double(ids[i]))
+            throw std::invalid_argument("Categorical reconstruction target exceeds exact runtime label range");
+        targets[i]=float(ids[i]);
+    }
     r.prediction=logits;r.target=targets.data();return dispatch(r);
 }
 static Request imageRequest(Operation op,const std::vector<float>& p,const std::vector<float>* t,int w,int h,int c) {
@@ -218,9 +245,18 @@ bool RuntimeRouter::dispatchReconstructionLoss(const RuntimeLossGrad::Request& r
     for(auto* rt:runtime_priority_)if(rt && rt->isInitialized() && !rt->config().disabled && rt->supportsReconstructionLoss() &&
        (std::string(rt->name())=="CPU" || RuntimeLossGrad::deviceSizeFits(r)))candidates.push_back(rt);
     if(candidates.empty())return false;
+    if(candidates.size()==1) {
+        // No route choice exists: an extra timed spectral/SSIM evaluation
+        // only duplicates expensive work on the first step of each shape.
+        RuntimeLossGrad::LossWithGrad trial;
+        if(!candidates[0]->reconstructionLoss(r,trial))return false;
+        out=std::move(trial);++lossCounts()[candidates[0]->name()];
+        if(selected)*selected=candidates[0];
+        return true;
+    }
     using Key=std::tuple<int,size_t,int,int,int,std::string,bool,bool,size_t,std::vector<AbstractRuntime*>>;
     static thread_local std::map<Key,AbstractRuntime*> winners;
-    Key key{int(r.operation),r.count,r.width,r.height,r.channels,RuntimeLossGrad::canonical_pixel_loss_name(r.type),r.options.weights!=nullptr,r.options.relation_only,r.options.relations?r.options.relations->size():0,candidates};
+    Key key{int(r.operation),r.count,r.width,r.height,r.channels,RuntimeLossGrad::canonical_reconstruction_loss_name(r.type),r.options.weights!=nullptr,r.options.relation_only,r.options.relations?r.options.relations->size():0,candidates};
     auto it=winners.find(key);
     if(it==winners.end()) {
         double best=std::numeric_limits<double>::infinity();AbstractRuntime* winner=nullptr;

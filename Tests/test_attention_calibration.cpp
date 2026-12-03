@@ -72,7 +72,7 @@ public:
 static void policy() {
     ProbeRuntime cpu("CPU"),gpu("VULKAN");gpu.delay=1200;
     auto& router=RuntimeRouter::instance();router.setActivators({},{},{},{},{});
-    for(const char* type:{"SelfAttention","CrossAttention"}) {
+    for(const char* type:{"MultiHeadAttention","SelfAttention","CrossAttention"}) {
         cpu.delay=0;gpu.delay=1200;gpu.fail=false;
         router.setRuntimes(nullptr,nullptr,&gpu,nullptr,&cpu);
         Layer layer("attention",type,0);layer.embed_dim=layer.in_features=4;layer.seq_len=2;layer.num_heads=2;
@@ -136,6 +136,28 @@ static void policy() {
             [&](AbstractRuntime&,Layer&,Buffers&){++probes;return true;});
         check(probes==0 && !ranked.calibrated,"stochastic layer became replayable");
     }
+    // Identical transformer blocks share timings, not their refresh counter.
+    Layer first("block1", "MultiHeadAttention", 0), second=first;
+    second.name="block2";
+    int probes=0;
+    std::vector<float> refresh_input(8, 1.f);
+    auto rank_block=[&](const Layer& block) {
+        return Calibration::rank(available,block,{&refresh_input},{},false,true,987654,
+            [&](AbstractRuntime&,Layer&,Buffers& out){++probes;out={{1.f}};return true;});
+    };
+    check(rank_block(first).calibrated,"initial shared-shape calibration failed");
+    const int initial_probes=probes;
+    check(rank_block(second).calibrated && probes==initial_probes,"identical block did not share timings");
+    const auto before_allocation=Calibration::signature(first,true,true,987654,{&refresh_input},{&refresh_input});
+    first.grad_weights.assign(8,0.f);first.grad_bias.assign(4,0.f);
+    check(Calibration::signature(first,true,true,987654,{&refresh_input},{&refresh_input})==before_allocation,
+        "lazy gradient allocation invalidated unchanged operation geometry");
+    for(size_t i=1;i<Policy::Limits::calibration_refresh;++i) {
+        rank_block(first);rank_block(second);
+    }
+    check(probes==initial_probes,"shared blocks accelerated recalibration cadence");
+    rank_block(first);
+    check(probes>initial_probes,"per-layer refresh stopped recalibrating");
     router.setRuntimes(nullptr,nullptr,nullptr,nullptr,nullptr);
 }
 
@@ -151,7 +173,7 @@ static void native(AbstractRuntime* device=nullptr) {
     router.setActivators({},{},{},{},{});
     router.setRuntimes(nullptr,nullptr,device && std::string(device->name())=="VULKAN"?device:nullptr,
         device && std::string(device->name())=="OPENCL"?device:nullptr,&cpu);
-    for(const char* type:{"SelfAttention","CrossAttention"})for(bool causal:{false,true}) {
+    for(const char* type:{"MultiHeadAttention","SelfAttention","CrossAttention"})for(bool causal:{false,true}) {
         Layer actual("native",type,0);actual.embed_dim=actual.in_features=8;actual.seq_len=17;
         actual.num_heads=2;actual.causal=causal;actual.use_bias=false;
         actual.weights.resize(256);for(size_t i=0;i<256;++i)actual.weights[i]=float(int(i%19)-9)*.013f;

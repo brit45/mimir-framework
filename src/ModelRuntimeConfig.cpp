@@ -1,7 +1,9 @@
 #include "Model.hpp"
 #include "viz/ModelGraph.hpp"
 #include <limits>
+#include <array>
 #include "Serialization/DebugJsonDump.hpp"
+#include "runtimes/ops_loss_and_grad.hpp"
 
 void Model::publishRuntimeConfiguration(Optimizer* optimizer) {
     if (!runtime_config_->modelGraph())
@@ -21,7 +23,7 @@ void Model::publishRuntimeConfiguration(Optimizer* optimizer) {
     const auto skips = skipConnectionControl();
     // Public config/layer/optimizer objects remain editable between steps. Compare
     // their effective controls before rebuilding labels, JSON rows and UI maps.
-    std::vector<double> controls = {
+    std::array<double,14> controls = {
         double(skips->available.load()), double(skips->enabled.load()),
         double(has_reparameterize), dropout ? double(dropout->dropout_p) : -1.0,
         nms ? double(nms->nms_iou_threshold) : -1.0,
@@ -29,11 +31,21 @@ void Model::publishRuntimeConfiguration(Optimizer* optimizer) {
         nms ? double(nms->nms_max_detections) : -1.0,
         nms ? double(nms->nms_class_agnostic) : -1.0,
         double(optimizer != nullptr)};
-    if (optimizer) controls.insert(controls.end(), {
+    if (optimizer) {
+        const std::array<double,5> optimizer_controls = {
         optimizer->beta1, optimizer->beta2, optimizer->eps,
-        optimizer->weight_decay, optimizer->rmsprop_alpha});
+        optimizer->weight_decay, optimizer->rmsprop_alpha};
+        std::copy(optimizer_controls.begin(),optimizer_controls.end(),controls.begin()+9);
+    }
+    const size_t control_count=optimizer?14:9;
     if (runtime_config_published_ && runtime_config_published_model_ == modelConfig &&
-        runtime_config_published_controls_ == controls) return;
+        runtime_config_published_controls_.size()==control_count &&
+        std::equal(controls.begin(),controls.begin()+control_count,runtime_config_published_controls_.begin())) return;
+    std::string checkpoint_directory=modelConfig.value("checkpoint_dir",std::string{});
+    if(checkpoint_directory.empty() && modelConfig.contains("training") && modelConfig["training"].is_object())
+        checkpoint_directory=modelConfig["training"].value("checkpoint_dir",std::string{});
+    runtime_config_->setDebugJsonDirectory(std::move(checkpoint_directory));
+
     std::map<std::string, Entry> fields;
     std::function<void(const json&, const std::string&)> inspect = [&](const json& object, const std::string& prefix) {
         for (const auto& item : object.items()) {
@@ -88,9 +100,16 @@ void Model::publishRuntimeConfiguration(Optimizer* optimizer) {
         fields["kl_logvar_weight"].note = "Direct; poids de logvar uniquement (0 desactive); multiplie KL beta et son warmup";
         live("kl_warmup_steps", modelConfig.value("kl_warmup_steps", 0), Owner::Model,
              0, 1000000000, "Direct; entier >= 0");
-        live("recon_loss", modelConfig.value("recon_loss", "mse"), Owner::Model, 0, 0,
-             "mse, mae, huber, charbonnier, gaussian_nll, bce",
-             {"mse", "mae", "l1", "huber", "charbonnier", "gaussian_nll", "bce"});
+        const auto* text_head = getLayerByName("vae_text/dec/lm_head");
+        const bool token_logits = type == "vae_text" && text_head &&
+            text_head->out_features == modelConfig.value("vocab_size", 0);
+        const std::string reconstruction = RuntimeLossGrad::canonical_reconstruction_loss_name(
+            modelConfig.value("recon_loss", token_logits ? "ce" : "mse"));
+        live("recon_loss", reconstruction, Owner::Model, 0, 0,
+             token_logits ? "CE multiclasse sur logits de tokens; alias cross_entropy / xent" :
+                            "mse, mae, huber, charbonnier, gaussian_nll, bce (pixels)",
+             token_logits ? std::vector<std::string>{"ce"} :
+                            std::vector<std::string>{"mse", "mae", "l1", "huber", "charbonnier", "gaussian_nll", "bce"});
         if (type != "vae_text") {
             for (const auto* key : {"ssim_weight", "spectral_weight", "marker_wass_scale", "marker_temp_scale"})
                 number(key, 0.0, 0, 1e6);
@@ -114,15 +133,34 @@ void Model::publishRuntimeConfiguration(Optimizer* optimizer) {
     for (auto& item : fields) entries.push_back(std::move(item.second));
     runtime_config_->publish(std::move(entries));
     runtime_config_published_model_ = modelConfig;
-    runtime_config_published_controls_ = std::move(controls);
+    runtime_config_published_controls_.assign(controls.begin(),controls.begin()+control_count);
     runtime_config_published_ = true;
 }
 
-void Model::applyRuntimeConfiguration() {
+void Model::applyRuntimeConfiguration(Optimizer* optimizer) {
+    // A live training optimizer is supplied at the training-step boundary.
+    // Ordinary forwards must not capture a report with stale optimizer moments.
+    if(optimizer || !latent_space_control_ || !latent_space_control_->training_active.load())
+    if(auto request=runtime_config_->consumeReportExport()) {
+        if(!request->canceled.load()) {
+            try {
+                if(optimizer)setSerializedOptimizer(*optimizer);
+                Mimir::Serialization::DebugJsonOptions options;
+                options.include_gradients=options.include_optimizer_state=options.include_activations=true;
+                options.include_checksums=options.include_visualizations=true;
+                Mimir::Serialization::DebugJsonDump dumper;
+                std::string error;
+                if(!dumper.save_enhanced(request->path,*this,options,&error) && error.empty())error="échec du snapshot du rapport";
+                request->finish(std::move(error));
+            } catch(const std::exception& error) {request->finish(error.what());}
+        }
+    }
     std::string debug_path;
     if (runtime_config_->consumeDebugJson(&debug_path)) {
         try {
+            if(optimizer)setSerializedOptimizer(*optimizer);
             Mimir::Serialization::DebugJsonOptions options;
+            options.include_visualizations = true;
             options.include_gradients = true;
             options.include_optimizer_state = true;
             options.include_activations = true;
@@ -158,6 +196,9 @@ void Model::applyRuntimeConfiguration() {
 }
 
 void Model::applyRuntimeOptimizerConfiguration(Optimizer& optimizer) {
+    // Specialized trainers also reach this boundary through optimizerStep().
+    // Service report captures here with their current optimizer state.
+    applyRuntimeConfiguration(&optimizer);
     runtime_config_->apply(LiveModelConfig::Owner::Optimizer, [&](const std::string& key, const json& value) {
         modelConfig[key] = value;
         if (key == "epsilon" && modelConfig.contains("eps")) modelConfig["eps"] = value;

@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "provenance": "Homo sapiens HBB, CDS corresponding to NCBI RefSeq NM_000518.5 and UniProt P68871; CDS-only input, not genomic chromosome; no measured regulation parameters",
+  "transcripts": [
+    {
+      "id": "HBB_P68871",
+      "evidence": "Protein sequence matches UniProt P68871 (147 aa); coding DNA translates to same sequence under NCBI table 1. Coordinates are for provided CDS-only FASTA, not genome.",
+      "protein_accession": "HBB_P68871",
+      "strand": "+",
+      "exons": [
+        [
+          0,
+          444
+        ]
+      ],
+      "cds": [
+        0,
+        444
+      ],
+      "genetic_code": 1,
+      "require_gt_ag": false
+    }
+  ]
+}

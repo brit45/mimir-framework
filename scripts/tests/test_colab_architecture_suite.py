@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -55,6 +56,42 @@ class Workloads(unittest.TestCase):
 
 
 class Expansion(unittest.TestCase):
+    def test_architecture_cuda_guard_applies_after_matrix_override(self):
+        calls=[]
+        def runner(command,environment,log,timeout,memory,cwd):
+            calls.append(environment.copy())
+            Path(command[-1]).write_text(json.dumps(dict(status='error',error='fixture only',
+                framework='mimir',backend='cuda',case='basic_mlp')))
+            return dict(budget_status='process_error')
+        unsafe=dict(configuration_id='legacy-mixed',environment={
+            'MIMIR_GPU_CUDA':'1','MIMIR_DISABLE_CUDA':'0',
+            'MIMIR_GPU_VULKAN':'1','MIMIR_DISABLE_VULKAN':'0'})
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(suite,'_execution_metadata',return_value={'fingerprint':'fixture'}), \
+                patch.object(suite,'_constrained_run',return_value=runner):
+            report=suite.run_suite(directory,'/nonexistent/mimir',frameworks=['mimir'],backends=['cuda'],
+                trials=1,matrix=[unsafe],workloads=suite.workload_configs()[:1],
+                base_environment={},cpu_affinity=[0])
+        self.assertEqual(calls[0]['MIMIR_GPU_VULKAN'],'0')
+        self.assertEqual(calls[0]['MIMIR_DISABLE_VULKAN'],'1')
+        self.assertEqual(report['results'][0]['gpu_environment']['MIMIR_DISABLE_VULKAN'],'1')
+
+    def test_execution_identity_includes_cpu_and_openmp_controls(self):
+        controls={
+            'MIMIR_CPU_ISA':'auto','MIMIR_CPU_LOW_PRECISION':'auto',
+            'MIMIR_CPU_SHA':'auto','MIMIR_CPU_HUGEPAGES':'off','MIMIR_CPU_ZERO':'libc',
+            'MIMIR_GPU_SHARED_MEMORY':'auto','OMP_PROC_BIND':'close','OMP_PLACES':'{0},{2}',
+            'OMP_THREAD_LIMIT':'2','OMP_WAIT_POLICY':'passive',
+        }
+        with patch.dict(suite.os.environ,{},clear=True), \
+                patch.object(suite.shutil,'which',return_value=None):
+            initial=suite._host_metadata(dict(controls,SECRET_TOKEN='not exportable'),[0,2])
+            self.assertEqual(initial['environment'],controls)
+            for key in controls:
+                with self.subTest(policy=key):
+                    changed=suite._host_metadata(dict(controls,**{key:'changed'}),[0,2])
+                    self.assertNotEqual(suite._digest(initial),suite._digest(changed))
+
     def test_full_factorial_expansion_and_unique_identities(self):
         workload = suite.workload_configs()[:1]
         matrix = [
@@ -155,6 +192,25 @@ class Expansion(unittest.TestCase):
         self.assertEqual(diagnostic['skipped_nodes'], 1)
         self.assertEqual(diagnostic['fusion_groups'], 1)
         self.assertEqual(diagnostic['scratch_bytes'], 8)
+
+    def test_cpu_fallback_is_reported_only_from_diagnostic_trace(self):
+        result=dict(case='basic_mlp',backend='cuda',framework='mimir',
+            status='measured',configuration_id='cpu-scalar',trial=0,parameter_count=100,
+            forward_median_ms=1.,forward_samples_ms=[1.],
+            inference_plan={'nodes':[{'runtime':'CUDA','type':'Linear'}]},
+            runtime_audit='dispatchForwardLayer backend=CPU\ndispatchForwardLayer backend=FUSED_SKIP',
+            layer_profile_scope='separate planner-disabled diagnostic forward')
+        diagnostic=suite._planning_diagnostics(result)
+        self.assertEqual(diagnostic['runtimes'],{'CUDA':1})
+        self.assertEqual(diagnostic['diagnostic_forward_backends'],['CPU'])
+        self.assertTrue(diagnostic['diagnostic_cpu_fallback_observed'])
+        self.assertEqual(diagnostic['runtime_trace_scope'],result['layer_profile_scope'])
+        rows,_=suite._summary([result],[suite.workload_configs()[0]],['mimir'],['cuda'],1)
+        self.assertEqual(rows[0]['backend'],'cuda')
+        self.assertEqual(rows[0]['mimir_diagnostic_forward_backends'],'CPU')
+        self.assertTrue(rows[0]['mimir_diagnostic_cpu_fallback_observed'])
+        result['runtime_audit']=''
+        self.assertIsNone(suite._planning_diagnostics(result)['diagnostic_cpu_fallback_observed'])
 
 
 if __name__ == '__main__':

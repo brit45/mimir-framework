@@ -17,6 +17,7 @@ formats des modèles existants sont conservés.
 | Concat/Stack forward | `src/runtimes/cpu/FlatJoinKernels.hpp` | Entrées empruntées en lecture seule ; une allocation de sortie, sans copies propriétaires de toutes les entrées. |
 | SelfAttention/MultiHeadAttention/CrossAttention forward | `src/runtimes/cpu/LayerOps.hpp` | Lecture des projections combinées sans copies Q/K/V complètes ; scores et contexte temporaire par blocs de 128 requêtes. |
 | SelfAttention/CrossAttention backward | `src/runtimes/cpu/AttentionBackward.cpp` | Panneaux réutilisés de 64 requêtes, gradients FP32 poursuivis dans le même ordre entre blocs ; stockage temporaire borné par worker. |
+| GatedDeltaNet/GatedQueryAttention | `src/runtimes/cpu/HybridAttentionKernels.hpp` | Canaux V vectorisés, têtes ou groupes KV indépendants répartis entre workers ; attention par tuiles de huit requêtes et scratch borné par tête. |
 
 Le bloc d’attention contient toutes les clés de chaque ligne : le softmax et
 le masque causal conservent leur sens. Le tampon de scores occupe
@@ -32,6 +33,108 @@ en conservant l'ordre de réduction et les restes scalaires ; elles désactivent
 la contraction FMA implicite. Le mode explicite `fused=true` utilise FMA
 également dans les restes et le chemin scalaire. Ces garanties ne doivent pas
 être étendues à toute autre réduction du framework sans test numérique.
+
+### Détection, topologie et choix mesurés
+
+Le binaire portable vérifie les capacités CPUID, l'état SIMD autorisé par l'OS
+et les kernels compilés avant tout dispatch spécialisé. Une requête explicite
+indisponible est refusée. Il n'est pas nécessaire de changer la commande Lua
+d'entraînement pour bénéficier des chemins admissibles en mode `auto`.
+L'option CMake existante `ENABLE_SIMD` contrôle les variantes SIMD ; aucun
+nouveau commutateur de build n'est nécessaire pour ces chemins CPU.
+
+Le lanceur découvre les CPU autorisés au processus, les cœurs physiques, les
+frères SMT et les groupes de cache. Son placement par défaut parcourt d'abord
+un thread par cœur, puis les frères SMT, avec `OMP_PROC_BIND=close`. Il conserve
+les réglages explicites `OMP_NUM_THREADS`, `OMP_PLACES`, `OMP_PROC_BIND` et
+`GOMP_CPU_AFFINITY`. `MIMIR_CPU_AFFINITY=none` laisse le placement au runtime.
+L'attente OpenMP est passive par défaut pour limiter la consommation entre
+travaux CPU, dataset et GPU ; `OMP_WAIT_POLICY=active` reste un choix à mesurer.
+
+Avec `MIMIR_RUNTIME_AUTOTUNE=1`, le routeur peut comparer, par signature
+d'opération et par direction, les nombres de workers issus de cette topologie
+et plusieurs ISA disponibles. AVX512 n'est donc pas supposé plus rapide
+qu'AVX2 ; une variante SSE2 peut aussi convenir aux petites opérations.
+Les essais s'effectuent sur des états jetables et doivent passer les contrôles
+de parité avant publication. Le choix ISA est limité à l'opération et propagé
+à ses workers. `MIMIR_CPU_ISA=scalar|sse2|avx|avx2|avx512` fixe explicitement
+l'ISA et empêche cette comparaison entre ISA. Désactiver l'autotune conserve
+le dispatch matériel, mais supprime ces mesures de placement.
+
+Les kernels hybrides conservent le mode arithmétique strict `fused=false` et
+l'ordre de réduction de chaque sortie. Les gradients partagés sont répartis
+par groupe KV ou canal pour éviter les réductions concurrentes. Les tests
+comparent bit à bit scalaire/AVX2 et un, deux ou six workers, y compris des
+tailles avec reste, des zéros signés et des sous-normaux. Des différences finies
+indépendantes couvrent tous les gradients et le préfixe causal.
+
+### Dtypes réduits et calcul entier
+
+`CpuLowPrecision` fournit des produits INT8 signés à accumulation INT64 exacte,
+ainsi que BF16/F16 à accumulation FP32. Selon le dtype, le CPU, l'OS et le
+compilateur, il utilise AVX2, VNNI, AVX512-BF16 ou AMX. AMX nécessite en plus
+les états de tuiles autorisés par Linux et une permission demandée par le
+processus. Les variantes AMX INT8/BF16 et FP16 sont compilées seulement si le
+compilateur prend en charge leurs intrinsèques ; elles n'ont pas été exécutées
+sur le Ryzen 5 5500U de cette campagne.
+
+Le chemin `Linear` en autocast F16/BF16 peut employer ces kernels ; les tenseurs
+typés I8 utilisent l'accumulation entière exacte, biais et conversion de sortie
+conservant le contrat du tenseur. Les tenseurs flottants typés hors autocast
+gardent leur contrat d'accumulation antérieur. F16C accélère la conversion
+FP16/FP32 ; sa présence n'implique pas des instructions natives de produit
+matriciel FP16. Les réductions de précision mixte suivent les regroupements
+SIMD/AMX et peuvent changer l'arrondi FP32 ; la garantie bit à bit des kernels
+hybrides stricts ne leur est pas appliquée.
+
+Le mode automatique tient compte de la forme : sur AVX2, les grandes
+projections à une seule ligne (`m=1`, `n>=1024`, `k>=64`) emploient l'expansion
+F16/BF16 directe. Les formes par lots gardent le produit FP32 packed après
+arrondi, mesuré plus rapide sur Zen 2. Un diagnostic low-precision « scalar »
+pour cette forme signifie donc que ce kernel réduit est écarté ; le calcul
+FP32 du runtime conserve son dispatch SIMD. `MIMIR_CPU_LOW_PRECISION` permet
+une comparaison explicite, sans transformer le dtype du modèle.
+
+L'API C++ séparée `RuntimeCpuInt4::matmul` accepte des poids déjà empaquetés
+sur quatre bits, deux valeurs par octet, nibble bas d'abord, avec valeur
+`q-8` et une échelle positive finie par ligne de sortie. Elle possède un chemin
+AVX2/FMA et un repli scalaire, avec activations et accumulation FP32.
+Elle ne quantifie pas automatiquement les checkpoints et n'est pas une route
+INT4 automatique des modèles ou des scripts d'entraînement.
+
+### Hash et mémoire CPU
+
+Les contrôles SHA-256 des datasets et checkpoints utilisent SHA-NI lorsque
+CPUID et le build l'autorisent. Les empreintes restent identiques au chemin
+scalaire. Ce chemin XMM est indépendant du choix AVX2/AVX512 ;
+`MIMIR_CPU_SHA=scalar` permet une comparaison sans SHA-NI.
+
+`CpuMemory` applique, en modes `auto` et `advise`, un conseil Linux
+`MADV_HUGEPAGE` aux seules plages intérieures complètes de 2 Mio des grandes
+allocations admissibles, à partir de 4 Mio. Il ne modifie ni les paramètres
+système, ni la taille allouée, ni le deleter. Un conseil accepté ne garantit
+pas que le noyau fournisse effectivement des pages énormes.
+`MIMIR_CPU_HUGEPAGES=off` désactive ce conseil.
+
+La mise à zéro automatique garde `memset` de libc : le test local sur buffers
+réutilisés n'a pas justifié son remplacement par CLZERO. Le mode explicite
+`MIMIR_CPU_ZERO=clzero` vérifie la capacité AMD et les lignes de cache de
+64 octets, ne touche que les octets possédés et conserve les bords scalaires.
+Les compteurs d'allocation et `MemoryGuard` restent actifs.
+
+Pour inspecter le matériel exposé et les choix admissibles :
+
+```bash
+bin/mimir_cpu_info --json
+bin/mimir_cpu_info --json --devices
+```
+
+Le second appel interroge aussi les devices Vulkan/OpenCL. Ces diagnostics
+distinguent les capacités détectées des kernels disponibles ; ils ne prouvent
+pas qu'une couche les a exécutés. Les adaptateurs NPU/XDNA, Intel XMX,
+ACE et Intel DSA ne sont pas implémentés. Un nœud `/dev/accel`, une
+extension de matrices coopératives ou un flag CPUID ne suffit pas à activer
+un backend absent.
 
 ## Orchestration et allocations
 
@@ -76,6 +179,143 @@ montre les réglages et les permutations. Le
 compare le temps complet des batches avec huit éléments d'avance, les valeurs
 bit à bit et la consommation mémoire sur trois profils synthétiques CPU.
 
+## Entraînement VAE sur CPU sans calibration
+
+Avec `MIMIR_RUNTIME_AUTOTUNE=0`, les étapes natives VAEConv et VAEText
+activent un repli CPU propre aux VAE. Les grosses multiplications utilisent
+au plus quatre workers et respectent `OMP_NUM_THREADS` ; les petites restent
+séquentielles pour éviter le coût de création des équipes OpenMP. Chaque worker
+conserve l'ordre de réduction de ses produits scalaires. Les convolutions VAE
+répartissent leurs tuiles spatiales indépendantes avec un scratch borné par
+worker ; les convolutions 1×1 éligibles utilisent directement les plans CHW.
+Le nombre de workers est également borné par la mémoire temporaire disponible.
+
+Ce repli est limité à l'étape d'entraînement VAE et restauré à sa sortie.
+Les modèles causaux conservent leur politique CPU ; une calibration explicitement
+activée garde ses choix mesurés. Le champ de configuration du modèle
+`vae_cpu_parallel_matmul=false` permet de comparer au chemin de référence.
+Aucun changement de commande d'entraînement n'est nécessaire.
+
+`scripts/tests/test_vae_cpu_parallel.py` exécute les scripts officiels avec
+`OMP_NUM_THREADS=10`, compare exactement les poids et états d'optimiseur, puis
+rapporte les médianes de trois répétitions en alternant l'ordre des variantes.
+`MIMIR_VAE_BENCH_LARGE=1` sélectionne le cas plus large ;
+`MIMIR_VAE_BENCH_CHANNELS=64` augmente la largeur convolutionnelle.
+`MIMIR_VAE_BASELINE=/chemin/vers/mimir` permet de comparer un ancien binaire via
+le même lanceur. Préparation et entraînement sont mesurés séparément ; ces
+mesures CPU ne valident pas le débit des backends GPU.
+
+## Délai avant la première étape
+
+Quand `MIMIR_RUNTIME_AUTOTUNE=1`, les appels d'entraînement de `Model` ne
+rejouent plus toutes les variantes avant la première mise à jour. Le premier
+forward, backward et optimizer utilise les routes admissibles existantes sans
+nouvelles sondes. À partir des passages suivants, chaque passage peut mesurer
+une nouvelle signature ; les décisions déjà en cache restent disponibles.
+Les modèles imbriqués partagent le budget du passage parent. Les sondes gardent
+leurs états jetables, leurs contrôles de parité et leurs médianes avant de
+publier une nouvelle route.
+
+`MIMIR_RUNTIME_AUTOTUNE_PER_PASS` règle ce budget :
+
+- entier positif : nombre maximal de nouvelles signatures par passage (défaut 1) ;
+- `0` : aucune nouvelle sonde dans les passages du modèle, caches conservés ;
+- `-1` ou `full` : calibration complète dès le premier passage.
+
+Le budget borne le nombre de calibrations, pas leur durée : une très grosse
+opération peut encore coûter cher à mesurer. L'API de routage directe reste en
+calibration complète ; `configs/benchmarks-config.json` demande explicitement
+`-1` pour conserver les mesures de chauffe complètes.
+
+Pour VAEText, les fenêtres des fichiers de validation sont chargées et tokenisées
+au premier déclenchement de validation, puis conservées en cache. Les contrôles
+SHA-256 des fichiers indexés restent effectués lors de leur lecture. Cela évite
+de préparer de grands shards de validation avant la première étape d'entraînement.
+Le coût du corpus d'entraînement, de l'apprentissage initial du tokenizer et de
+la première validation reste à compter séparément.
+
+Le chemin texte de VAEConv réutilise un tokenizer de base chargé en mode gelé,
+sans reparcourir les captions pour réapprendre BPE. Si la base n'a pas pu être
+chargée, le tokenizer de secours reste mutable. `--tokenizer-frozen false` conserve la
+préparation complète pour un tokenizer mutable. Une étude des fréquences de
+labels demandée par `--semantic-label-study true` conserve son scan explicite,
+sans changer le vocabulaire ni les règles BPE d'un tokenizer gelé.
+
+Mesures locales du 18 novembre 2026 via `run_mimir.sh`, build Release CPU,
+10 threads OpenMP, première étape forward + backward + AdamW :
+
+| Modèle compact | Calibration exhaustive (`full`) | Budget par défaut |
+| --- | ---: | ---: |
+| MLP 256 → 512, trois couches cachées → 256 | 86,21 ms | 7,66 ms |
+| Causal, fenêtre 64, dimension 64, deux blocs | 80,97 ms | 7,96 ms |
+| VAEConv RGB 32×32, base 8 | 119,47 ms | 4,84 ms |
+
+La calibration continue pendant les étapes suivantes ; ces chiffres mesurent
+le premier pas, pas un gain de débit permanent. Avec VAEText (fenêtre 77,
+dimension 16, vocabulaire 31 005, un thread), un holdout synthétique de 11,6 Mo
+préparé avant le premier pas donnait 2,66 s depuis le lancement ; sa préparation
+à la demande donne 0,35 s avec la même perte de première étape (`11,385490`).
+La première validation conserve le coût de préparation de ces fenêtres. Ces
+mesures contrôlées ne couvrent pas les temps GPU ni un corpus réel complet.
+
+## Fenêtres texte et inférence compacte
+
+Le parcours VAEText `all` réutilise un cache natif de tokens sur disque et
+consomme toutes les fenêtres de chaque shard. Le premier passage vérifie
+l'intégrité du fichier puis construit le cache par blocs ; les passages
+suivants lisent les tokens déjà préparés. Les fenêtres de validation utilisent
+le même mécanisme pour leur préfixe. Le mode historique `sample` reste
+compatible avec les anciens checkpoints.
+
+L'encodage est partagé entre cache, validation et inférence. Le script choisit
+BPE pour un nouveau run avec tokenizer BPE ; le mode est enregistré dans le
+checkpoint. Les anciens runs sans champ `text_tokenization` restent en `words`.
+Le cache sépare ces encodages et réutilise les règles BPE et un mémo borné par
+flux. Sur une phrase française testée avec le tokenizer local de 31 005 IDs,
+la recherche par mots produisait 24 inconnus sur 29 tokens utiles (82,8 %),
+contre 0 sur 35 en BPE. Une baisse de CE sur des entrées majoritairement
+inconnues ne démontre donc pas une meilleure reconstruction du texte.
+
+Le correctif est couvert par `IntegrationTest.VAETextBPE` (IDs identiques au
+binding BPE, cache froid/chaud, validation, parcours sample, reprise exacte et
+compatibilité des anciens checkpoints), ainsi que par les tests natifs de
+streaming, de prompts et d'import Lumen. Un essai CPU de deux étapes avec un
+modèle réduit sur l'index réel `pretraining`, shard `fr-00236.txt`, a donné
+`input_unk_ratio=0` aux deux étapes, sans modifier le tokenizer de base.
+Cet essai vérifie le chemin d'entrée ; il ne mesure pas la qualité du modèle
+après entraînement ni les performances de la configuration complète.
+
+Le curseur d'entraînement et les blocs de tokens validés sont persistés
+séparément : le checkpoint de modèle indique le prochain token à entraîner,
+et le cache indique la progression de préparation réutilisable. Un arrêt
+pendant la préparation ne publie pas de tokens non validés comme une mise à
+jour d'optimiseur. Un cache de tokenizer incompatible n'est jamais réutilisé.
+
+En inférence VAEText, une vue empruntée évite de copier le pack complet avant
+le bridge Lua. L'option `top_k` effectue la sélection dans le code natif et
+réduit le transfert et le JSON de `seq_len * vocab_size` à `seq_len * k`
+valeurs, sans modifier le forward ni les valeurs des logits retenus.
+Mesures CPU historiques du 18 novembre 2026, vocabulaire 31 005, encodage
+`words` : sur un texte
+contrôlé de 5,8 Mo, préparer une première fenêtre en tokenisant tout le fichier
+prenait 1,206 s ; le lecteur incrémental donne 0,090 s, contrôle SHA-256 complet
+inclus, en ne tokenisant que 256 Kio. La même première fenêtre sur cache chaud
+prend 1,35 ms sans lecture ni tokenisation de la source. Les 1 600 002 IDs du
+fichier ont été comparés identiques au parcours historique complet.
+Ces mesures de lecture précèdent le correctif BPE et ne mesurent pas son coût
+d'encodage ; elles ne garantissent pas non plus la couverture du vocabulaire.
+
+Pour un VAEText synthétique de fenêtre 128 et dimension 16, l'inférence et
+l'export complet de 31 005 logits par position prennent 1,282 s et produisent
+110,4 Mo de JSON. Le même forward avec export natif top-5 prend 0,201 s et
+produit 41,7 Ko, avec la même reconstruction argmax. Cela mesure le forward et
+le coût de transfert/export dans un processus, pas un gain du kernel du modèle.
+Le corpus réel complet de 79 Gio et les performances GPU n'ont pas été mesurés
+par cette campagne.
+
+Le [guide VAEText](../02-User-Guide/11-VAEText.md) détaille les options,
+les budgets de pas, les limites du cache et la reprise.
+
 ## Calibration des attentions
 
 Le routeur mesure les variantes admissibles de SelfAttention/CrossAttention
@@ -84,8 +324,8 @@ Les workers CPU et les backends sont choisis pour la géométrie réelle, y
 compris les têtes et le masque causal. Les gradients du modèle ne reçoivent
 pas les contributions des sondes.
 
-La première utilisation paie la préparation et les mesures de candidats ; les
-appels suivants réutilisent la décision. Pour des runs courts, comparer aussi
+La première utilisation autorisée par le budget paie la préparation et les
+mesures de candidats ; les appels suivants réutilisent la décision. Pour des runs courts, comparer aussi
 avec `MIMIR_RUNTIME_AUTOTUNE=0`. Le
 [rapport de calibration](../04-Architecture-Internals/Runtime-Attention-Policy-20261112.md)
 distingue ce démarrage des gains après chauffe, et décrit les copies de
@@ -98,6 +338,24 @@ routés selon les capacités disponibles. Ils ne sont pas limités à l’infér
 Les kernels de référence privilégient la couverture et la conformité numérique ;
 les transferts et les limites de travail peuvent rendre le CPU plus rapide.
 Une capacité par type ne garantit pas l’acceptation de toute forme.
+
+`MIMIR_GPU_SHARED_MEMORY=auto` permet au staging Vulkan admissible sur GPU
+intégré d'assembler les segments directement dans son arène hôte cohérente
+mappée. Il supprime l'arène hôte intermédiaire et ses copies supplémentaires ;
+les copies entre tenseurs CPU, arène mappée et sorties conservées restent
+nécessaires. Ce chemin n'est pas une résidence device complète entre couches.
+`off` conserve le staging historique. OpenCL conserve son propre staging et
+n'utilise pas encore cette optimisation par segments mappés.
+
+La sélection automatique de `Model` ignore les devices logiciels Vulkan/OpenCL
+tels que llvmpipe, sauf `MIMIR_ALLOW_SOFTWARE_GPU=1` pour les essais explicites.
+Les moteurs compute, les opérations portables, les losses et les optimizers
+partagent une liste stable des périphériques, GPU physiques d'abord. Un index
+explicite choisit le même périphérique dans ces chemins ; un index invalide
+est refusé.
+Un essai sur un tel device valide l'API et les résultats, sans mesurer un GPU
+physique. Sur cette machine, le lanceur garde ROCm désactivé par défaut ; aucune
+commande de diagnostic ci-dessus ne demande une exécution ROCm.
 
 `RuntimeRouter` choisit une route native admissible ; dans un modèle qui autorise
 le repli, un refus peut conduire au CPU. Le microbenchmark Colab vérifie le
@@ -149,6 +407,23 @@ affinité, nombre d’essais, chauffe et frontière hôte/device doivent être f
 Séparer forward, backward seul, étape d’entraînement et inférence complète.
 Conserver les sorties, les tolérances et les erreurs numériques avec les temps.
 
+Le 25 novembre 2026, les kernels hybrides isolés sur Ryzen 5 5500U, AVX2,
+six workers, séquence 256, dimension 256, huit têtes et deux groupes KV
+(canaux K/V de 32) ont donné les médianes suivantes :
+
+| Couche | Forward avant → après | API backward avant → après |
+| --- | ---: | ---: |
+| GatedDeltaNet | 5,494 → 4,391 ms | 19,146 → 16,178 ms |
+| GatedQueryAttention | 7,578 → 2,937 ms | 17,917 → 14,839 ms |
+
+Neuf paires alternées après deux chauffes ont été exécutées via `run_mimir.sh`,
+avec affinité explicite d'un thread par cœur. Sorties et gradients sont
+identiques bit à bit à la version de référence. L'API backward inclut la
+reconstruction de son état forward ; ces temps n'incluent ni l'optimiseur,
+ni le modèle complet, ni Viz et ne prédisent pas le gain d'un entraînement.
+Les sources de comparaison et les mesures sont conservées dans
+`output/cpu-acceleration-implementation/hybrid/`.
+
 Les mesures CPU locales du 18 octobre 2026, sur Ryzen 5 5500U, GCC 15,
 Release et un thread OpenMP, illustrent les gains ciblés :
 
@@ -182,3 +457,13 @@ restent décrites dans ces rapports.
 - [Débogage et stabilité numérique](02-Debugging.md)
 - [Carte du code source](04-Source-Code-Map.md)
 - [Index de la documentation](../00-INDEX.md)
+
+## Audit transversal de latence
+
+[Audit de latence du 20 novembre 2026](../04-Architecture-Internals/Runtime-Latency-Audit-20261120.md) : mesures complètes CPU, comparaison numérique exacte, allocations, calibration du backward et limites par backend.
+
+[Suite de l’audit par runtime](../04-Architecture-Internals/Runtime-Latency-Backends-20261120.md) : forward/backward natifs CPU, OpenCL et Vulkan, contrôles transactionnels SIMD, transport TPU, limites CUDA/HIP et écart RNG restant.
+
+[Objectif VAEConv sous la seconde, 21 novembre 2026](../04-Architecture-Internals/Runtime-VAE-Subsecond-20261121.md) : 713 ms en médiane sur dix étapes CPU natives avec OMP=10 et autocalibration désactivée ; limites Viz et lancement habituel détaillées.
+
+[Poids CPU paginés sur disque](../04-Architecture-Internals/Tensor-Streaming-20261121.md) : sélection automatique sous pression d’allocation, initialisation par fenêtres, pointeurs stables, validation numérique et limites de résidence/VRAM.

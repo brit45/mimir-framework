@@ -11,8 +11,30 @@ int main(int argc,char** argv){
     const auto empty=buildHeatspots({});
     for(float v:empty.values)check(v==0.f,"heat without measurements");
     const auto heat=buildHeatspots({{.5f,.5f,1.f},{.5f,.5f,std::numeric_limits<float>::infinity()},{2.f,2.f,1.f}});
-    check(heat.values[24*64+32]==1.f && heat.values[0]==0.f,"heatspot peak/locality");
+    check(heat.values[72*HeatspotMap::width+96]==1.f && heat.values[0]==0.f,"heatspot peak/locality");
     check(heatspotColor(0.f)[3]==0 && heatspotColor(1.f)[0]==255 && heatspotColor(1.f)[1]==0,"heat color scale");
+    const auto weak=buildHeatspots(std::vector<HeatspotSample>(100,{.5f,.5f,.1f}));
+    check(weak.values[72*HeatspotMap::width+96]<=.100001f,"overlapping weak points invented a hotspot");
+    check(heat.values[72*HeatspotMap::width+105]==0.f,"heatspot halo escaped local support");
+    LatentSpaceRawSnapshot token_raw;token_raw.model_name="Fixture vectorielle de test (valeurs synthétiques)";
+    const std::vector<std::vector<float>> token_values{{1,0,0},{2,0,0},{0,1,0},{1,1,1},{0,0,0},{1,0,0}};
+    for(size_t i=0;i<token_values.size();++i) {
+        LatentVectorSample sample;sample.values=token_values[i];sample.token.id=int(i);
+        sample.token.term="terme"+std::to_string(i);sample.label=sample.token.term;
+        sample.original_dimension=3;sample.layer=i==5?1:0;token_raw.vectors.push_back(sample);
+    }
+    const auto terms=projectLatentSpace3D(token_raw);
+    check(terms.points[0].token.energy_defined && terms.points[0].token.energy_entropy_bits==0.f,"one-dimensional energy entropy");
+    check(std::abs(terms.points[3].token.energy_entropy_bits-std::log2(3.f))<1e-6,"uniform energy entropy");
+    check(!terms.points[4].token.energy_defined && terms.points[4].token.neighbors.empty(),"zero vector invented semantic similarity");
+    check(terms.points[0].token.neighbors.front().point==1 && terms.points[0].token.neighbors.front().cosine==1.f,"nearest term must use original vectors");
+    for(const auto& neighbor:terms.points[0].token.neighbors) {
+        check(neighbor.point!=5,"cross-layer semantic comparison");
+        if(neighbor.point==3)check(!neighbor.pearson_defined,"constant-vector Pearson must be unavailable");
+    }
+    const auto term_document=latentSpaceExportDocument(terms,{});
+    check(term_document["points"][0]["token"]["neighbors"][0]["cosine"]==1.,"term export lost similarities");
+    check(term_document["points"][4]["token"]["energy_entropy_bits"].is_null(),"zero-vector export invented entropy");
     LatentSpaceProjection p;p.live_weight_mode=true;
     for(size_t i=0;i<128;++i){LatentSpacePoint n;n.label="layer/unit/"+std::to_string(i);n.layer=int(i/32);n.neuron_unit_index=i;n.neuron_node_index=i/32;n.neuron_layer_units=32;n.position={{float(i/32),0.f,0.f}};p.points.push_back(n);}
     LiveWeightCoefficient c;c.value=.5f;c.has_delta=true;c.delta=.125;p.live_weight_coefficients.push_back(c);
@@ -47,7 +69,13 @@ int main(int argc,char** argv){
         p.live_weight_mode=true;p.optimizer_step=32;p.model_name="Démonstration du rendu organique";
         p.architecture="fixture graphique dense, valeurs synthétiques";p.neuron_total_units=128;p.neuron_total_layers=4;
         p.live_weight_baseline_available=true;p.live_weight_previous_step=24;
-        for(auto& point:p.points)point.position[0]-=1.5f;
+        for(auto& point:p.points) {
+            point.position[0]-=1.5f;
+            // Preserve actual within-layer unit separation in both renderers.
+            const int unit=int(point.neuron_unit_index%32);
+            point.position[1]=.18f*(float(unit/8)-1.5f);
+            point.position[2]=.18f*(float(unit%8)-3.5f);
+        }
         p.live_weight_coefficients.clear();p.live_weight_links.clear();
         for(size_t i=0;i<96;++i)for(size_t branch=0;branch<3;++branch){
             LiveWeightCoefficient coefficient;coefficient.key="fixture/"+std::to_string(i)+"/"+std::to_string(branch);
@@ -58,6 +86,8 @@ int main(int argc,char** argv){
         }
         p.live_weight_total_parameters=p.live_weight_coefficients.size();
         const auto root=std::filesystem::path(argv[1]);std::filesystem::create_directories(root);
+        std::ofstream(root/"termes.html")<<latentSpaceExportHtml(term_document);
+        std::ofstream(root/"termes.json")<<term_document.dump(2);
         const auto exported=latentSpaceExportDocument(p,view);
         std::ofstream(root/"reseau-organique.json")<<exported.dump(2);
         std::ofstream(root/"reseau-organique.html")<<latentSpaceExportHtml(exported);

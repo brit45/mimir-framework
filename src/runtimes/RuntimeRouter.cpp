@@ -375,6 +375,7 @@ bool RuntimeRouter::dispatchForwardLayer(
     }
 
     auto ranking=rankForward(it->second,layer,inputs,training,optimizer_routing_generation_,context);
+    RuntimeSimd::IsaScope isa_scope(ranking.cpu_isa);
     Mimir::Planning::ExecutionPolicy::CpuScope cpu_scope(ranking.cpu_workers,ranking.cpu_algorithm);
     auto& route=ranking.route;
     if (route.empty()) return false;
@@ -446,6 +447,7 @@ bool RuntimeRouter::dispatchForwardLayerPlanned(
             &layer, buildForwardRouteForLayer(layer)).first;
     }
     auto ranking=rankForward(route_it->second,layer,inputs,training,optimizer_routing_generation_,context);
+    RuntimeSimd::IsaScope isa_scope(ranking.cpu_isa);
     Mimir::Planning::ExecutionPolicy::CpuScope cpu_scope(ranking.cpu_workers,ranking.cpu_algorithm);
     auto& route=ranking.route;
     if(ranking.ordered && !route.empty())preferred=route.front();
@@ -540,6 +542,7 @@ bool RuntimeRouter::dispatchBackwardLayer(
 
     auto ranking=Mimir::Planning::Calibration::rank(Mimir::Planning::Calibration::RuntimeRoute(route,route+count),layer,inputs,grad_outputs,true,training,optimizer_routing_generation_,
         [&](AbstractRuntime& rt,Layer& disposable,std::vector<std::vector<float>>& outputs){return rt.backwardLayerWithContext(inputs,grad_outputs,outputs,disposable,training,context);});
+    RuntimeSimd::IsaScope isa_scope(ranking.cpu_isa);
     Mimir::Planning::ExecutionPolicy::CpuScope cpu_scope(ranking.cpu_workers,ranking.cpu_algorithm);
     for (size_t i = 0; i < ranking.route.size(); ++i) {
         AbstractRuntime* rt = ranking.route[i];
@@ -669,6 +672,7 @@ bool RuntimeRouter::dispatchPointwiseBackward(const std::vector<const Layer*>& c
                 optimizer_routing_generation_,[&](AbstractRuntime& rt,Layer& copy,Fusion::Buffers& dx) {
                     return rt.backwardLayerWithContext(x,g,dx,copy,true,{});
                 });
+            RuntimeSimd::IsaScope isa_scope(ranked.cpu_isa);
             Mimir::Planning::ExecutionPolicy::CpuScope cpu_scope(ranked.cpu_workers,ranked.cpu_algorithm);
             bool valid=false;
             for(auto* rt:ranked.route) {

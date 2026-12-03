@@ -34,8 +34,15 @@ si elle utilise réellement des données réservées.
 symboles du corpus puis vérifie sa couverture BPE. L'étude est lancée quand
 aucun tokenizer n'est chargé ou que le vocabulaire laisse des `<UNK>` dans le
 corpus ; un tokenizer déjà couvrant n'est pas réétudié à chaque lancement.
-En reprise stricte, le vocabulaire du checkpoint reste gelé et un corpus non
-couvert est refusé.
+Pour un dataset indexé, tous les profils et leurs splits train/validation/test
+sont lus et vérifiés avant l’étude BPE initiale : toutes les fréquences
+contribuent aux fusions. Une barre de lecture/ensure est réservée en bas du
+terminal. Si un tokenizer existe déjà, le parcours ajoute seulement les unités
+manquantes, sans étude BPE. Les IDs
+existants et les fusions BPE restent inchangés ; seules les cibles du train du
+profil choisi mettent à jour les poids. `--force` autorise un index modifié en
+reprise et remet son curseur au début. Hors index, la reprise garde les contrôles
+de couverture historiques.
 
 Les séquences utilisent `<BOS>` et `<EOS>`. Les balises de rôles et de contexte
 sont traitées par les mécanismes natifs de préparation et de génération lorsque
@@ -61,7 +68,8 @@ Le chemin dédié est natif :
 | `Mimir.Model.causal_lm_memory_size(path)` | `conversationMemorySize` |
 
 `GenerationOptions` expose `max_new_tokens`, `temperature`, `top_k`, `top_p`,
-`seed`, `stop_id`, `system_prompt` et `use_memory`. Le sampling est implémenté
+`seed`, `stop_id`, `system_prompt`, `use_memory`, `use_system_prompt`,
+`raw_prompt`, `thinking` et `max_thinking_tokens`. Le sampling est implémenté
 en C++. L'historique de conversation peut être persisté en JSON ; il est
 réinjecté comme contexte et ne modifie pas les poids.
 
@@ -117,3 +125,13 @@ ctest --test-dir build --output-on-failure -R 'LuaTest\.CausalLM'
 - [Carte du code source](04-Source-Code-Map.md)
 - [Runtimes GPU](../04-Architecture-Internals/21-GPU-Runtimes.md)
 - [Index de la documentation](../00-INDEX.md)
+
+Les templates de contrôle déclarés par l'index gouvernent les phases natives.
+La réflexion autoregressive est bornée, réinjecte ses tokens dans le contexte et
+trace toute frontière imposée par le budget (`forced_control`). Le template
+`thinking` peut associer `<thincking>` à `reflect` et `</thincking>` à `final`.
+Il exige des exemples entraînés dans ce format pour apprendre à l'utiliser.
+La Viz affiche l'entrée et le rendu Top-1 réel du passage ; **Generated** montre
+les prompts de validation, leurs générations autonomes et les références.
+Voir le [guide causal](../02-User-Guide/12-Transformer-GPT.md) et les aides
+`train_causal_lm.lua --help` / `causal_lm_generate.lua --help`.

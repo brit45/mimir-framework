@@ -51,5 +51,24 @@ int main() {
     TASSERT_TRUE(decision.action == VaeValidationFeedback::Action::Reward);
     TASSERT_NEAR(decision.lr_scale, 1.05f, 1e-6f);
     TASSERT_NEAR(decision.kl_beta, 0.5f, 1e-6f);
+
+    // Restoring feedback must produce the same next decision and multipliers,
+    // including the best-so-far metric used for plateau/reward classification.
+    VaeValidationFeedback restored(config);
+    restored.restore(feedback.state());
+    const auto original_next = feedback.update(0.7f, 1.0f, 6);
+    const auto restored_next = restored.update(0.7f, 1.0f, 6);
+    TASSERT_TRUE(original_next.action == restored_next.action);
+    TASSERT_TRUE(original_next.lr_scale == restored_next.lr_scale);
+    TASSERT_TRUE(original_next.kl_beta == restored_next.kl_beta);
+    TASSERT_TRUE(original_next.relative_change == restored_next.relative_change);
+    auto invalid = restored.state();invalid.lr_scale = std::numeric_limits<float>::infinity();
+    bool rejected = false;
+    try { restored.restore(invalid); } catch (const std::invalid_argument&) { rejected = true; }
+    TASSERT_TRUE(rejected);
+    VaeValidationFeedback initial(config);
+    restored.restore(initial.state());
+    TASSERT_TRUE(restored.state().lr_scale == 1.0f);
+    TASSERT_TRUE(std::isnan(restored.state().best_reconstruction));
     return 0;
 }

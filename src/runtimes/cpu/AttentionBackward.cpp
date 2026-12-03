@@ -33,9 +33,9 @@ void smallBackward(const float* q,const float* k,const float* v,size_t qs,size_t
         for(size_t i=0;i<queries;++i) {
             float* p=probabilities.data()+i*keys;
             float* ds=derivatives.data()+i*keys;
-            float maximum=-1e30f;
+            float maximum=-std::numeric_limits<float>::infinity();
             for(size_t j=0;j<keys;++j) {
-                float score=-1e9f;
+                float score=-std::numeric_limits<float>::infinity();
                 if(!(causal && j>i)) {
                     float dot=0.f;
                     for(size_t d=0;d<hd;++d)dot+=q[i*qs+off+d]*k[j*ks+off+d];
@@ -135,9 +135,9 @@ void backward(const float* q, const float* k, const float* v,
                 qStride,1,1,kvStride,keyStride,false,false);
             for (size_t row=0;row<count;++row) {
                 float* probabilities=p+row*keyStride;
-                float maximum=-1e30f;
+                float maximum=-std::numeric_limits<float>::infinity();
                 for (size_t j=0;j<keys;++j) {
-                    const float value=causal && j>begin+row ? -1e9f : probabilities[j]*scale;
+                    const float value=causal && j>begin+row ? -std::numeric_limits<float>::infinity() : probabilities[j]*scale;
                     probabilities[j]=value;
                     if (value>maximum) maximum=value;
                 }

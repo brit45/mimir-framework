@@ -4,6 +4,8 @@
 #include "MetricsHistory.hpp"
 #include "viz/TensorSelection.hpp"
 #include "viz/LatentSpaceProjection.hpp"
+#include "viz/LiveWeightDynamics.hpp"
+#include "viz/LayerSpatialGeometry.hpp"
 #include "LiveModelConfig.hpp"
 #include "DebugJsonExportDialog.hpp"
 #include "viz/DatasetBBoxOverlay.hpp"
@@ -138,6 +140,8 @@ public:
     // Nouvelle API: dimensions explicites (supporte RGB).
     void addGeneratedImage(const std::vector<uint8_t>& image, int w, int h, int channels, const std::string& prompt, bool validation = false);
 
+    void addGeneratedText(const std::string& prompt, const std::string& generation,
+                          const std::string& reference, const std::string& details, bool validation=false);
     void beginValidationImages();
 
     // Définir l'image du dataset actuellement utilisée (RGB ou grayscale).
@@ -196,6 +200,7 @@ public:
         std::vector<float> tensor_values; // interleaved raw samples, before colour mapping
         std::vector<size_t> tensor_indices;
         int tensor_sample_channels = 0;
+        mimir::viz::LayerSpatialSnapshot spatial;
     };
     void setLayerBlockImages(const std::vector<BlockFrame>& frames);
 
@@ -221,6 +226,7 @@ public:
                       const std::string& val_feedback = std::string(),
                       const DetectionMetrics* detection_metrics = nullptr);
     void setModelMetrics(const std::map<std::string, double>& metrics);
+    void setModelMetricText(const std::map<std::string, std::string>& text);
 
     // Ajouter un point au graphique de loss
     void addLossPoint(float loss);
@@ -451,6 +457,18 @@ private:
             return *this;
         }
     };
+    struct GeneratedText {
+        std::string prompt, generation, reference, details;
+        bool validation=false;
+        struct Line {std::string text;unsigned size;vizgfx::Color color;float y;};
+        std::vector<Line> lines;
+        float layout_width=-1.f,layout_height=0.f;
+        size_t layout_stage=0,layout_cursor=0,layout_paragraph_end=size_t(-1);
+        bool layout_complete=false;
+        bool reference_expanded=false, details_expanded=false;
+        vizgfx::FloatRect reference_toggle{}, details_toggle{};
+    };
+    std::vector<GeneratedText> generated_texts_;
     std::vector<ImageData> generated_images;
     size_t validation_image_count_ = 0; // Pinned prefix: latest validation originals/results.
 
@@ -489,6 +507,12 @@ private:
     std::string dataset_text_tokens;
     std::string dataset_text_encoded;
     enum class DatasetTextSection { Prompt = 0, Tags = 1, Tokens = 2, Encoder = 3, Count = 4 };
+    struct DatasetTextLayout {
+        size_t cursor=0,paragraph_end=size_t(-1);
+        float width=-1.f;
+        std::vector<std::string> lines;
+    };
+    std::array<DatasetTextLayout, static_cast<size_t>(DatasetTextSection::Count)> dataset_text_layouts_{};
     std::array<float, static_cast<size_t>(DatasetTextSection::Count)> dataset_text_scroll_y_{};
     std::array<float, static_cast<size_t>(DatasetTextSection::Count)> dataset_text_scroll_max_{};
     std::array<vizgfx::FloatRect, static_cast<size_t>(DatasetTextSection::Count)> dataset_text_section_rects_{};
@@ -512,6 +536,7 @@ private:
     float current_mse;
     std::string current_recon_loss_type;
     std::map<std::string, double> current_model_metrics_;
+    std::map<std::string, std::string> current_model_metric_text_;
     float current_kl;
     float current_wass;
     float current_ent;
@@ -602,6 +627,10 @@ private:
     bool show_model_graph_ = false;
     float model_graph_x_ = 0.f, model_graph_y_ = 0.f;
     float model_graph_max_x_ = 0.f, model_graph_max_y_ = 0.f;
+    float model_graph_zoom_ = 1.f;
+    bool model_graph_dragging_ = false, model_graph_camera_changed_ = false;
+    vizgfx::Vector2f model_graph_last_mouse_{};
+    vizgfx::FloatRect model_graph_canvas_{};
     size_t model_graph_selected_ = 0;
     std::vector<std::pair<vizgfx::FloatRect,size_t>> model_graph_hits_;
     std::shared_ptr<const json> model_graph_display_;
@@ -615,6 +644,12 @@ private:
     bool zoom_actual_size_ = false;
     float zoom_info_scroll_ = 0.0f;
     float zoom_info_scroll_max_ = 0.0f;
+    std::optional<vizgfx::FloatRect> last_layer_spatial_tip_rect_;
+    std::vector<std::pair<vizgfx::FloatRect,size_t>> last_layer_spatial_tip_hits_;
+    std::string last_layer_spatial_tip_text_;
+    void renderLayerSpatialTip(const mimir::viz::LayerSpatialSnapshot& spatial,
+                               const vizgfx::FloatRect& bounds, const vizgfx::FloatRect& clip,
+                               vizgfx::Color accent);
     bool smooth_layer_block_previews_ = true;
     enum class FocusTarget {
         Dataset,
@@ -737,15 +772,24 @@ private:
     bool show_latent_space_ = false;
     bool latent_space_organic_ = false, latent_space_displayed_organic_ = false;
     bool latent_space_heatspots_ = false, latent_space_displayed_heatspots_ = false;
+    bool latent_space_synapses_ = false, latent_space_displayed_synapses_ = false;
+    std::optional<vizgfx::FloatRect> last_latent_space_synapses_rect_;
     std::optional<vizgfx::FloatRect> last_latent_space_heatspots_rect_;
     vizgfx::Texture latent_space_heatspot_texture_;
     std::shared_ptr<const mimir::viz::LatentSpaceProjection> latent_space_heatspot_cached_projection_;
-    std::array<float,5> latent_space_heatspot_cache_key_{};
+    std::array<float,7> latent_space_heatspot_cache_key_{};
     bool latent_space_heatspot_cached_organic_ = false;
+    uint64_t latent_space_heatspot_cached_geometry_revision_ = 0;
     double latent_space_organic_capture_time_ = 0.;
     std::optional<vizgfx::FloatRect> last_latent_space_organic_rect_;
     std::optional<vizgfx::FloatRect> last_latent_space_brain_rect_;
     bool dragging_latent_space_ = false;
+    bool panning_latent_space_ = false;
+    vizgfx::Vector2f latent_space_pan_{}, latent_space_displayed_pan_{};
+    vizgfx::Vector2f latent_space_press_mouse_{};
+    std::string latent_space_selected_label_;
+    std::string latent_space_term_query_;
+    bool latent_space_term_editing_ = false, latent_space_term_open_text_ = false;
     float latent_space_yaw_ = -0.55f;
     float latent_space_pitch_ = 0.25f;
     float latent_space_zoom_ = 1.0f;
@@ -753,6 +797,18 @@ private:
     std::optional<vizgfx::FloatRect> last_latent_space_close_rect_;
     std::optional<vizgfx::FloatRect> last_latent_space_export_rect_;
     std::shared_ptr<const mimir::viz::LatentSpaceProjection> latent_space_displayed_projection_;
+    // UI-only interpolation between measured live-weight projections. The
+    // immutable capture retains its original coordinates for metrology.
+    std::shared_ptr<const mimir::viz::LatentSpaceProjection> latent_space_live_weight_projection_;
+    mimir::viz::LiveWeightDynamicsScene latent_space_live_weight_scene_;
+    std::vector<std::string> latent_space_live_weight_labels_;
+    std::vector<std::array<float,3>> latent_space_live_weight_from_, latent_space_live_weight_targets_;
+    std::vector<std::array<float,3>> latent_space_live_weight_positions_, latent_space_displayed_positions_;
+    double latent_space_live_weight_elapsed_ = .25, latent_space_live_weight_last_time_ = 0.;
+    bool latent_space_live_weight_was_realtime_ = false;
+    uint64_t latent_space_live_weight_geometry_revision_ = 0, latent_space_displayed_geometry_revision_ = 0;
+    void updateLiveWeightDisplay(const std::shared_ptr<const mimir::viz::LatentSpaceProjection>& projection,
+                                bool realtime, double now);
     float latent_space_displayed_yaw_ = -0.55f, latent_space_displayed_pitch_ = 0.25f;
     float latent_space_displayed_zoom_ = 1.f, latent_space_displayed_threshold_ = .65f;
     unsigned latent_space_displayed_canvas_width_ = 0, latent_space_displayed_canvas_height_ = 0;
@@ -777,6 +833,7 @@ private:
     bool latent_space_correlation_show_all_candidates_ = false;
     vizgfx::FloatRect last_latent_space_canvas_rect_{};
     std::vector<std::pair<vizgfx::FloatRect, size_t>> last_latent_space_point_hits_;
+    std::vector<std::pair<vizgfx::FloatRect, size_t>> last_latent_space_synapse_hits_;
     struct LatentSpaceEdgeHit {
         vizgfx::Vector2f source, target;
         size_t edge_index;
@@ -838,6 +895,7 @@ private:
     bool snapshot_dialog_visible_ = false;
     bool snapshot_include_window_ = true;
     bool snapshot_include_layer_tips_ = true;
+    bool snapshot_graph_tips_ = false;
     bool snapshot_include_projection_ = false;
     bool snapshot_include_output_ = false;
     size_t snapshot_dialog_selected_ = 0;
@@ -880,6 +938,7 @@ public:
     void setTrainingPauseControl(std::shared_ptr<std::atomic<bool>>) {}
     void setMetricsHistory(const std::vector<MetricsRecord>&, size_t = 0) {}
     void setModelMetrics(const std::map<std::string, double>&) {}
+    void setModelMetricText(const std::map<std::string, std::string>&) {}
     void setGraphReportControl(std::shared_ptr<GraphReportControl>) {}
     void setLatentSpaceControl(std::shared_ptr<mimir::viz::LatentSpaceControl>) {}
     void setRuntimeConfiguration(std::shared_ptr<LiveModelConfig> config) {
@@ -914,6 +973,7 @@ public:
     void showValidationFeedback(ValidationFeedbackIcon) {}
 
     void addGeneratedImage(const std::vector<uint8_t>&, int, int, int, const std::string&, bool = false) {}
+    void addGeneratedText(const std::string&, const std::string&, const std::string&, const std::string&, bool=false) {}
     void beginValidationImages() {}
 
     void setDatasetImage(const std::vector<uint8_t>&, int, int, int, const std::string&, bool = false, const DatasetBBoxOverlay::Boxes& = {}) {}
@@ -963,6 +1023,7 @@ public:
         std::vector<float> tensor_values; // interleaved raw samples, before colour mapping
         std::vector<size_t> tensor_indices;
         int tensor_sample_channels = 0;
+        mimir::viz::LayerSpatialSnapshot spatial;
     };
     void setLayerBlockImages(const std::vector<BlockFrame>&) {}
 

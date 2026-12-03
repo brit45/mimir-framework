@@ -13,6 +13,7 @@ Lancer un entraînement fiable avec checkpoints et mémoire maîtrisée.
 - [Diagramme d'explication](#diagramme-dexplication)
 - [Les deux styles d'entraînement](#les-deux-styles-dentraînement)
 - [Workflow recommandé étape par étape](#workflow-recommandé-étape-par-étape)
+- [VAEText : fenêtres, cache et budget de pas](#vaetext--fenêtres-cache-et-budget-de-pas)
 - [Calibration par feedback de validation](#calibration-par-feedback-de-validation)
 - [Références](#références)
 - [Étapes suivantes](#étapes-suivantes)
@@ -122,8 +123,9 @@ Mimir.Dataset.load("dataset_2/")
 ```
 
 Le loader indexe récursivement le dossier et associe les modalités par chemin
-relatif sans extension. Le cache disque est optionnel ; `Dataset.load(dir)`
-seul ne l’active pas.
+relatif sans extension. Le cache d'indexation du dataset est optionnel ;
+`Dataset.load(dir)` seul ne l'active pas. Il est distinct du cache de tokens
+utilisé par le parcours VAEText `all`, décrit ci-dessous.
 
 Pour les modèles texte-seul (legacy) :
 
@@ -167,7 +169,11 @@ assert(Mimir.Model.init_weights("he", 0))
 **Reprise d'un entraînement :**
 
 ```lua
-local ok, err = Mimir.Serialization.load("checkpoint/vae_conv_run1/model.safetensors")
+local ok, err = Mimir.Serialization.load("checkpoint/vae_conv_run1/final", "raw_folder", {
+    load_optimizer = true,
+    load_tokenizer = true,
+    strict_mode = true,
+})
 assert(ok, err)
 print("Checkpoint chargé")
 ```
@@ -185,8 +191,7 @@ assert(Mimir.Model.train(100, 1e-4))
 ### 7 — Sauvegarder
 
 ```lua
-local ok, err = Mimir.Serialization.save("checkpoint/vae_conv_run1/", {
-    format         = "safetensors",
+local ok, err = Mimir.Serialization.save("checkpoint/vae_conv_run1/final", "raw_folder", {
     save_optimizer = true,
     save_tokenizer = true,
 })
@@ -194,6 +199,58 @@ assert(ok, err)
 ```
 
 ---
+
+## VAEText : fenêtres, cache et budget de pas
+
+Le script `scripts/training/train_vae_texte.lua` active `--text-window-mode all`
+pour les nouveaux runs. Il entraîne toutes les fenêtres successives de chaque
+fichier, avec padding à la dernière fenêtre. Il ne mélange ni les fichiers ni
+les splits. Le nombre de fichiers ne représente donc plus le nombre de mises
+à jour d'une époque.
+
+```bash
+./run_mimir.sh --lua scripts/training/train_vae_texte.lua -- \
+  --dataset-index /chemin/dataset.index.json --dataset-profile pretraining \
+  --base-tokenizer checkpoint/base_tokenizer/tokenizer.json \
+  --out-dir checkpoint/vae_text_windows --text-window-mode all \
+  --seq-len 128 --d-model 128 --layers 2 --heads 4 \
+  --mlp-hidden 256 --latent-tokens 8 --proj-dim 64 \
+  --epochs 10 --steps-per-epoch 2000 --autosave-every-steps 1000
+```
+
+`--steps-per-epoch 2000` définit ici une époque de 2 000 fenêtres entraînées.
+Le curseur continue à la fenêtre suivante à l'époque suivante, sans repartir
+au début du shard. Avec `--steps-per-epoch 0` (défaut), une époque parcourt le
+corpus complet ; son nombre de pas est découvert progressivement. Dans ce cas,
+le script utilise par défaut `--decay-strategy none`, sans warmup automatique ;
+un warmup explicite reste possible.
+
+Le cache de tokens est construit progressivement dans `<out-dir>/token-cache`.
+Le premier accès vérifie le SHA-256 d'un fichier indexé puis tokenise les blocs
+nécessaires. Les lectures suivantes réutilisent les IDs sans charger le texte
+entier en mémoire. `--text-token-cache-dir` change sa destination. Ce cache est
+un artefact de préparation : il ne remplace pas les poids, les moments de
+l'optimiseur ou le curseur sauvegardés dans le checkpoint.
+
+`--autosave-every-steps N` écrit des checkpoints `step_N` ; zéro le désactive
+par défaut. Sur un grand corpus, une cadence en pas permet de reprendre avant
+la fin d'une passe complète. Les anciens checkpoints sans mode de fenêtres
+conservent le mode historique `sample` ; un nouveau run est nécessaire pour
+passer à `all`.
+
+Lors d’une reprise, `--out-dir` désigne le run source ; `--output-model` peut
+choisir un autre dossier pour les nouveaux checkpoints et journaux. Le chargement
+restaure le curseur, l’optimiseur et les contrôles d’identité du dataset tout en
+conservant cette nouvelle destination. Le checkpoint source reste inchangé.
+
+Conserver `--hw true` pour les optimisations CPU. Dans ce script, `--cpu-only`
+désactive aussi les chemins SIMD ; pour un run CPU accéléré, désactiver les
+backends GPU via les variables `MIMIR_DISABLE_*` appropriées au build.
+
+Le [guide VAEText](11-VAEText.md) détaille les profils, l'intégrité du cache,
+les objectifs de contenu et les options de validation. Le
+[guide des checkpoints](08-Checkpoints.md#reprise-vaetext-au-milieu-dun-shard)
+décrit la reprise du prochain token.
 
 ## Calibration par feedback de validation
 
@@ -278,6 +335,7 @@ local cfg = {
 - Format des datasets : [docs/02-User-Guide/03-Data.md](03-Data.md)
 - Checkpoints : [docs/02-User-Guide/08-Checkpoints.md](08-Checkpoints.md)
 - Scripts d'exemple : `scripts/training/`, `scripts/examples/`
+- VAEText, fenêtres et cache de tokens : [guide VAEText](11-VAEText.md)
 - VAEConv, latent et prior appris : [docs/02-User-Guide/14-VAEConv.md](14-VAEConv.md)
 
 ## Étapes suivantes
@@ -285,3 +343,43 @@ local cfg = {
 - [Page précédente : Données / datasets](03-Data.md)
 - [Index de la documentation](../00-INDEX.md)
 - [Page suivante : Inférence](05-Inference.md)
+
+## Sélection commune des datasets
+
+Tous les scripts de `scripts/training/` acceptent un index natif et un profil :
+
+```bash
+OMP_NUM_THREADS=10 ./run_mimir.sh --lua scripts/training/train_vae_conv.lua -- \
+  --dataset-index /chemin/dataset/dataset.index.json \
+  --dataset-profile annotations
+```
+
+`--dataset-index` accepte le fichier ou son dossier. Sans `--dataset-profile`, le profil `default_profile` est choisi. `--dataset-split train` est facultatif ; les partitions `validation` et `test` ne sont jamais sélectionnables comme source d’entraînement par ces options. Les mécanismes de validation propres aux modèles restent inchangés.
+
+Les anciens arguments restent acceptés. Un ancien dossier contenant un index utilise celui-ci ; un dossier sans index conserve son chargement historique. Les index incompatibles, profils inconnus et options sans valeur sont signalés. Les chemins d’index et les anciens arguments de source sont des alternatives ; VAEText conserve sa priorité historique entre alias.
+
+| Script | Ancienne sélection conservée | Formats d’index |
+|---|---|---|
+| `train_vae_conv.lua` | `--dataset-root` | `annotated_images_v1` |
+| `pretrain_vgg16_feat.lua` | `--dataset-root` | `annotated_images_v1` |
+| `train_vgg16_tags_multilabel.lua` (VGG16/VGG19) | `--dataset-root` | `annotated_images_v1` |
+| `train_face_recognition_mimir.lua` | `--dataset-root` | `annotated_images_v1`, avec identités exploitables |
+| `train_medical_detector.lua` | `--dataset-root` | `annotated_images_v1`, avec annotations de détection |
+| `train_lumen_diffusion.lua` | `--dataset` ; `--dataset-root` est aussi accepté | `annotated_images_v1`, avec textes/annotations de conditionnement |
+| `train_gan_style.lua` | `--source-root` et `--style-root` | Deux sélections indépendantes `annotated_images_v1` |
+| `train_vae_texte.lua` | `--corpus`, `--context-dir`, `--dataset-root` | `plain_utf8`, `causal_dialogue_v1` |
+| `train_causal_lm.lua` | `--corpus`, `--text-path` ; `--dataset-root` et `--context-dir` sont aussi acceptés | `plain_utf8`, `causal_dialogue_v1` |
+| `train_t5.lua` | `--corpus`, `--text-path` ; `--dataset-root` et `--context-dir` sont aussi acceptés | `plain_utf8` |
+| `prepare_tokenizer_dataset.lua` | `--dataset-root`, avec ses alias historiques | `plain_utf8`, `annotated_images_v1` |
+
+Pour le GAN, `--dataset-index` et `--dataset-profile` désignent le domaine source. Les options explicites sont `--source-index`, `--source-profile`, `--style-index` et `--style-profile`. `--style-split train` sélectionne sa partition de style. L’inférence historique `--input` / `--input-root` reste disponible.
+
+Pour les scripts utilisant une configuration JSON, la sélection peut être placée dans `dataset.index`, `dataset.profile` et `dataset.split`. Les anciens champs `dataset.root` et `dataset.text_path` restent disponibles. Les options CLI surchargent la configuration ; les overrides structurés `--dataset.index=...` / `--dataset.profile=...` conservent leur priorité.
+
+Le lanceur `pretrain_vgg16_feat.sh` accepte les options CLI communes et les variables `DATASET_INDEX`, `DATASET_PROFILE`, `DATASET_SPLIT`. En leur absence, il conserve `DATASET_ROOT`. Une source CLI remplace celle de l’environnement.
+
+Le préparateur de tokenizer évite l’ancien cache de scan de dossier quand un index est sélectionné. Un profil `plain_utf8` utilise par défaut une seule modalité ; les anciens datasets image+texte conservent leur défaut de deux modalités. La préparation spécialisée du causal continue d’utiliser son propre parcours des profils et son cache natif : sa politique de vocabulaire et ses règles de changement de profil ne sont pas modifiées. La reprise stricte VAEText et les checkpoints historiques restent pris en charge.
+
+T5 conserve son objectif et son chemin historique pour un fichier texte unique. Avec un index, il compose uniquement les textes du `train` sélectionné, après validation native des références. Les profils de médias génériques `annotated_media_v1` ne deviennent pas automatiquement des données d’entraînement : choisir un profil compatible avec le modèle.
+
+Validation : `python3 scripts/tests/test_training_dataset_selection.py` couvre chaque point d’entrée, les anciens dossiers, les domaines GAN, le lanceur shell et des entraînements natifs miniatures. Les tests de reprise VAEText/causal/GAN et T5→Lumen complètent cette couverture.

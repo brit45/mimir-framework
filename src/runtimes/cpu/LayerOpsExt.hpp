@@ -283,6 +283,9 @@ inline std::vector<float> instance_norm2d_forward(
     const int height = layer.input_height > 0 ? layer.input_height : 32;
     const int width = layer.input_width > 0 ? layer.input_width : 32;
     const float eps = layer.eps;
+    if (eps < 0.0f || !std::isfinite(eps)) throw std::invalid_argument("InstanceNorm2d: invalid epsilon");
+    if (layer.affine && layer.getWeights() && layer.getWeightsSize() < 2ULL * channels)
+        throw std::invalid_argument("InstanceNorm2d: affine parameters require gamma and beta");
     
     if (input.size() != static_cast<size_t>(channels * height * width)) {
         throw std::runtime_error(
@@ -342,27 +345,24 @@ inline std::vector<float> instance_norm2d_forward(
 
 // RMSNorm: Root Mean Square Normalization
 // f(x) = x / sqrt(mean(x^2) + eps) * gamma
+inline int rms_norm_size(size_t count, const Layer& layer) {
+    int normalized_size = 0;
+    if (layer.in_features > 0) normalized_size = layer.in_features;
+    else if (layer.embed_dim > 0) normalized_size = layer.embed_dim;
+    else if (!layer.shape.empty() && layer.shape.back() > 0) normalized_size = layer.shape.back();
+    else if (!layer.target_shape.empty() && layer.target_shape.back() > 0) normalized_size = layer.target_shape.back();
+    else normalized_size = static_cast<int>(count);
+    if (normalized_size <= 0 || count % static_cast<size_t>(normalized_size) != 0)
+        throw std::runtime_error("RMSNorm: invalid normalized_size");
+    return normalized_size;
+}
+
 inline std::vector<float> rms_norm_forward(
     const std::vector<float>& input,
     const Layer& layer
 ) {
     const float eps = layer.eps;
-    int normalized_size = 0;
-    if (layer.in_features > 0) {
-        normalized_size = layer.in_features;
-    } else if (layer.embed_dim > 0) {
-        normalized_size = layer.embed_dim;
-    } else if (!layer.shape.empty() && layer.shape.back() > 0) {
-        normalized_size = layer.shape.back();
-    } else if (!layer.target_shape.empty() && layer.target_shape.back() > 0) {
-        normalized_size = layer.target_shape.back();
-    } else {
-        normalized_size = static_cast<int>(input.size());
-    }
-
-    if (normalized_size <= 0 || (input.size() % static_cast<size_t>(normalized_size)) != 0ULL) {
-        throw std::runtime_error("RMSNorm: invalid normalized_size");
-    }
+    const int normalized_size = rms_norm_size(input.size(), layer);
 
     std::vector<float> output = input;
     std::vector<float> gamma(static_cast<size_t>(normalized_size), 1.0f);
@@ -393,12 +393,18 @@ inline std::vector<float> conv1d_forward(
 ) {
     const int in_channels = layer.in_channels > 0 ? layer.in_channels : 1;
     const int out_channels = layer.out_channels > 0 ? layer.out_channels : 1;
-    const int kernel_size = layer.kernel_h > 0 ? layer.kernel_h : 3;
+    const int kernel_size = layer.get_kernel_h();
     const int length = static_cast<int>(input.size()) / in_channels;
-    const int stride = layer.stride_h > 0 ? layer.stride_h : 1;
-    const int padding = layer.pad_h >= 0 ? layer.pad_h : 0;
+    const int stride = layer.get_stride_h();
+    const int padding = layer.get_pad_h();
+    if (kernel_size <= 0 || stride <= 0 || padding < 0 || length <= 0 || input.size() != static_cast<size_t>(in_channels) * length)
+        throw std::invalid_argument("Conv1d: invalid dimensions");
+    const size_t main_size = static_cast<size_t>(out_channels) * in_channels * kernel_size;
+    if (!layer.getWeights() || layer.getWeightsSize() < main_size + (layer.use_bias ? static_cast<size_t>(out_channels) : 0ULL))
+        throw std::invalid_argument("Conv1d: parameter size mismatch");
     
     const int out_length = (length + 2 * padding - kernel_size) / stride + 1;
+    if (length + 2 * padding < kernel_size || out_length <= 0) throw std::invalid_argument("Conv1d: empty output");
     const size_t output_size = out_channels * out_length;
     
     std::vector<float> output(output_size, 0.0f);
@@ -449,12 +455,21 @@ inline std::vector<float> depthwise_conv2d_forward(
     const int channels = layer.in_channels > 0 ? layer.in_channels : 3;
     const int height = layer.input_height > 0 ? layer.input_height : 32;
     const int width = layer.input_width > 0 ? layer.input_width : 32;
-    const int kernel_size = layer.kernel_h > 0 ? layer.kernel_h : 3;
-    const int stride = layer.stride_h > 0 ? layer.stride_h : 1;
-    const int padding = layer.pad_h >= 0 ? layer.pad_h : 0;
+    const int kernel_size = layer.get_kernel_h();
+    const int stride = layer.get_stride_h();
+    const int padding = layer.get_pad_h();
+    if (channels <= 0 || kernel_size <= 0 || stride <= 0 || padding < 0)
+        throw std::invalid_argument("DepthwiseConv2d: invalid dimensions");
+    if (height <= 0 || width <= 0 || input.size() != static_cast<size_t>(channels) * height * width)
+        throw std::invalid_argument("DepthwiseConv2d: input size mismatch");
+    const size_t main_size = static_cast<size_t>(channels) * kernel_size * kernel_size;
+    if (!layer.getWeights() || layer.getWeightsSize() < main_size + (layer.use_bias ? static_cast<size_t>(channels) : 0ULL))
+        throw std::invalid_argument("DepthwiseConv2d: parameter size mismatch");
     
     const int out_height = (height + 2 * padding - kernel_size) / stride + 1;
     const int out_width = (width + 2 * padding - kernel_size) / stride + 1;
+    if (height + 2 * padding < kernel_size || width + 2 * padding < kernel_size || out_height <= 0 || out_width <= 0)
+        throw std::invalid_argument("DepthwiseConv2d: empty output");
     const size_t output_size = channels * out_height * out_width;
     
     std::vector<float> output(output_size, 0.0f);
@@ -507,9 +522,11 @@ inline std::vector<float> maxpool1d_forward(
 ) {
     const int channels = layer.in_channels > 0 ? layer.in_channels : 1;
     const int length = static_cast<int>(input.size()) / channels;
-    const int kernel_size = layer.kernel_h > 0 ? layer.kernel_h : 2;
-    const int stride = layer.stride_h > 0 ? layer.stride_h : kernel_size;
-    const int padding = layer.pad_h >= 0 ? layer.pad_h : 0;
+    const int kernel_size = layer.kernel_h > 0 ? layer.kernel_h : (layer.kernel_size > 0 ? layer.kernel_size : 2);
+    const int stride = layer.stride_h > 0 ? layer.get_stride_h() : kernel_size;
+    const int padding = layer.get_pad_h();
+    if (kernel_size <= 0 || stride <= 0 || padding < 0 || length <= 0 || input.size() != static_cast<size_t>(channels) * length || length + 2 * padding < kernel_size)
+        throw std::invalid_argument("Pool1d: invalid dimensions");
     
     const int out_length = (length + 2 * padding - kernel_size) / stride + 1;
     std::vector<float> output(channels * out_length, -std::numeric_limits<float>::infinity());
@@ -543,9 +560,11 @@ inline std::vector<float> avgpool1d_forward(
 ) {
     const int channels = layer.in_channels > 0 ? layer.in_channels : 1;
     const int length = static_cast<int>(input.size()) / channels;
-    const int kernel_size = layer.kernel_h > 0 ? layer.kernel_h : 2;
-    const int stride = layer.stride_h > 0 ? layer.stride_h : kernel_size;
-    const int padding = layer.pad_h >= 0 ? layer.pad_h : 0;
+    const int kernel_size = layer.kernel_h > 0 ? layer.kernel_h : (layer.kernel_size > 0 ? layer.kernel_size : 2);
+    const int stride = layer.stride_h > 0 ? layer.get_stride_h() : kernel_size;
+    const int padding = layer.get_pad_h();
+    if (kernel_size <= 0 || stride <= 0 || padding < 0 || length <= 0 || input.size() != static_cast<size_t>(channels) * length || length + 2 * padding < kernel_size)
+        throw std::invalid_argument("Pool1d: invalid dimensions");
     
     const int out_length = (length + 2 * padding - kernel_size) / stride + 1;
     std::vector<float> output(channels * out_length, 0.0f);

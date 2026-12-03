@@ -1,0 +1,48 @@
+{
+  "date": "2026-11-21",
+  "device": "AMD Radeon Graphics / Renoir",
+  "backends": {
+    "OPENCL": {
+      "direct_streaming_limit_bytes": 512,
+      "same_backend_bitwise_exact": true,
+      "batch_reuse_error_recovery_passed": true,
+      "router_limit_bytes": 4096,
+      "router_autotune": true,
+      "activation_pairs": 121,
+      "router_final_forward": "CPU",
+      "router_final_backward": "CPU"
+    },
+    "VULKAN": {
+      "direct_streaming_limit_bytes": 512,
+      "same_backend_bitwise_exact": true,
+      "batch_reuse_error_recovery_passed": true,
+      "router_limit_bytes": 4096,
+      "router_autotune": true,
+      "activation_pairs": 121,
+      "router_final_forward": "CPU",
+      "router_final_backward": "CPU"
+    }
+  },
+  "packing_test_passed": true,
+  "geometry_asan_ubsan_passed": true,
+  "scope": [
+    "unary",
+    "binary",
+    "unary_backward",
+    "binary_backward",
+    "copy",
+    "zero_gradient",
+    "pointwise_fusion_forward",
+    "pointwise_fusion_backward"
+  ],
+  "not_implemented": [
+    "convolution_tiling",
+    "matrix_product_tiling",
+    "reduction_tiling",
+    "random_indexed_kernel_tiling",
+    "CUDA_streaming",
+    "ROCm_streaming",
+    "TPU_streaming"
+  ],
+  "latency_claim": null
+}

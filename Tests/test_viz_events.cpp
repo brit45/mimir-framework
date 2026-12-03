@@ -1,10 +1,15 @@
+#include "Models/Registry/ModelArchitectures.hpp"
+#include "scriptings/Lua/luaScripting/LuaScripting.hpp"
+#include "viz/ModelGraph.hpp"
 #include "test_utils.hpp"
 #include "Visualizer.hpp"
 #include "viz/AnnotationFeatureOverlay.hpp"
 #include "viz/FeatureProbe.hpp"
+#include "viz/Heatspots.hpp"
 #include "viz/LumenOutputRole.hpp"
 #include "viz/ModelGraphLanes.hpp"
 #include "viz/CommandCardLayout.hpp"
+#include "viz/TipDetails.hpp"
 #include <deque>
 #include <cstdlib>
 #include <filesystem>
@@ -50,6 +55,227 @@ protected:
     vizgfx::RenderTarget& renderTarget() override {return canvas_;}
 };
 struct VisualizerEventTestAccess {
+    static void runLayerSpatialTips() {
+        using namespace mimir::viz;
+        Visualizer v(json{{"visualization",{{"enabled",true},{"window_width",1600},{"window_height",1200}}}});
+        v.setLossLogEnabled(false);
+        auto window=std::make_unique<EventWindow>();auto* events=window.get();events->setSize({1600,1200});
+        v.window=std::move(window);v.window_width=1600;v.window_height=1200;
+        TASSERT_TRUE(v.font.openFromFile("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"));v.font_loaded=true;
+        v.initDefaultPanelsIfNeeded();v.hide_activation_blocks=false;v.hide_normalisation_blocks=false;
+        v.focus_target_=Visualizer::FocusTarget::LayerBlock;v.focus_block_index_=0;v.zoom_active_=true;
+        auto show=[&](const Layer& layer,const std::vector<float>& values,size_t input_count) {
+            Visualizer::BlockFrame frame;frame.label="fixture/blocks/"+layer.name+"/"+layer.type;
+            frame.w=frame.h=2;frame.channels=1;frame.pixels={15,100,180,245};
+            frame.tensor_sample_channels=1;frame.tensor_values={-1.f,.5f,1.f,2.f};
+            frame.spatial=captureLayerSpatialGeometry(layer,values,input_count);
+            TASSERT_TRUE(frame.spatial.available);
+            v.setLayerBlockImages({frame});v.zoom_info_scroll_=0.f;v.picker_mouse_={0.f,0.f};
+            v.syncUIView();events->clear(vizgfx::Color(8,9,12));v.renderZoomOverlay();events->display();
+            TASSERT_TRUE(v.last_layer_spatial_tip_rect_ && !v.last_layer_spatial_tip_hits_.empty());
+            return frame;
+        };
+        Layer conv;conv.type="Conv4d";conv.type_enum=LayerType::Conv4d;conv.name="volume4d";
+        conv.in_channels=1;conv.out_channels=2;conv.input_spatial_shape={2,3,5,9};
+        conv.kernel_shape={1,1,1,1};conv.stride_shape={1,1,1,1};conv.padding_shape={0,0,0,0};
+        std::vector<float> values(540);for(size_t i=0;i<values.size();++i)values[i]=std::sin(float(i)*.2f);
+        const auto frame=show(conv,values,270);
+        const auto scene=buildLayerSpatialScene(frame.spatial);
+        TASSERT_TRUE(scene.panels.size()==4 && scene.total_panels==4);
+        TASSERT_TRUE((scene.axis_extents==std::array<size_t,3>{{9,5,3}}));
+        TASSERT_TRUE((scene.axis_names==std::array<std::string,3>{{"W","H","D"}}));
+        const auto& box=scene.panels.front();
+        TASSERT_NEAR((box.maximum[0]-box.minimum[0])/(box.maximum[2]-box.minimum[2]),3.f,1e-5f);
+        TASSERT_TRUE(v.last_layer_spatial_tip_text_.find("T=2")!=std::string::npos &&
+            v.last_layer_spatial_tip_text_.find("NCTDHW")!=std::string::npos);
+        const auto first_image=events->captureImage();const auto bounds=*v.last_layer_spatial_tip_rect_;
+        const auto hit=v.last_layer_spatial_tip_hits_.front();
+        v.picker_mouse_={hit.first.position.x+hit.first.size.x*.5f,hit.first.position.y+hit.first.size.y*.5f};
+        v.renderZoomOverlay();
+        TASSERT_TRUE(v.last_layer_spatial_tip_text_.find('['+std::to_string(frame.spatial.samples[hit.second].index)+']')!=std::string::npos);
+        TASSERT_TRUE(first_image.saveToFile("/tmp/mimir_layer_spatial_conv4d.png"));
+        conv.input_spatial_shape={2,3,9,5};show(conv,values,270);
+        const auto reshaped=events->captureImage();size_t changed=0;
+        for(unsigned y=unsigned(bounds.position.y);y<unsigned(bounds.position.y+bounds.size.y);++y)
+            for(unsigned x=unsigned(bounds.position.x);x<unsigned(bounds.position.x+bounds.size.x);++x)
+                changed+=first_image.getPixel({x,y})!=reshaped.getPixel({x,y});
+        TASSERT_TRUE(changed>20); // Actual raster follows calibrated anisotropic extents.
+
+        Layer conv3=conv;conv3.name="volume3d";conv3.type="Conv3d";conv3.type_enum=LayerType::Conv3d;
+        conv3.input_spatial_shape={3,5,9};conv3.kernel_shape={1,1,1};conv3.stride_shape={1,1,1};conv3.padding_shape={0,0,0};
+        show(conv3,std::vector<float>(270,.5f),135);
+        TASSERT_TRUE(events->captureImage().saveToFile("/tmp/mimir_layer_spatial_conv3d.png"));
+        Layer conv2;conv2.name="feature2d";conv2.type="Conv2d";conv2.type_enum=LayerType::Conv2d;
+        conv2.in_channels=1;conv2.out_channels=3;conv2.input_height=5;conv2.input_width=11;conv2.kernel_size=1;
+        const auto two=show(conv2,std::vector<float>(165,.75f),55);
+        TASSERT_TRUE(buildLayerSpatialScene(two.spatial).axis_names[2].find("logique")!=std::string::npos);
+        TASSERT_TRUE(events->captureImage().saveToFile("/tmp/mimir_layer_spatial_conv2d.png"));
+
+        auto unavailable=two;unavailable.spatial.available=false;
+        unavailable.spatial.reason="Dimensions de contrôle incompatibles";
+        v.setLayerBlockImages({unavailable});v.renderZoomOverlay();
+        TASSERT_TRUE(!v.last_layer_spatial_tip_rect_ && v.last_layer_spatial_tip_hits_.empty());
+        TASSERT_TRUE(v.last_layer_spatial_tip_text_.find("incompatibles")!=std::string::npos);
+        v.shutdown();
+        std::cout << "LAYER_SPATIAL_TIPS_OK native Conv2d/3d/4d, calibrated anisotropic raster, T/C facets and exact sample hover\n";
+    }
+
+    static void runArchitectureRegistry() {
+        Visualizer v(json{{"visualization",{{"enabled",true},{"window_width",1200},{"window_height",900}}}});
+        v.setLossLogEnabled(false);
+        auto window=std::make_unique<EventWindow>();auto* events=window.get();events->setSize({1200,900});v.window=std::move(window);
+        v.window_width=1200;v.window_height=900;
+        TASSERT_TRUE(v.font.openFromFile("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"));v.font_loaded=true;
+        v.initDefaultPanelsIfNeeded();
+        std::vector<std::string> warnings;
+        const auto test_directory=fs::current_path();
+        fs::current_path(MIMIR_TEST_SOURCE_DIR);
+        (void)LuaScripting::autoRegisterMpkArchitectures(MIMIR_TEST_SOURCE_DIR,&warnings);
+        fs::current_path(test_directory);
+        for(const auto& warning:warnings)std::cerr << warning << "\n";
+        TASSERT_TRUE(warnings.empty());
+        const auto external_path=fs::current_path()/"external-viz.safetensors";
+        std::string header=json{{"weights",{{"dtype","F32"},{"shape",{2,2}},{"data_offsets",{0,16}}}}}.dump();
+        while(header.size()%8) header+=' ';
+        {std::ofstream output(external_path,std::ios::binary);
+            for(unsigned i=0;i<8;++i)output.put(char((uint64_t(header.size())>>(8*i))&255));
+            output << header;for(int i=0;i<16;++i)output.put(0);}
+        const auto architectures=ModelArchitectures::Registry::instance().list();
+        TASSERT_TRUE(!architectures.empty());size_t rendered=0;
+        for(const auto& name:architectures) {
+            // Exercise real registered graph metadata, without allocating the
+            // weights of full-sized foundation models or inventing activations.
+            const json config=name=="external_safetensors_base"?json{{"source_safetensors",external_path.string()}}:json::object();
+            auto model=ModelArchitectures::create(name,config);
+            TASSERT_TRUE(model);
+            auto graph=Mimir::Viz::modelGraphSnapshot(model->getLayers(),nullptr,"desactive",false,false,false);
+            const auto nodes=graph.at("nodes").size();
+            auto live_config=std::make_shared<LiveModelConfig>();live_config->publishModelGraph(std::move(graph));
+            v.setRuntimeConfiguration(live_config);v.show_model_graph_=true;v.model_graph_selected_=0;
+            events->clear(vizgfx::Color(12,14,18));v.renderModelGraphOverlay();events->display();
+            if(nodes) TASSERT_TRUE(!v.model_graph_hits_.empty());
+            std::cout<<"ARCHITECTURE_VIZ_OK "<<name<<" nodes="<<nodes<<"\n";++rendered;
+        }
+        TASSERT_TRUE(rendered==architectures.size());
+        std::cout<<"ALL_REGISTERED_ARCHITECTURES_VIZ_OK count="<<rendered<<"\n";
+    }
+    static void runMetricsText() {
+        Visualizer v(json{{"visualization",{{"enabled",true},{"window_width",1400},{"window_height",1000}}}});
+        v.setLossLogEnabled(false);
+        auto window=std::make_unique<EventWindow>();auto* events=window.get();events->setSize({1400,1000});v.window=std::move(window);
+        TASSERT_TRUE(v.font.openFromFile("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"));v.font_loaded=true;
+        v.initDefaultPanelsIfNeeded();using P=Visualizer::PanelId;
+        for(auto& panel:v.panels_)panel.visible=false;
+        auto& panel=v.panels_[size_t(P::Metrics)];panel.visible=true;panel.pos={20,20};panel.size={680,900};
+        std::string long_text;
+        for(int i=0;i<2000;++i) long_text+="Contexte français Ω : reconstruction et valeurs du tenseur.\n";
+        v.setDatasetText(long_text,"Fenêtre VAEText","count=77",long_text);
+        const auto cold_start=std::chrono::steady_clock::now();v.renderMetrics();
+        TASSERT_TRUE(v.dataset_text_layouts_[0].lines.size()<=64);
+        for(size_t page=0;page<100 && (v.dataset_text_layouts_[0].cursor<long_text.size() ||
+            v.dataset_text_layouts_[3].cursor<long_text.size());++page) v.renderMetrics();
+        const auto warm_start=std::chrono::steady_clock::now();
+        const auto prompt_index=size_t(Visualizer::DatasetTextSection::Prompt);
+        const auto encoder_index=size_t(Visualizer::DatasetTextSection::Encoder);
+        TASSERT_TRUE(v.dataset_text_layouts_[prompt_index].lines.size()>=2000);
+        TASSERT_TRUE(v.dataset_text_layouts_[encoder_index].lines.size()>=2000);
+        const auto* cached=v.dataset_text_layouts_[prompt_index].lines.data();
+        const float cached_width=v.dataset_text_layouts_[prompt_index].width;
+        for(int i=0;i<3;++i)v.renderMetrics();
+        TASSERT_TRUE(cached==v.dataset_text_layouts_[prompt_index].lines.data());
+        const double cold=std::chrono::duration<double,std::milli>(warm_start-cold_start).count();
+        const double warm=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-warm_start).count();
+        std::cout<<"METRICS_TEXT_LAYOUT_MS cold="<<cold<<" cached3="<<warm<<"\n";
+        TASSERT_TRUE(v.dataset_text_scroll_max_[prompt_index]>1000.f);
+        v.dataset_text_scroll_y_[prompt_index]=v.dataset_text_scroll_max_[prompt_index];
+        const float scrolled=v.dataset_text_scroll_y_[prompt_index];
+        v.renderMetrics();
+        TASSERT_TRUE(v.dataset_text_scroll_y_[prompt_index]==scrolled);
+        v.setDatasetText(long_text,"Nouveaux paramètres","count=77",long_text);
+        TASSERT_TRUE(v.dataset_text_layouts_[prompt_index].width==cached_width);
+        TASSERT_TRUE(v.dataset_text_scroll_y_[prompt_index]==scrolled);
+        v.renderMetrics();TASSERT_TRUE(cached==v.dataset_text_layouts_[prompt_index].lines.data());
+        panel.size.x-=120.f;v.renderMetrics();
+        TASSERT_TRUE(v.dataset_text_layouts_[prompt_index].width<cached_width);
+        v.setDatasetText("Texte court Ω","Nouveaux paramètres","count=77",long_text);
+        TASSERT_TRUE(v.dataset_text_layouts_[prompt_index].width<0.f);
+        v.renderMetrics();TASSERT_TRUE(v.dataset_text_scroll_max_[prompt_index]==0.f);
+
+    }
+    static void runGeneratedText() {
+        Visualizer v(json{{"visualization",{{"enabled",true},{"window_width",1400},{"window_height",1000}}}});
+        v.setLossLogEnabled(false);
+        auto window=std::make_unique<EventWindow>();auto* events=window.get();events->setSize({1400,1000});v.window=std::move(window);
+        TASSERT_TRUE(v.font.openFromFile("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"));v.font_loaded=true;
+        v.initDefaultPanelsIfNeeded();using P=Visualizer::PanelId;
+        for(auto& panel:v.panels_)panel.visible=false;
+        auto& panel=v.panels_[size_t(P::Generated)];panel.visible=true;panel.pos={20,20};panel.size={680,900};
+        v.addGeneratedText("<USER>Calcule 17 + 25\n<thincking>","</thincking>42","42","température=0 / template thinking",true);
+        TASSERT_TRUE(v.generated_texts_.size()==1 && v.generated_texts_[0].validation);
+        events->clear(vizgfx::Color(12,14,18));v.drawPanelChrome(P::Generated);v.renderGeneratedImages();events->display();
+        TASSERT_TRUE(v.panel_scroll_max_[size_t(P::Generated)]==0.f);
+        if(const char* capture=std::getenv("MIMIR_VIZ_TEST_CAPTURE"))
+            TASSERT_TRUE(events->captureImage().saveToFile(std::string(capture)+"-generated-text.png"));
+        // A validation reference must not be measured again every frame, and
+        // offscreen lines must stay scrollable without slowing event handling.
+        v.beginValidationImages();std::string reference;
+        for(int i=0;i<20000;++i)reference+="culture française et contexte Ω — référence de validation.\n";
+        v.addGeneratedText("<BOS>","de la commune",reference,"validation longue",true);
+        v.renderGeneratedImages();
+        TASSERT_TRUE(v.generated_texts_[0].lines.size()<100);
+        TASSERT_TRUE(v.panel_scroll_max_[size_t(P::Generated)]==0.f);
+        const auto toggle=v.generated_texts_[0].reference_toggle;
+        const auto area=v.panelContentRect(P::Generated);
+        events->events.emplace_back(vizgfx::Event::MouseButtonPressed{vizgfx::Mouse::Button::Left,
+            {int(area.position.x+20.f),int(area.position.y+toggle.position.y+8.f)}});
+        v.processEvents();
+        TASSERT_TRUE(v.generated_texts_[0].reference_expanded);
+        auto cold=std::chrono::steady_clock::now();v.renderGeneratedImages();
+        TASSERT_TRUE(v.generated_texts_[0].lines.size()<=64);
+        for(size_t page=0;page<1000 && !v.generated_texts_[0].layout_complete;++page) v.renderGeneratedImages();
+        TASSERT_TRUE(v.generated_texts_[0].layout_complete);
+        auto warm=std::chrono::steady_clock::now();
+        TASSERT_TRUE(v.generated_texts_[0].lines.size()>20000);
+        const auto* cached=v.generated_texts_[0].lines.data();
+        TASSERT_TRUE(v.panel_scroll_max_[size_t(P::Generated)]>1000.f);
+        for(int i=0;i<3;++i)v.renderGeneratedImages();
+        TASSERT_TRUE(cached==v.generated_texts_[0].lines.data());
+        std::cout<<"VALIDATION_LAYOUT_MS cold="<<std::chrono::duration<double,std::milli>(warm-cold).count()
+                 <<" cached3="<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-warm).count()<<"\n";
+        v.panel_scroll_y_[size_t(P::Generated)]=v.panel_scroll_max_[size_t(P::Generated)];
+        const float bottom=v.panel_scroll_y_[size_t(P::Generated)];
+        v.renderGeneratedImages(); // Last reference lines remain accessible.
+        TASSERT_TRUE(v.panel_scroll_y_[size_t(P::Generated)]==bottom);
+        v.renderGeneratedImages();
+        TASSERT_TRUE(v.panel_scroll_y_[size_t(P::Generated)]==bottom);
+        TASSERT_TRUE(cached==v.generated_texts_[0].lines.data());
+        events->events.emplace_back(vizgfx::Event::MouseWheelScrolled{vizgfx::Mouse::Wheel::Vertical,1.f,
+            {int(area.position.x+40.f),int(area.position.y+40.f)}});
+        v.processEvents();
+        const float scrolled=v.panel_scroll_y_[size_t(P::Generated)];
+        TASSERT_TRUE(scrolled<bottom && scrolled>0.f);
+        v.renderGeneratedImages();
+        TASSERT_TRUE(v.panel_scroll_y_[size_t(P::Generated)]==scrolled);
+        const float previous_width=v.generated_texts_[0].layout_width;panel.size.x-=160.f;
+        v.renderGeneratedImages();TASSERT_TRUE(v.generated_texts_[0].layout_width<previous_width);
+        v.beginValidationImages();TASSERT_TRUE(v.generated_texts_.empty());
+        Visualizer::BlockFrame frame;frame.w=8;frame.h=1;frame.channels=1;frame.pixels.assign(8,128);
+        frame.label="Texte / contexte causal et prédictions";
+        frame.tensor_info=mimir::viz::encodeTipSections({
+            {"Entrée du passage","<USER>Calcule 17 + 25"},
+            {"TOP-1 / rendu obtenu","41"},{"Cibles supervisées","42"},{"Accord TOP-1","0/1"}});
+        v.setLayerBlockImages({frame});v.focus_target_=Visualizer::FocusTarget::LayerBlock;v.focus_block_index_=0;v.zoom_active_=true;
+        events->clear(vizgfx::Color(12,14,18));v.renderZoomOverlay();events->display();
+        if(const char* capture=std::getenv("MIMIR_VIZ_TEST_CAPTURE"))
+            TASSERT_TRUE(events->captureImage().saveToFile(std::string(capture)+"-causal-zoom.png"));
+        TASSERT_TRUE(mimir::viz::decodeTipSections(v.last_block_frames_[0].tensor_info).size()==4);
+        v.beginValidationImages();TASSERT_TRUE(v.generated_texts_.empty());
+        v.addGeneratedText("prompt","sortie","","inférence",false);
+        v.beginValidationImages();TASSERT_TRUE(v.generated_texts_.size()==1);
+        v.clearImages();TASSERT_TRUE(v.generated_texts_.empty());
+        std::cout<<"CAUSAL_TEXT_RENDER_OK generated panel, UTF8, metric sections, validation replacement\n";
+    }
+
     static void runPanelManager() {
         using P=Visualizer::PanelId;
         constexpr size_t count=static_cast<size_t>(P::Count);
@@ -209,8 +435,80 @@ struct VisualizerEventTestAccess {
         v.shutdown();
     }
 
+    static void checkLiveWeightMotion() {
+        using namespace mimir::viz;
+        Visualizer v(json{{"visualization",{{"enabled",true}}}});
+        v.latent_space_yaw_=.375f;v.latent_space_pitch_=-.125f;v.latent_space_zoom_=1.5f;
+        v.latent_space_pan_={.25f,-.125f};
+        auto initial = std::make_shared<LatentSpaceProjection>();
+        initial->generation = 4; initial->live_weight_epoch = 2; initial->live_weight_mode = true;
+        initial->live_weight_baseline_available = true;
+        initial->model_name = "motion_fixture"; initial->architecture = "linear";
+        for (size_t i = 0; i < 2; ++i) {
+            LatentSpacePoint point; point.label = "unit " + std::to_string(i);
+            point.position = {{float(i), float(i) * .25f, 0.f}};
+            point.layer = int(i); point.neuron_node_index = i; point.neuron_unit_index = i;
+            initial->points.push_back(point);
+        }
+        LiveWeightCoefficient coefficient; coefficient.key = "linear:0";
+        coefficient.value = -.2f; coefficient.has_delta = true; coefficient.delta = -.01;
+        coefficient.mapped = true; initial->live_weight_coefficients.push_back(coefficient);
+        initial->live_weight_links.push_back({0,1,0});
+        v.updateLiveWeightDisplay(initial, true, 1.);
+        const auto before = v.latent_space_live_weight_positions_;
+        auto changed = std::make_shared<LatentSpaceProjection>(*initial);
+        changed->optimizer_step = 10; changed->live_weight_coefficients[0].value = 2.f;
+        changed->live_weight_coefficients[0].delta = 2.2;
+        v.updateLiveWeightDisplay(changed, true, 2.);
+        const auto target = v.latent_space_live_weight_targets_;
+        TASSERT_TRUE(target != before && v.latent_space_live_weight_positions_ == before);
+        v.updateLiveWeightDisplay(changed, true, 2.125);
+        const auto halfway = v.latent_space_live_weight_positions_;
+        TASSERT_TRUE(halfway != before && halfway != target);
+        for (size_t i = 0; i < target.size(); ++i) for (size_t axis = 0; axis < 3; ++axis)
+            TASSERT_NEAR(halfway[i][axis], (before[i][axis] + target[i][axis]) * .5f, 1e-6f);
+        // Pausing freezes the actual intermediate shape; elapsed wall time is
+        // not integrated when realtime is enabled again.
+        v.updateLiveWeightDisplay(changed, false, 20.);
+        v.updateLiveWeightDisplay(changed, false, 30.);
+        TASSERT_TRUE(v.latent_space_live_weight_positions_ == halfway);
+        v.updateLiveWeightDisplay(changed, true, 40.);
+        TASSERT_TRUE(v.latent_space_live_weight_positions_ == halfway);
+        v.updateLiveWeightDisplay(changed, true, 40.125);
+        TASSERT_TRUE(v.latent_space_live_weight_positions_ == target);
+        v.updateLiveWeightDisplay(changed, true, 400.);
+        TASSERT_TRUE(v.latent_space_live_weight_positions_ == target);
+        auto same_values = std::make_shared<LatentSpaceProjection>(*changed);
+        same_values->revision = 50;
+        v.updateLiveWeightDisplay(same_values, true, 401.);
+        TASSERT_TRUE(v.latent_space_live_weight_positions_ == target);
+        // Point sampling/order may change; matched identities retain their
+        // own positions rather than morphing into another unit's coordinates.
+        auto reordered = std::make_shared<LatentSpaceProjection>(*changed);
+        std::reverse(reordered->points.begin(), reordered->points.end());
+        reordered->live_weight_links[0].source = 1; reordered->live_weight_links[0].target = 0;
+        v.updateLiveWeightDisplay(reordered, true, 402.);
+        TASSERT_TRUE(v.latent_space_live_weight_positions_[0] == target[1] &&
+                     v.latent_space_live_weight_positions_[1] == target[0]);
+        auto schema_changed = std::make_shared<LatentSpaceProjection>(*initial);
+        schema_changed->optimizer_step = 11; schema_changed->live_weight_baseline_available = false;
+        v.updateLiveWeightDisplay(schema_changed, true, 402.25);
+        TASSERT_TRUE(v.latent_space_live_weight_positions_ == v.latent_space_live_weight_targets_);
+        auto rewound = std::make_shared<LatentSpaceProjection>(*changed);
+        rewound->optimizer_step = 1;
+        v.updateLiveWeightDisplay(rewound, true, 402.5);
+        TASSERT_TRUE(v.latent_space_live_weight_positions_ == target);
+        auto replacement = std::make_shared<LatentSpaceProjection>(*initial);
+        replacement->generation = 5;
+        v.updateLiveWeightDisplay(replacement, true, 403.);
+        TASSERT_TRUE(v.latent_space_live_weight_positions_ == before);
+        TASSERT_TRUE((initial->points[0].position == std::array<float,3>{{0.f,0.f,0.f}}));
+        TASSERT_TRUE(v.latent_space_yaw_==.375f && v.latent_space_pitch_==-.125f && v.latent_space_zoom_==1.5f &&
+                     v.latent_space_pan_.x==.25f && v.latent_space_pan_.y==-.125f);
+    }
     static void runExport3D() {
         using namespace mimir::viz;
+        checkLiveWeightMotion();
         Visualizer v(json{{"visualization",{{"enabled",true},{"window_width",1400},{"window_height",1000}}}});
         v.setLossLogEnabled(false);
         auto window=std::make_unique<EventWindow>();auto* events=window.get();events->setSize({1400,1000});
@@ -232,7 +530,7 @@ struct VisualizerEventTestAccess {
         auto key=[&](vizgfx::Keyboard::Key code) {
             events->events.emplace_back(vizgfx::Event::KeyPressed{code});v.processEvents();
         };
-        auto publish=[&](size_t step,const std::string& label,bool ready=true) {
+        auto publish=[&](size_t step,const std::string& label,bool ready=true,float live_value=-.25f) {
             LatentSpaceProjection projection;
             projection.generation=control->generation.load();
             projection.correlation_mode=control->correlations_enabled.load();
@@ -248,6 +546,8 @@ struct VisualizerEventTestAccess {
                 LatentSpacePoint point;point.position=positions[index];point.label=label+std::to_string(index);
                 point.group=LatentVectorGroup::LayerActivation;point.layer=int(index);point.original_dimension=31;
                 point.sampled_dimension=31;point.vector_norm=1.f;point.neuron_kind="canal";
+                point.token.id=int(index);point.token.term="mot"+std::to_string(index);
+                point.token.energy_defined=true;point.token.energy_entropy_bits=1.f;
                 point.neuron_layer_units=64;point.neuron_unit_index=index;projection.points.push_back(point);
             }
             if(projection.correlation_mode) {
@@ -279,7 +579,8 @@ struct VisualizerEventTestAccess {
                     projection.live_weight_previous_step=step-1;projection.live_weight_baseline_available=true;
                     projection.live_weight_total_parameters=4000;projection.live_weight_sampled=true;
                     LiveWeightCoefficient coefficient;coefficient.key="conv4d:9";coefficient.label="conv4d/weight[9]";
-                    coefficient.parameter_index=9;coefficient.value=-.25f;coefficient.delta=-1.234567890123e-40;
+                    coefficient.parameter_index=9;coefficient.value=live_value;
+                    coefficient.delta=live_value==-.25f ? -1.234567890123e-40 : double(live_value)+.25;
                     coefficient.has_delta=true;coefficient.mapped=true;
                     projection.live_weight_coefficients.push_back(coefficient);
                     projection.live_weight_links={{1,2,0}};
@@ -309,6 +610,26 @@ struct VisualizerEventTestAccess {
         v.latent_space_correlation_threshold_=.8125f;draw();
         const auto panel=v.latent_space_displayed_bounds_;
         const auto canvas=v.last_latent_space_canvas_rect_;
+        const vizgfx::Vector2i camera_start{int(canvas.position.x+canvas.size.x*.5f),int(canvas.position.y+canvas.size.y*.5f)};
+        events->events.emplace_back(vizgfx::Event::MouseButtonPressed{vizgfx::Mouse::Button::Right,camera_start});
+        events->events.emplace_back(vizgfx::Event::MouseMoved{{camera_start.x+40,camera_start.y+20}});
+        events->events.emplace_back(vizgfx::Event::MouseButtonReleased{vizgfx::Mouse::Button::Right,{camera_start.x+40,camera_start.y+20}});
+        v.processEvents();TASSERT_TRUE(v.latent_space_pan_.x>0.f && v.latent_space_pan_.y>0.f && !v.dragging_latent_space_);
+        key(vizgfx::Keyboard::Key::R);TASSERT_TRUE(v.latent_space_pan_.x==0.f && v.latent_space_pan_.y==0.f);
+        key(vizgfx::Keyboard::Key::T);TASSERT_TRUE(v.latent_space_term_editing_);
+        for(char32_t c:U"tmot1")if(c)events->events.emplace_back(vizgfx::Event::TextEntered{c});
+        v.processEvents();TASSERT_TRUE(v.latent_space_term_query_=="mot1");
+        key(vizgfx::Keyboard::Key::Enter);draw();
+        TASSERT_TRUE(v.latent_space_selected_label_=="displayed point 1");
+        key(vizgfx::Keyboard::Key::F);draw();
+        bool centered=false;
+        for(const auto& hit:v.last_latent_space_point_hits_)if(hit.second==1) {
+            centered=std::abs(hit.first.position.x+hit.first.size.x*.5f-(canvas.position.x+canvas.size.x*.5f))<1.f &&
+                std::abs(hit.first.position.y+hit.first.size.y*.5f-(canvas.position.y+canvas.size.y*.5f))<1.f;
+        }
+        TASSERT_TRUE(centered);
+        v.latent_space_term_query_.clear();v.latent_space_selected_label_.clear();
+        v.latent_space_pan_={};v.latent_space_yaw_=.375f;v.latent_space_pitch_=-.125f;v.latent_space_zoom_=1.625f;draw();
         const auto displayedImage=events->captureImage();
         std::vector<vizgfx::Vector2u> markerPixels;
         for(const auto& hit:v.last_latent_space_point_hits_)
@@ -414,19 +735,69 @@ struct VisualizerEventTestAccess {
         click(v.last_latent_space_brain_rect_);TASSERT_TRUE(v.latent_space_organic_);
 
         key(vizgfx::Keyboard::Key::H);TASSERT_TRUE(v.latent_space_heatspots_);draw();
-        TASSERT_TRUE(v.last_latent_space_heatspots_rect_ && v.latent_space_heatspot_texture_.getSize().x==64);
+        TASSERT_TRUE(v.last_latent_space_heatspots_rect_ && v.latent_space_heatspot_texture_.getSize().x==mimir::viz::HeatspotMap::width);
         const auto cachedHeatmap=v.latent_space_heatspot_cached_projection_;draw();
         TASSERT_TRUE(v.latent_space_heatspot_cached_projection_==cachedHeatmap);
         key(vizgfx::Keyboard::Key::X);checkNewPath();document=readDocument();
         TASSERT_TRUE(document.at("view").at("heatspots")==true);
         click(v.last_latent_space_heatspots_rect_);TASSERT_TRUE(!v.latent_space_heatspots_);
 
+        // Synapses expose exact sampled coefficients on verified links. The
+        // displayed toggle and coordinates are frozen with the native export.
+        key(vizgfx::Keyboard::Key::S);
+        TASSERT_TRUE(v.latent_space_synapses_ && control->live_weights_enabled.load() && control->realtime_enabled.load());
+        draw();TASSERT_TRUE(v.last_latent_space_synapses_rect_ && !v.last_latent_space_synapse_hits_.empty());
+        const auto synapseImage=events->captureImage();
+        const auto synapsePanel=v.latent_space_displayed_bounds_;
+        const auto synapseHit=v.last_latent_space_synapse_hits_.front().first;
+        const vizgfx::Vector2u synapsePixel{unsigned(synapseHit.position.x+synapseHit.size.x*.5f),
+            unsigned(synapseHit.position.y+synapseHit.size.y*.5f)};
+        key(vizgfx::Keyboard::Key::S);TASSERT_TRUE(!v.latent_space_synapses_);
+        key(vizgfx::Keyboard::Key::X);checkNewPath();document=readDocument();
+        TASSERT_TRUE(document.at("view").at("synapses")==true);
+        TASSERT_TRUE(png.loadFromFile(fs::path(v.last_latent_space_export_path_).parent_path()/"vue.png"));
+        TASSERT_TRUE(png.getPixel({synapsePixel.x-unsigned(synapsePanel.position.x),
+            synapsePixel.y-unsigned(synapsePanel.position.y)})==synapseImage.getPixel(synapsePixel));
+        draw();TASSERT_TRUE(v.last_latent_space_synapse_hits_.empty());
+        click(v.last_latent_space_synapses_rect_);TASSERT_TRUE(v.latent_space_synapses_);draw();
+        click(v.last_latent_space_synapses_rect_);TASSERT_TRUE(!v.latent_space_synapses_);draw();
+
+        // A changed coefficient reshapes the real native view, including when
+        // the organic style is disabled. Export freezes the visible halfway
+        // geometry rather than snapping to its next measured target.
+        v.latent_space_organic_=false;draw();
+        const auto oldPositions=v.latent_space_displayed_positions_;
+        const auto oldHits=v.last_latent_space_point_hits_;
+        publish(23,"fresh live weight ",true,1.25f);draw();
+        TASSERT_TRUE(v.latent_space_live_weight_targets_!=oldPositions);
+        v.latent_space_live_weight_elapsed_=.125;
+        v.latent_space_live_weight_last_time_=std::chrono::duration<double>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        draw();
+        const auto movingPositions=v.latent_space_displayed_positions_;
+        TASSERT_TRUE(movingPositions!=oldPositions && movingPositions!=v.latent_space_live_weight_targets_);
+        bool movedOnScreen=false;
+        for(const auto& current:v.last_latent_space_point_hits_)for(const auto& old:oldHits)
+            if(current.second==old.second && current.first.position!=old.first.position)movedOnScreen=true;
+        TASSERT_TRUE(movedOnScreen);
+        const auto motionImage=events->captureImage();
+        const auto motionPanel=v.latent_space_displayed_bounds_;
+        const auto motionHit=v.last_latent_space_point_hits_.back().first;
+        const auto motionPixel=vizgfx::Vector2u{unsigned(motionHit.position.x+motionHit.size.x*.5f),
+            unsigned(motionHit.position.y+motionHit.size.y*.5f)};
+        key(vizgfx::Keyboard::Key::X);checkNewPath();document=readDocument();
+        for(size_t i=0;i<movingPositions.size();++i)for(size_t axis=0;axis<3;++axis)
+            TASSERT_TRUE(document.at("points").at(i).at("display_position").at(axis).get<float>()==movingPositions[i][axis]);
+        TASSERT_TRUE(png.loadFromFile(fs::path(v.last_latent_space_export_path_).parent_path()/"vue.png"));
+        TASSERT_TRUE(png.getPixel({motionPixel.x-unsigned(motionPanel.position.x),
+            motionPixel.y-unsigned(motionPanel.position.y)})==motionImage.getPixel(motionPixel));
+
         // The export action participates in the same wrapped controls layout.
         for(int width:{420,740,1400}) {
             v.window_width=width;events->setSize({unsigned(width),1000});draw();
             const std::optional<vizgfx::FloatRect>* controls[]={&v.last_latent_space_export_rect_, &v.last_latent_space_organic_rect_,
                 &v.last_latent_space_realtime_rect_,&v.last_latent_space_correlations_rect_,
-                &v.last_latent_space_neurons_rect_,&v.last_latent_space_live_weights_rect_,
+                &v.last_latent_space_neurons_rect_,&v.last_latent_space_live_weights_rect_,&v.last_latent_space_synapses_rect_,
                 &v.last_latent_space_correlation_all_rect_,
                 &v.last_latent_space_correlation_minus_rect_,&v.last_latent_space_correlation_plus_rect_,
                 &v.last_latent_space_correlation_clear_rect_};
@@ -843,8 +1214,9 @@ struct VisualizerEventTestAccess {
         TASSERT_TRUE(!control->neurons_enabled.load() && !control->correlations_enabled.load() && control->requested.load());
         TASSERT_TRUE(!v.dragging_latent_space_);
 
-        // Live learned weights have their own mode and a stable topology.
-        // Color/width show exact values; a halo requires a measured change.
+        // Live learned weights retain graph topology while their measured
+        // geometry changes. Color/width show exact values; a halo requires a
+        // measured change at the link's current displayed position.
         TASSERT_TRUE(v.last_latent_space_live_weights_rect_ && !control->live_weights_enabled.load());
         const float live_yaw=v.latent_space_yaw_,live_pitch=v.latent_space_pitch_;
         click(v.last_latent_space_live_weights_rect_);
@@ -934,16 +1306,16 @@ struct VisualizerEventTestAccess {
             second_live->optimizer_step==41 && second_live->live_weight_coefficients[0].has_delta);
         for(size_t index=0;index<first_live->points.size();++index)
             TASSERT_TRUE(first_live->points[index].position==second_live->points[index].position);
-        auto yellow_pixels=[&](const auto& image) {
-            const auto center=midpoint(positive_link);size_t count=0;
+        auto yellow_pixels=[&](const auto& image,const auto& link) {
+            const auto center=midpoint(link);size_t count=0;
             for(int dy=-5;dy<=5;++dy)for(int dx=-5;dx<=5;++dx) {
                 const auto pixel=image.getPixel({unsigned(int(center.x)+dx),unsigned(int(center.y)+dy)});
                 if(pixel.r>100 && pixel.g>100 && pixel.b<pixel.r && pixel.b<pixel.g)++count;
             }
             return count;
         };
-        TASSERT_TRUE(yellow_pixels(events->captureImage())>yellow_pixels(before_live_image));
         const auto exact_edge=v.last_latent_space_live_weight_edge_hits_.front();
+        TASSERT_TRUE(yellow_pixels(events->captureImage(),exact_edge)>yellow_pixels(before_live_image,positive_link));
         events->events.emplace_back(vizgfx::Event::MouseMoved{{int((exact_edge.source.x+exact_edge.target.x)*.5f),
             int((exact_edge.source.y+exact_edge.target.y)*.5f)}});v.processEvents();
         draw();v.renderLatentSpaceOverlay();events->display();
@@ -1277,8 +1649,10 @@ struct VisualizerEventTestAccess {
             v.processEvents();
         };
         auto debug_control = std::atomic_load(&v.runtime_config_);
+        debug_control->setDebugJsonDirectory("/tmp/model-checkpoint-output");
         key(vizgfx::Keyboard::Key::D);
         TASSERT_TRUE(v.debug_json_dialog_.visible);
+        TASSERT_TRUE(v.debug_json_dialog_.directory=="/tmp/model-checkpoint-output");
         TASSERT_TRUE(!debug_control->consumeDebugJson());
         v.debug_json_dialog_.directory = "/tmp/mimir-debugjson-dialog-test";
         v.debug_json_dialog_.filename = "chosen.json";
@@ -1360,7 +1734,20 @@ struct VisualizerEventTestAccess {
         v.skip_control_->available=true;const bool skips=v.skip_control_->enabled;click(v.last_skip_button_rect_);TASSERT_TRUE(v.skip_control_->enabled!=skips);
         click(v.last_live_overrides_box_);TASSERT_TRUE(v.liveTrainParamsSnapshot().overrides_enabled);
         const bool kl=v.live_ui_kl_enabled_;click(v.last_live_kl_enable_box_);TASSERT_TRUE(v.liveTrainParamsSnapshot().kl_enabled!=kl);
-        const int recon=v.live_ui_recon_loss_index_;click(v.last_live_recon_loss_box_);TASSERT_TRUE(v.live_ui_recon_loss_index_==(recon+1)%6);
+        const int recon=v.live_ui_recon_loss_index_;click(v.last_live_recon_loss_box_);TASSERT_TRUE(v.live_ui_recon_loss_index_==(recon+1)%7);
+        const auto previous_runtime_config=std::atomic_load(&v.runtime_config_);
+        auto ce_config=std::make_shared<LiveModelConfig>();
+        ce_config->publish({{"recon_loss","ce",LiveModelConfig::Owner::Model,0,0,{"ce"},"token logits",std::nullopt}});
+        v.setRuntimeConfiguration(ce_config);
+        auto ce_params=v.liveTrainParamsSnapshot();ce_params.recon_loss="cross_entropy";
+        v.applyLiveTrainParams(ce_params);redraw();
+        TASSERT_TRUE(v.liveTrainParamsSnapshot().recon_loss=="ce");
+        const auto ce_version=v.liveTrainParamsVersion();
+        click(v.last_live_recon_loss_box_);
+        TASSERT_TRUE(v.liveTrainParamsSnapshot().recon_loss=="ce" && v.liveTrainParamsVersion()==ce_version);
+        click(v.last_live_kl_enable_box_);
+        TASSERT_TRUE(v.liveTrainParamsSnapshot().recon_loss=="ce");
+        v.setRuntimeConfiguration(previous_runtime_config);
         const std::optional<vizgfx::FloatRect>* inputs[]={&v.last_live_lr_value_box_,&v.last_live_lrwu_value_box_,&v.last_live_klb_value_box_,&v.last_live_klwu_value_box_};
         for(auto input:inputs) {click(*input);TASSERT_TRUE(v.live_input_target_!=Visualizer::LiveInputTarget::None);key(vizgfx::Keyboard::Key::Escape);}
         const std::optional<vizgfx::FloatRect>* tracks[]={&v.last_live_lr_track_,&v.last_live_lrwu_track_,&v.last_live_klb_track_,&v.last_live_klwu_track_};
@@ -1650,6 +2037,16 @@ struct VisualizerEventTestAccess {
         v.setLayerBlockImages({comparison_output});
         TASSERT_TRUE(v.output_image_.pixels == reconstructed_z.pixels);
         TASSERT_TRUE(v.output_thumb_label_ == reconstructed_z.label);
+        // Scalar, vector and matrix outputs use the same tensor preview route.
+        for (const auto dimensions : {std::pair<int,int>{1,1}, {7,1}, {3,4}}) {
+            Visualizer::BlockFrame tensor_output;
+            tensor_output.w=dimensions.first;tensor_output.h=dimensions.second;tensor_output.channels=1;
+            tensor_output.pixels.assign(size_t(tensor_output.w*tensor_output.h),73);
+            tensor_output.label="generic/blocks/generic/output/Linear/vec";
+            v.setLayerBlockImages({tensor_output});
+            TASSERT_TRUE(v.output_image_.pixels==tensor_output.pixels);
+            TASSERT_TRUE(v.output_image_.w==tensor_output.w && v.output_image_.h==tensor_output.h);
+        }
         // Validation pairs outlive graph/training updates and the ordinary image cap.
         v.clearImages();
         v.image_grid_cols=1;v.image_grid_rows=1;
@@ -1763,11 +2160,11 @@ struct VisualizerEventTestAccess {
         vizgfx::Image graph_image;
         TASSERT_TRUE(graph_image.loadFromFile(v.last_model_graph_path_));
         TASSERT_TRUE(graph_image.getSize().x>=graph_layout.width()+32.f);
-        TASSERT_TRUE(graph_image.getSize().y>=graph_layout.height()+112.f);
-        TASSERT_TRUE(graph_image.getSize().x>events->getSize().x);
+        TASSERT_TRUE(graph_image.getSize().y>=graph_layout.height()+70.f);
+        TASSERT_TRUE(graph_layout.card_width==320.f); // long paths wrap instead of widening the export
         const auto fusion_block=graph_layout.fusion_blocks.front();
         const auto fusion_pixel=graph_image.getPixel({unsigned(fusion_block.x+4.f),
-            unsigned(fusion_block.y+104.f)});
+            unsigned(fusion_block.y+float(graph_image.getSize().y)-std::ceil(graph_layout.height()+12.f)+4.f)});
         TASSERT_TRUE(fusion_pixel.r!=16 || fusion_pixel.g!=23 || fusion_pixel.b!=32);
         json large_graph=*graph_config->modelGraph();
         large_graph["nodes"]=json::array();
@@ -1786,14 +2183,44 @@ struct VisualizerEventTestAccess {
         TASSERT_TRUE(large_layout.width()+32.f>16384.f);
         TASSERT_TRUE(v.saveModelGraphPng());
         TASSERT_TRUE(graph_image.loadFromFile(v.last_model_graph_path_));
-        TASSERT_TRUE(graph_image.getSize().x>=large_layout.width()+32.f);
-        TASSERT_TRUE(graph_image.getSize().x>16384);
+        TASSERT_TRUE(graph_image.getSize().x<large_layout.width());
+        TASSERT_TRUE(graph_image.getSize().x<=4*unsigned(large_layout.left+4*(large_layout.card_width+large_layout.column_gap)+32.f));
+        TASSERT_TRUE(graph_image.getSize().y>large_layout.height());
         if(const char* capture=std::getenv("MIMIR_GRAPH_TEST_CAPTURE")) {
             events->display();TASSERT_TRUE(events->captureImage().saveToFile(capture));
+            TASSERT_TRUE(graph_image.saveToFile(std::string(capture)+".export.png"));
         }
         key(vizgfx::Keyboard::Key::Right);
         TASSERT_TRUE(v.model_graph_x_>0.f);
+        // Zoom preserves the world point under the cursor.
+        const float anchor_x=v.model_graph_x_+180.f/v.model_graph_zoom_;
+        const float anchor_y=v.model_graph_y_+66.f/v.model_graph_zoom_;
+        events->events.emplace_back(vizgfx::Event::MouseWheelScrolled{vizgfx::Mouse::Wheel::Vertical,2.f,{200,200}});
+        v.processEvents();TASSERT_TRUE(v.model_graph_zoom_>1.f);
+        TASSERT_NEAR(v.model_graph_x_+180.f/v.model_graph_zoom_,anchor_x,.001f);
+        TASSERT_NEAR(v.model_graph_y_+66.f/v.model_graph_zoom_,anchor_y,.001f);
+        v.renderModelGraphOverlay();
+        TASSERT_TRUE(!v.model_graph_hits_.empty());
+        const auto graph_hit=v.model_graph_hits_.back();
+        events->events.emplace_back(vizgfx::Event::MouseButtonPressed{vizgfx::Mouse::Button::Left,
+            {int(graph_hit.first.position.x+graph_hit.first.size.x*.5f),int(graph_hit.first.position.y+graph_hit.first.size.y*.5f)}});
+        v.processEvents();TASSERT_TRUE(v.model_graph_selected_==graph_hit.second);
+        const float pan_x=v.model_graph_x_,pan_y=v.model_graph_y_;
+        const auto drag_start=v.model_graph_last_mouse_;
+        events->events.emplace_back(vizgfx::Event::MouseMoved{{int(drag_start.x)-30,int(drag_start.y)-40}});
+        v.processEvents();
+        TASSERT_NEAR(v.model_graph_x_,pan_x+30.f/v.model_graph_zoom_,.001f);
+        TASSERT_NEAR(v.model_graph_y_,pan_y+40.f/v.model_graph_zoom_,.001f);
+        v.renderModelGraphOverlay(); // rendering must not snap the camera back to a node
+        const float released_x=v.model_graph_x_;
+        events->events.emplace_back(vizgfx::Event::MouseButtonReleased{vizgfx::Mouse::Button::Left,{100,100}});
+        events->events.emplace_back(vizgfx::Event::MouseMoved{{20,20}});
+        v.processEvents();TASSERT_TRUE(!v.model_graph_dragging_ && v.model_graph_x_==released_x);
+        const float zoom=v.model_graph_zoom_;
+        events->events.emplace_back(vizgfx::Event::MouseWheelScrolled{vizgfx::Mouse::Wheel::Vertical,1.f,{10,10}});
+        v.processEvents();TASSERT_TRUE(v.model_graph_zoom_==zoom);
         key(vizgfx::Keyboard::Key::R);TASSERT_TRUE(v.model_graph_x_==0.f && v.model_graph_y_==0.f);
+        TASSERT_TRUE(v.model_graph_zoom_==1.f && !v.model_graph_dragging_);
         key(vizgfx::Keyboard::Key::Escape);
         TASSERT_TRUE(!v.show_model_graph_ && !graph_config->modelGraphRequested());
         key(vizgfx::Keyboard::Key::E);TASSERT_TRUE(v.snapshot_dialog_visible_);
@@ -1805,6 +2232,40 @@ struct VisualizerEventTestAccess {
         vizgfx::Image snapshot;
         TASSERT_TRUE(snapshot.loadFromFile(v.last_snapshot_path_));
         TASSERT_TRUE(snapshot.getSize().x==events->getSize().x && snapshot.getSize().y==events->getSize().y);
+        // The fifth option remains reachable by keyboard after adding graph export.
+        v.snapshot_dialog_visible_=true;v.snapshot_dialog_selected_=4;
+        key(vizgfx::Keyboard::Key::Space);TASSERT_TRUE(v.snapshot_graph_tips_);
+        key(vizgfx::Keyboard::Key::Down);TASSERT_TRUE(v.snapshot_dialog_selected_==5);
+        key(vizgfx::Keyboard::Key::Escape);
+        Visualizer::BlockFrame tip;tip.w=2;tip.h=2;tip.channels=1;tip.pixels={0,64,128,255};
+        tip.label="model/first/Linear/vec";
+        tip.tensor_info=mimir::viz::encodeTipSections({{"Tenseur", "shape=2 x 2\nmin=0 max=255"}});
+        auto second_tip=tip;second_tip.label="model/second/ReLU/vec";
+        auto activation_tip=tip;activation_tip.label="model/first/Linear/activation";
+        v.hide_activation_blocks=false;
+        v.setLayerBlockImages({tip,activation_tip,second_tip});
+        graph_config->publishModelGraph(json{{"nodes",json::array({
+            {{"name","first"},{"type","Linear"}},{{"name","hidden"},{"type","Identity"}},
+            {{"name","second"},{"type","ReLU"}}})},
+            {"edges",json::array({{{"from",0},{"to",1}},{{"from",1},{"to",2}}})}});
+        v.snapshot_include_window_=false;v.snapshot_include_layer_tips_=true;
+        TASSERT_TRUE(v.saveSnapshotPng());
+        TASSERT_TRUE(snapshot.loadFromFile(v.last_snapshot_path_));
+        const auto short_height=snapshot.getSize().y;
+        TASSERT_TRUE(snapshot.getPixel({92,170})==vizgfx::Color(32,44,58));
+        TASSERT_TRUE(snapshot.getSize().x>=1800 && snapshot.getSize().y<1000);
+        // Independent layers occupy adjacent panels instead of wasting the sheet width.
+        TASSERT_TRUE(snapshot.getPixel({1140,170})==vizgfx::Color(32,44,58));
+        if(const char* capture=std::getenv("MIMIR_GRAPH_TEST_CAPTURE"))
+            TASSERT_TRUE(snapshot.saveToFile(std::string(capture)+".tips.png"));
+        // All information survives, including content beyond one render tile.
+        tip.tensor_info=std::string(5000,'X');
+        v.setLayerBlockImages({tip,activation_tip,second_tip});
+        TASSERT_TRUE(v.saveSnapshotPng());
+        TASSERT_TRUE(snapshot.loadFromFile(v.last_snapshot_path_));
+        TASSERT_TRUE(snapshot.getSize().y>2048 && snapshot.getSize().y>short_height);
+        v.snapshot_graph_tips_=false;
+        TASSERT_TRUE(v.saveSnapshotPng());
         v.shutdown();
     }
 };
@@ -1820,10 +2281,14 @@ int main(int argc, char** argv) {
     const auto previous=fs::current_path();fs::create_directories(dir);fs::current_path(dir);
     struct Cleanup {fs::path previous,dir;~Cleanup(){fs::current_path(previous);fs::remove_all(dir);}} cleanup{previous,dir};
     try {
-        if (argc>1 && std::string(argv[1])=="--kl-only") VisualizerEventTestAccess::runKlControls();
+        if (argc>1 && std::string(argv[1])=="--generated-text-only") VisualizerEventTestAccess::runGeneratedText();
+        else if (argc>1 && std::string(argv[1])=="--architectures-only") VisualizerEventTestAccess::runArchitectureRegistry();
+        else if (argc>1 && std::string(argv[1])=="--metrics-text-only") VisualizerEventTestAccess::runMetricsText();
+        else if (argc>1 && std::string(argv[1])=="--kl-only") VisualizerEventTestAccess::runKlControls();
         else if (argc>1 && std::string(argv[1])=="--scroll-padding-only") VisualizerEventTestAccess::runScrollPadding();
         else if (argc>1 && std::string(argv[1])=="--projection-only") VisualizerEventTestAccess::runGenericProjection();
         else if (argc>1 && std::string(argv[1])=="--export-3d-only") VisualizerEventTestAccess::runExport3D();
+        else if (argc>1 && std::string(argv[1])=="--layer-spatial-tips-only") VisualizerEventTestAccess::runLayerSpatialTips();
         else if (argc>1 && std::string(argv[1])=="--panel-manager-only") VisualizerEventTestAccess::runPanelManager();
         else VisualizerEventTestAccess::run();
     }

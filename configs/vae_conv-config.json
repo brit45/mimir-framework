@@ -77,7 +77,7 @@
       "lua": {
         "scripts": [
           {
-            "script": "scripts/inferences/infer_vae_conv.lua",
+            "script": "scripts/inferences/infer_vae_conv_generate.lua",
             "args": [
               "--num-samples",
               "16",

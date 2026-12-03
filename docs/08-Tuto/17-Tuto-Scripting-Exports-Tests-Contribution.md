@@ -12,10 +12,12 @@ externe. La dernière partie montre comment préparer une contribution du moteur
 
 ## 1. Respecter la frontière architecture / orchestration
 
-Le graphe DL se définit en C/C++ dans une classe dérivée de `Model`, puis
-s'enregistre dans le registre. Les scripts choisissent cette architecture,
-appliquent ses paramètres et pilotent ses méthodes. Ils ne réécrivent pas sa
-topologie avec des appels de création de couches.
+Une architecture du registre se définit en C/C++ dans une classe dérivée de
+`Model`. Les scripts choisissent cette architecture, appliquent ses paramètres
+et pilotent ses méthodes. JavaScript propose aussi une composition objet avec
+`nn.Module` et `nn.Sequential` ; `build()` transmet alors un graphe validé au
+moteur natif. Le [tutoriel JS et MPK](18-Tuto-Architecture-JavaScript.md) montre
+ce parcours jusqu’au rechargement des poids.
 Le [contrat d'architecture](../07-Devs/08-Architecture-Contract.md) formalise
 cette frontière pour tous les tutoriels.
 
@@ -120,10 +122,11 @@ options `load_optimizer`, `strict_mode`, `load_layer_metadata` et les dtypes.
 
 ## 5. Changer de bridge sans supposer la parité
 
-Lua est la référence complète. Le bridge JavaScript expose des callbacks
-natifs par Node.js, avec ses contraintes de transport et de plateforme.
-Les bridges Rust et C# restent incomplets ; vérifier chaque API nécessaire
-avant de déplacer un workflow. Les noms globaux attendus viennent de
+Lua est la référence du registre natif. JavaScript, Rust et C# exposent ses
+callbacks synchrones, avec les contraintes de leur transport et de leur
+environnement. La composition `nn` est une API propre au bridge JS ;
+`Model.create_from_graph` et `Serialization.export_mpk` sont des points
+d’entrée natifs communs. Les noms globaux attendus viennent de
 `ScriptingContext`, pas d'une convention inventée par le script.
 
 Le [contrat entre langages](../07-Devs/05-Scripting-System-Contract.md) et

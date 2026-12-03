@@ -1,0 +1,6 @@
+# Official hosted label: https://github.com/actions/runner-images/issues/14748
+# actionlint v1.7.12 does not yet list it. This extension only affects linting;
+# the workflows still select GitHub-hosted runners via runs-on: ubuntu-26.04.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04

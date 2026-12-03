@@ -60,6 +60,21 @@ static void check(int h,int width,int in,int out,int kernel,int stride,int pad,i
     RuntimeScratch::Pool::local().clear();
     require(guard.getCurrentBytes()==0);
 }
+static void check_vae_scope(int kernel) {
+    namespace Policy=Mimir::Planning::ExecutionPolicy;
+    const int side=128,channels=16,pad=kernel/2;
+    std::vector<float> x(size_t(channels)*side*side),weights(size_t(channels)*channels*kernel*kernel),a,b;
+    for(size_t i=0;i<x.size();++i)x[i]=float(int(i%31)-15)/37;
+    for(size_t i=0;i<weights.size();++i)weights[i]=float(int(i%23)-11)/43;
+    CpuConvolution::forward(x,a,weights.data(),nullptr,side,side,channels,channels,kernel,1,pad,1);
+    {
+        Policy::VaeCpuMatmulScope scope(true);
+        CpuConvolution::forward(x,b,weights.data(),nullptr,side,side,channels,channels,kernel,1,pad,1);
+    }
+    require(a==b);
+    require(!Policy::vaeCpuOptimizations());
+    RuntimeScratch::Pool::local().clear();
+}
 int main() {
     {
         std::vector<float> output(2*31,7.0f);
@@ -93,5 +108,8 @@ int main() {
         require(guard.getPeakBytes()<=(6u<<20));
         guard.setLimit(previous_limit);
     }
+    RuntimeLayerOps::setHardwareAcceleration(true);
+    check_vae_scope(1);
+    check_vae_scope(3);
     std::cout<<"CONVOLUTION_SCRATCH_OK\n";
 }

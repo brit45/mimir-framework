@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Train a tiny native T5 encoder, then condition and resume native Lumen."""
 import json
+import hashlib
 import os
 from pathlib import Path
 import struct
@@ -80,8 +81,20 @@ assert(Mimir.Serialization.save(out.."/image_vae", "raw_folder",
     assert any(layer["name"] == "lumen/t5/t5/encoder/final_norm" for layer in architecture["layers"])
     assert json.loads((saved / "tokenizer/tokenizer.json").read_text()) == json.loads(
         (root / "t5/final/tokenizer/tokenizer.json").read_text())
-    run(ROOT / "scripts/training/train_lumen_diffusion.lua", *common,
-        "--resume", saved, "--out", root / "resumed")
+    def indexed_file(path):
+        raw = path.read_bytes()
+        return {"path": path.name, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+    indexed_image = indexed_file(data / "scene.png")
+    (data / "scene.json").write_text(json.dumps({"image": "scene.png", "captions": {"primary": sentence}, "entities": []}))
+    indexed_image["annotation"] = {**indexed_file(data / "scene.json"), "format": "mimir_annotation"}
+    (data / "dataset.index.json").write_text(json.dumps({"schema": "mimir.dataset_index", "version": 1,
+        "default_profile": "chosen", "profiles": {"chosen": {"format": "annotated_images_v1",
+        "splits": {"train": [indexed_image], "validation": [], "test": []}}}}))
+    indexed_common = list(common)
+    dataset_arg = indexed_common.index("--dataset")
+    indexed_common[dataset_arg:dataset_arg+2] = ["--dataset-index", data / "dataset.index.json"]
+    run(ROOT / "scripts/training/train_lumen_diffusion.lua", *indexed_common,
+        "--dataset-profile", "chosen", "--resume", saved, "--out", root / "resumed")
     imported_weights = list((saved / "tensors/lumen/t5").rglob("*_weights.bin"))
     assert imported_weights, "No imported encoder weights were saved"
     for tensor in imported_weights:
@@ -89,7 +102,7 @@ assert(Mimir.Serialization.save(out.."/image_vae", "raw_folder",
         source = root / "t5/final/tensors" / source_relative
         assert tensor.read_bytes() == source.read_bytes(), source_relative
         assert tensor.read_bytes() == (root / "resumed/final" / tensor.relative_to(saved)).read_bytes()
-    run(ROOT / "scripts/inferences/lumen_text2img.lua", "--checkpoint", saved,
+    run(ROOT / "scripts/inferences/lumen_text2img_generate.lua", "--checkpoint", saved,
         "--headless", "--prompt", sentence, "--steps", 2, "--out", root / "sample.ppm")
     assert (root / "sample.ppm").read_bytes().startswith(b"P6\n8 8\n255\n")
     print("LUMEN_T5_OK")

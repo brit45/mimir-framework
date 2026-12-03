@@ -21,6 +21,9 @@ struct RuntimeForwardContext {
     // Autocast applies only to runtime operations that explicitly advertise
     // support. Other operations remain in the stable default precision.
     Mimir::DType autocast_dtype = Mimir::DType::F32;
+    // Reparameterize noise temperature. Its final output is captured for the
+    // existing backward, so all backends differentiate the same scaled sample.
+    float latent_noise_scale = 1.0f;
 };
 
 // State captured by a training forward, independent of backend selection.
@@ -246,6 +249,10 @@ public:
     virtual bool reconstructionLoss(const RuntimeLossGrad::Request&, RuntimeLossGrad::LossWithGrad&);
 
 protected:
+    static bool validLatentNoiseScale(float scale) { return scale >= 0.f && scale <= 1.f; }
+    static bool applyLatentNoiseScale(
+        const std::vector<const std::vector<float>*>& inputs,
+        std::vector<std::vector<float>>& outputs, float scale);
     RuntimeCapabilityLevel queryConfiguredForwardOperationCapability(
         const Layer& layer,
         const std::vector<const std::vector<float>*>& inputs,

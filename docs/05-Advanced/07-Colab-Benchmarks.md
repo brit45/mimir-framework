@@ -3,16 +3,19 @@
 Le [notebook de comparaison](../../Colab-bench-multi-framework.ipynb) contient
 un microbenchmark multi-framework et un benchmark MNIST complet séparé.
 Le [notebook de validation](../../Colab-test.ipynb) compile et vérifie les
-runtimes, sans produire le même classement. Les deux embarquent les sources
-locales, y compris les nouveaux headers et tests, avec un manifeste SHA256.
+runtimes, sans produire le même classement. Chaque notebook conserve son
+instantané de sources avec un manifeste SHA256 ; vérifier celui du notebook
+effectivement chargé avant de reprendre une ancienne session.
 
 ## Démarrer une session cohérente
 
 1. Charger la version actuelle du notebook dans Colab et exécuter les cellules
    depuis la configuration, l’extraction des sources et la compilation.
 2. Choisir le matériel et les runtimes Mímir dans la configuration. Sur une VM
-   GPU, `GPU_CUDA`, `GPU_VULKAN` et `GPU_OPENCL` sont indépendants ; les concurrents
-   PyTorch, TensorFlow et JAX utilisent CUDA pour cette catégorie de matériel.
+   GPU, `GPU_CUDA`, `GPU_VULKAN` et `GPU_OPENCL` sélectionnent les runtimes Mímir.
+   CUDA est prioritaire : lorsqu'il est actif, Vulkan est désactivé pour éviter
+   leur combinaison qui provoque un crash. Les concurrents PyTorch, TensorFlow
+   et JAX utilisent CUDA pour cette catégorie de matériel.
 3. Exécuter la validation avant les mesures. Un SDK présent ne prouve pas qu’un
    pilote ou un device est utilisable. Un runtime indisponible est consigné ;
    `GPU_REQUIRE_ALL=True` rend son absence bloquante.
@@ -24,6 +27,108 @@ locales, y compris les nouveaux headers et tests, avec un manifeste SHA256.
 plus ancienne que les sources embarquées. Le générateur de maintenance est
 `scripts/colab/embed_sources.py`. Il synchronise les archives et le helper du
 microbenchmark, sans régénérer les kernels du core.
+
+Pour un benchmark CUDA, le notebook impose `GPU_VULKAN=False`,
+`MIMIR_GPU_VULKAN=0`, `MIMIR_DISABLE_VULKAN=1` et `-DENABLE_VULKAN=OFF`.
+La réparation et les sondes de pilote Vulkan ne sont pas lancées. Les suites
+réelle, native et multi-architecture réappliquent cette exclusion après les
+réglages de chaque cas ; la matrice ne peut donc pas réactiver Vulkan.
+
+Pour mesurer Vulkan séparément, choisir `GPU_CUDA=False`, `GPU_VULKAN=True`,
+puis reprendre la configuration et la compilation. Un ancien cache CMake
+activant les deux backends est refusé avant les sondes ou tests GPU ; relancer
+uniquement la cellule de mesure avec cet ancien binaire ne suffit pas.
+
+Pour actualiser uniquement le benchmark depuis les sources locales :
+
+```bash
+python3 -c "from scripts.colab.embed_sources import main; main(notebooks=('Colab-bench-multi-framework.ipynb',))"
+```
+
+Cet appel conserve les sorties des cellules et laisse le notebook de validation
+inchangé. L'archive doit inclure les nouveaux fichiers CPU, les helpers de
+topologie, les benchmarks et leurs tests ; la présence d'un ancien manifeste
+ne garantit pas que ces dépendances sont embarquées.
+
+## Accélérations CPU et diagnostics natifs
+
+Le notebook configure les accélérations selon le CPU réellement fourni par la
+session, sans reprendre les capacités du Ryzen utilisé pour les essais locaux.
+Les choix automatiques vérifient l'architecture, l'état autorisé par l'OS, le
+compilateur, le format et la forme de l'opération. Une option matérielle forcée
+indisponible doit être refusée ; elle ne devient pas une mesure scalaire classée
+comme une exécution native de cette option.
+
+Le budget de cœurs est commun aux frameworks. La sélection des CPU autorisés
+privilégie un thread par cœur physique avant les frères SMT, puis chaque processus
+reçoit le même ensemble d'affinité. Les réglages OpenMP et la liste effective
+des CPU sont enregistrés pour permettre la reproduction des mesures.
+
+| Option du notebook → réglage natif | Valeurs utiles | Interprétation |
+| --- | --- | --- |
+| `CPU_ISA` → `MIMIR_CPU_ISA` | `auto`, `scalar`, ISA disponible | Avec l'autotune actif, `auto` permet la sélection mesurée par opération ; une ISA explicite limite le dispatcher. |
+| `CPU_LOW_PRECISION` → `MIMIR_CPU_LOW_PRECISION` | `auto`, `scalar`, chemin compatible | Sélection de kernels I8/BF16/F16 selon les formats et formes ; ne change pas le dtype commun du benchmark. |
+| `CPU_SHA` → `MIMIR_CPU_SHA` | `auto`, `scalar`, `sha` | Hachage SHA-256 avec ou sans SHA-NI, sans modifier les empreintes. |
+| `CPU_HUGEPAGES` → `MIMIR_CPU_HUGEPAGES` | `auto`, `off`, `advise` | Conseil par allocation aux plages éligibles ; ce n'est pas une garantie de pages énormes effectives. |
+| `CPU_ZERO` → `MIMIR_CPU_ZERO` | `auto`, `libc`, `clzero` | `auto` conserve libc ; CLZERO reste un essai explicite sur matériel compatible. |
+| `CPU_PROC_BIND` → `OMP_PROC_BIND` | `close`, `spread`, `true`, `false`, `primary` | `OMP_PLACES` est construit depuis l'ensemble de CPU choisi ; comparer les politiques avec le même budget. |
+| `CPU_WAIT_POLICY` → `OMP_WAIT_POLICY` | `passive`, `active` | `passive` correspond au défaut actuel du lanceur ; la matrice recommandée propose aussi `active`. |
+| `GPU_SHARED_MEMORY` → `MIMIR_GPU_SHARED_MEMORY` | `auto`, `off` | Compare le staging Vulkan en mémoire cohérente mappée quand le device est éligible ; OpenCL conserve son staging actuel. |
+
+La matrice `CONFIGURATION_PROFILE='recommended'` comprend 13 à
+17 configurations selon les runtimes validés ; le notebook affiche son nombre
+exact. Elle compare les réglages du planner, l'attente active/passive et l'ISA
+scalaire, sans modifier les dimensions ni la précision FP32 du classement
+commun. Le profil `full` conserve la matrice exhaustive.
+
+L'inventaire produit par `mimir_cpu_info` distingue les capacités détectées et
+les kernels sélectionnables. Un flag CPUID, une extension Vulkan ou une
+bibliothèque installée ne prouve pas l'exécution d'une couche. En particulier,
+un sélecteur BF16/F16 qui retourne `scalar` pour une sonde peut conduire le
+runtime AMP à conserver son produit FP32 vectorisé après arrondi ; cela ne
+signifie pas que tout le framework calcule en scalaire.
+
+Le champ `isa` conserve les noms du runtime natif, notamment `avx256` et
+`avx512f` ; ils correspondent aux options `CPU_ISA='avx'` et `'avx512'`.
+Ces noms sont acceptés par l'inventaire et le choix des diagnostics, y compris
+sur les CPU des VM CUDA. En cas d'échec de l'inventaire, la cellule affiche
+le statut, le code retour, le chemin du journal et sa fin, et conserve ces
+informations dans `hardware/hardware.json`.
+
+Le helper `scripts/benchmarks/colab_hardware.py` prépare aussi des diagnostics
+Mímir seuls : SHA-256, GEMV/GEMM de précision réduite, poids INT4 explicites et
+mixers hybrides. `RUN_CPU_ACCEL_BENCH` active cette section et
+`CPU_ACCEL_PROFILE='quick'` ou `'standard'` choisit son budget. Ces mesures sont
+séparées du classement FP32 commun. Le benchmark BF16/F16 brut compare
+explicitement l'expansion AVX2 à un produit FP32 sur données déjà développées ;
+il ne prouve pas que le runtime AMP choisit cette expansion pour tous les lots.
+Le sélecteur automatique peut conserver son GEMM FP32 packed sur les formes
+par lots où ce chemin est plus rapide. INT4
+exige des poids déjà empaquetés avec leurs échelles ; le notebook ne quantifie
+pas automatiquement les modèles des concurrents. Les variantes réduites et
+leurs regroupements d'accumulation possèdent un contrat numérique distinct.
+Une variante non compilée ou incompatible est enregistrée comme non exécutée,
+avec sa raison, jamais comme une latence nulle.
+
+Le dossier `hardware/hardware.json` conserve l'inventaire natif et
+`hardware/hardware.log` sa sortie complète. Chaque dossier
+`cpu-acceleration-<id>/` possède un `protocol.json` distinct du protocole FP32,
+un `records.json`, un `summary.csv`, ainsi que les JSON et journaux de chaque
+essai. Les diagnostics s'exécutent dans des processus CPU isolés avec des
+limites de workers, de temps et de mémoire ; les erreurs et cas ignorés restent
+dans ces fichiers.
+
+La référence `REFERENCE_ENV` reste strictement CPU, y compris dans une session
+CUDA ou TPU : CPU autorisé, demandes TPU désactivées et runtimes GPU masqués.
+Les diagnostics CPU utilisent cette isolation ; l'inventaire des devices et les
+validations GPU conservent leur environnement séparé. Les tests de gradients,
+de topologie, de sélection ISA et de staging précèdent les mesures concernées.
+
+ROCm reste désactivé dans ce protocole Colab. La présence d'HIP ou la compilation
+d'une cible telle que `gfx90c` ne suffit pas à rendre les bibliothèques et le
+backend Mímir exécutables. Les chemins mesurés restent CPU, CUDA, Vulkan,
+OpenCL ou TPU selon le matériel et les validations de la session ; les preuves
+Vulkan/OpenCL locales sur AMD ne valident pas ROCm, CUDA NVIDIA ou TPU.
 
 ## Choisir le profil du microbenchmark
 
@@ -58,7 +163,10 @@ ni compté comme une latence nulle. La note exige une couverture complète et au
 moins deux concurrents complets. Elle utilise la moyenne géométrique des ratios
 entre meilleure médiane et médiane du concurrent, avec le même poids par cas.
 
-Le protocole microbenchmark est `mimir-colab-micro-v3`. Comparer les notes entre
+Le protocole microbenchmark est `mimir-colab-micro-v4`. Cette version enregistre
+les politiques d'accélération et le placement physique commun aux frameworks ;
+ses résultats ne sont pas directement interchangeables avec ceux de v3.
+Comparer les notes entre
 runs du même protocole, profil, matériel, précision et frontière de mesure.
 Le score mesure ces opérations ; il n’évalue pas la qualité générale d’un framework.
 
@@ -237,6 +345,19 @@ packing, budget de staging, optimiseurs et pertes CPU/Vulkan/OpenCL.
 Les contrôles finaux atteignent la fermeture du
 runtime et le marqueur de fin ; cette preuve locale ne vaut pas validation
 de la fermeture sur le pilote NVIDIA de Colab.
+
+Le 25 novembre 2026, la reconfiguration des accélérations passe 74 tests Python
+(un ignoré faute de frameworks concurrents installés), les 43 CTest de la cellule
+de référence avec un build compilé sans GPU et un budget de deux threads, puis
+les six diagnostics natifs de la nouvelle cellule CPU. La configuration CMake
+de l'archive embarquée est également vérifiée. Les sorties existantes du notebook
+sont conservées. Ces vérifications locales utilisent GCC 15 ; GCC 12 et les
+exécutions CUDA/TPU de Colab restent à vérifier dans la session cible.
+
+L'exclusion CUDA/Vulkan passe ensuite la suite Python de 87 tests (un ignoré).
+Les cas couvrent les anciens flags d'environnement, les profils de la matrice,
+le build Vulkan seul et le refus d'un ancien cache compilant les deux backends.
+Ces contrôles simulent le routage et ne reproduisent pas le crash sur GPU NVIDIA.
 
 ## Vérifier les helpers sans accélérateur
 

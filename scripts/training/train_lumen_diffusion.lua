@@ -9,6 +9,7 @@ local FS = dofile(ROOTWORK.."/scripts/modules/fs.lua")
 local BaseTok = dofile(ROOTWORK.."/scripts/modules/base_tokenizer.lua")
 local Checkpoint = dofile(ROOTWORK.."/scripts/modules/checkpoint_resume.lua")
 local opts = Args.parse(arg) or {}
+local TrainingDataset = dofile((ROOTWORK or ".").."/scripts/modules/training_dataset.lua")
 
 local function logf(format, ...)
   log(string.format(format, ...))
@@ -44,10 +45,9 @@ if viz_enabled then
   logf("interface VIZ activée")
 end
 
-local dataset_root = Args.get_str(opts, "dataset", "")
-if dataset_root == "" then
-  die("--dataset est requis (images avec annotations .json ou captions .txt de même nom)")
-end
+local dataset_selection = TrainingDataset.resolve(opts, {aliases={"dataset","dataset-root"},
+  config=document.dataset,formats={"annotated_images_v1"}})
+local dataset_root = dataset_selection.source
 
 local tokenizer_path = Args.get_str(opts, "tokenizer", tokenizer_cfg.path or
   "checkpoint/base_tokenizer/tokenizer.json")
@@ -64,8 +64,20 @@ if resume_path == "0" or resume_path == "false" or resume_path == "off" or
 end
 local checkpoint_vocab_size = nil
 if resume_path ~= "" then
+  local requested_resume = resume_path
   resume_path = Checkpoint.resolve_dir(resume_path)
-  if not resume_path then die("--resume ne contient aucun checkpoint Lumen exploitable") end
+  if not resume_path then
+    local requested_architecture = FS.join(requested_resume, "model", "architecture.json")
+    if FS.file_exists(requested_architecture) then
+      local ok_arch, saved_arch = pcall(read_json, requested_architecture)
+      if ok_arch and type(saved_arch) == "table" and type(saved_arch.model_config) == "table" and
+         saved_arch.model_config.type == "lumen_diffusion" and
+         not FS.file_exists(FS.join(requested_resume, "tokenizer", "tokenizer.json")) then
+        die("Tokenizer du checkpoint Lumen introuvable : " .. FS.join(requested_resume, "tokenizer", "tokenizer.json"))
+      end
+    end
+    die("--resume ne contient aucun checkpoint Lumen publié complet")
+  end
   local architecture, architecture_err=read_json(FS.join(resume_path,"model","architecture.json"))
   local saved=type(architecture)=="table" and architecture.model_config
   if type(saved)~="table" or saved.type~="lumen_diffusion" then
@@ -348,9 +360,9 @@ else
   check(ok_tokenizer,tokenizer_err,"Tokenizer.load_or_create")
 end
 
-local cache_path = Args.get_str(opts, "cache", dataset_root .. "/dataset_cache.json")
-local ok_dataset, dataset_count_or_error = Mimir.Dataset.load(
-  dataset_root, cfg.image_w, cfg.image_h, 2, true, cache_path, 10240, true)
+local cache_path = Args.get_str(opts, "cache", FS.join(dataset_selection.root, "dataset_cache.json"))
+local ok_dataset, dataset_count_or_error = TrainingDataset.load(
+  dataset_selection, cfg.image_w, cfg.image_h, 2, true, cache_path, 10240, true)
 check(ok_dataset, dataset_count_or_error, "Dataset.load")
 local dataset_total = tonumber(dataset_count_or_error) or 0
 local dataset_count = dataset_total
@@ -382,7 +394,9 @@ local function hydrate_tokenizer(reason)
   local captions = 0
   local corpus = {}
   local errors = 0
-  for index = 1, dataset_total do
+  -- The holdout and items excluded by --max-items never compose embeddings or
+  -- BPE merges. Training uses precisely these first training_count indices.
+  for index = 1, training_count do
     local item = Mimir.Dataset.get(index, false)
     local text = type(item) == "table" and tostring(item.text or "") or ""
     -- Use the exact native conditioning shared with training and validation.
@@ -422,7 +436,7 @@ local function hydrate_tokenizer(reason)
   local vocab_after = math.floor(tonumber(Mimir.Tokenizer.vocab_size()) or 0)
   logf(
     "tokenizer hydraté (%s): captions=%d/%d vocab=%d->%d max=%d erreurs=%d",
-    reason, captions, dataset_total, vocab_before, vocab_after,
+    reason, captions, training_count, vocab_before, vocab_after,
     Mimir.Tokenizer.get_max_vocab(), errors)
 end
 
@@ -523,7 +537,7 @@ end
 -- The native VAE checkpoint can change effective image dimensions. Re-index
 -- with those dimensions before decoding images; vocabulary discovery used text only.
 if cfg.image_w~=indexed_image_w or cfg.image_h~=indexed_image_h then
-  local ok_reload,reloaded=Mimir.Dataset.load(dataset_root,cfg.image_w,cfg.image_h,2,true,cache_path,10240,true)
+  local ok_reload,reloaded=TrainingDataset.load(dataset_selection,cfg.image_w,cfg.image_h,2,true,cache_path,10240,true)
   check(ok_reload,reloaded,"Dataset.load(dimensions VAE)")
   if tonumber(reloaded)~=dataset_total then die("Dataset modifié pendant la préparation du tokenizer") end
 end

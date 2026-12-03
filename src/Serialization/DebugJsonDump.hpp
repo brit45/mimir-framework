@@ -23,6 +23,7 @@ struct DebugJsonOptions {
     bool include_activations = false;
     bool include_checksums = false;
     bool include_weight_deltas = false;
+    bool include_visualizations = false;
     bool include_git_info = true;
     bool save_tokenizer = false;
     bool save_encoder = false;

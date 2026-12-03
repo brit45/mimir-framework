@@ -1,0 +1,519 @@
+{
+  "date": "2026-11-20",
+  "cpu": "AMD Ryzen 5 5500U",
+  "gpu": "AMD Radeon Graphics, renoir, radeonsi / RADV",
+  "retained_changes": [
+    "SIMD finite and addition-overflow preflight for transactional gradient commits",
+    "SIMD host validation in CUDA/HIP ConvND and causal-sequence wrappers, regenerated portable counterparts",
+    "Borrowed synchronous TPU parameter views instead of full parameter-vector copies",
+    "Final blocking OpenCL batch read replaces redundant clFinish; failures still drain"
+  ],
+  "native_benchmark": {
+    "baseline_sha256": "13b7a06747d33b350a5218728100e1bce4649c1a37cdfd70e44c9b9458d564c6",
+    "candidate_sha256": "fa5a76a6bd6e17ac7b78a2366eaeda67bd9b579e2108f65a7191a4ed20eb9614",
+    "repeats": 7,
+    "validation": "exact outputs, input gradients, parameter and bias gradients",
+    "backends": {
+      "CPU": {
+        "status": "exact",
+        "sha256": "7e5d99b832777cb4fdf7254b43c4791e3b623b7eb9d4c39d6dce588e0d92fe25",
+        "cases": [
+          {
+            "type": "SiLU",
+            "elements": 256,
+            "forward_us": {
+              "baseline": 1.513,
+              "candidate": 1.532
+            },
+            "backward_us": {
+              "baseline": 2.084,
+              "candidate": 2.094
+            }
+          },
+          {
+            "type": "SiLU",
+            "elements": 4096,
+            "forward_us": {
+              "baseline": 23.214,
+              "candidate": 23.323
+            },
+            "backward_us": {
+              "baseline": 32.271,
+              "candidate": 32.401
+            }
+          },
+          {
+            "type": "SiLU",
+            "elements": 16384,
+            "forward_us": {
+              "baseline": 92.643,
+              "candidate": 92.854
+            },
+            "backward_us": {
+              "baseline": 129.273,
+              "candidate": 129.293
+            }
+          },
+          {
+            "type": "SiLU",
+            "elements": 256,
+            "forward_us": {
+              "baseline": 1.513,
+              "candidate": 1.523
+            },
+            "backward_us": {
+              "baseline": 2.094,
+              "candidate": 2.094
+            }
+          },
+          {
+            "type": "LayerNorm",
+            "elements": 256,
+            "forward_us": {
+              "baseline": 0.701,
+              "candidate": 0.701
+            },
+            "backward_us": {
+              "baseline": 2.635,
+              "candidate": 2.695
+            }
+          },
+          {
+            "type": "LayerNorm",
+            "elements": 4096,
+            "forward_us": {
+              "baseline": 10.119,
+              "candidate": 10.119
+            },
+            "backward_us": {
+              "baseline": 41.387,
+              "candidate": 41.899
+            }
+          },
+          {
+            "type": "LayerNorm",
+            "elements": 16384,
+            "forward_us": {
+              "baseline": 40.346,
+              "candidate": 40.125
+            },
+            "backward_us": {
+              "baseline": 164.969,
+              "candidate": 167.915
+            }
+          },
+          {
+            "type": "LayerNorm",
+            "elements": 256,
+            "forward_us": {
+              "baseline": 0.702,
+              "candidate": 0.702
+            },
+            "backward_us": {
+              "baseline": 2.655,
+              "candidate": 2.685
+            }
+          },
+          {
+            "type": "Conv2d",
+            "elements": 256,
+            "forward_us": {
+              "baseline": 15.319,
+              "candidate": 15.239
+            },
+            "backward_us": {
+              "baseline": 11.903,
+              "candidate": 11.872
+            }
+          },
+          {
+            "type": "Conv2d",
+            "elements": 4096,
+            "forward_us": {
+              "baseline": 245.901,
+              "candidate": 239.92
+            },
+            "backward_us": {
+              "baseline": 190.457,
+              "candidate": 189.676
+            }
+          },
+          {
+            "type": "Conv2d",
+            "elements": 16384,
+            "forward_us": {
+              "baseline": 1005.607,
+              "candidate": 1007.349
+            },
+            "backward_us": {
+              "baseline": 762.841,
+              "candidate": 768.832
+            }
+          },
+          {
+            "type": "Conv2d",
+            "elements": 256,
+            "forward_us": {
+              "baseline": 15.289,
+              "candidate": 14.848
+            },
+            "backward_us": {
+              "baseline": 11.892,
+              "candidate": 11.843
+            }
+          }
+        ]
+      },
+      "OPENCL": {
+        "status": "exact",
+        "sha256": "84b27210c6200004b447288abb84f591b92bc2f0639cd76e336d3cce64643e3d",
+        "cases": [
+          {
+            "type": "SiLU",
+            "elements": 256,
+            "forward_us": {
+              "baseline": 180.118,
+              "candidate": 154.56
+            },
+            "backward_us": {
+              "baseline": 176.511,
+              "candidate": 172.213
+            }
+          },
+          {
+            "type": "SiLU",
+            "elements": 4096,
+            "forward_us": {
+              "baseline": 178.535,
+              "candidate": 210.425
+            },
+            "backward_us": {
+              "baseline": 175.359,
+              "candidate": 185.829
+            }
+          },
+          {
+            "type": "SiLU",
+            "elements": 16384,
+            "forward_us": {
+              "baseline": 201.989,
+              "candidate": 214.822
+            },
+            "backward_us": {
+              "baseline": 220.473,
+              "candidate": 204.503
+            }
+          },
+          {
+            "type": "SiLU",
+            "elements": 256,
+            "forward_us": {
+              "baseline": 168.757,
+              "candidate": 187.973
+            },
+            "backward_us": {
+              "baseline": 174.928,
+              "candidate": 143.67
+            }
+          },
+          {
+            "type": "LayerNorm",
+            "elements": 256,
+            "forward_us": {
+              "baseline": 173.435,
+              "candidate": 165.41
+            },
+            "backward_us": {
+              "baseline": 534.082,
+              "candidate": 497.733
+            }
+          },
+          {
+            "type": "LayerNorm",
+            "elements": 4096,
+            "forward_us": {
+              "baseline": 173.376,
+              "candidate": 166.322
+            },
+            "backward_us": {
+              "baseline": 495.941,
+              "candidate": 451.086
+            }
+          },
+          {
+            "type": "LayerNorm",
+            "elements": 16384,
+            "forward_us": {
+              "baseline": 220.543,
+              "candidate": 233.047
+            },
+            "backward_us": {
+              "baseline": 761.388,
+              "candidate": 707.768
+            }
+          },
+          {
+            "type": "LayerNorm",
+            "elements": 256,
+            "forward_us": {
+              "baseline": 164.829,
+              "candidate": 149.851
+            },
+            "backward_us": {
+              "baseline": 467.857,
+              "candidate": 479.569
+            }
+          },
+          {
+            "type": "Conv2d",
+            "elements": 256,
+            "forward_us": {
+              "baseline": 335.82,
+              "candidate": 403.066
+            },
+            "backward_us": {
+              "baseline": 929.423,
+              "candidate": 1070.708
+            }
+          },
+          {
+            "type": "Conv2d",
+            "elements": 4096,
+            "forward_us": {
+              "baseline": 355.317,
+              "candidate": 468.909
+            },
+            "backward_us": {
+              "baseline": 1607.545,
+              "candidate": 1945.85
+            }
+          },
+          {
+            "type": "Conv2d",
+            "elements": 16384,
+            "forward_us": {
+              "baseline": 782.708,
+              "candidate": 899.267
+            },
+            "backward_us": {
+              "baseline": 3055.111,
+              "candidate": 4399.523
+            }
+          },
+          {
+            "type": "Conv2d",
+            "elements": 256,
+            "forward_us": {
+              "baseline": 276.458,
+              "candidate": 316.123
+            },
+            "backward_us": {
+              "baseline": 604.704,
+              "candidate": 854.002
+            }
+          }
+        ]
+      },
+      "VULKAN": {
+        "status": "exact",
+        "sha256": "48f879c4d2c16df443c9df60fed5d6ec7f7771af386205faa196c063315e2a2d",
+        "cases": [
+          {
+            "type": "SiLU",
+            "elements": 256,
+            "forward_us": {
+              "baseline": 198.813,
+              "candidate": 184.466
+            },
+            "backward_us": {
+              "baseline": 74.119,
+              "candidate": 80.561
+            }
+          },
+          {
+            "type": "SiLU",
+            "elements": 4096,
+            "forward_us": {
+              "baseline": 380.975,
+              "candidate": 342.212
+            },
+            "backward_us": {
+              "baseline": 170.229,
+              "candidate": 189.004
+            }
+          },
+          {
+            "type": "SiLU",
+            "elements": 16384,
+            "forward_us": {
+              "baseline": 769.644,
+              "candidate": 743.344
+            },
+            "backward_us": {
+              "baseline": 634.751,
+              "candidate": 656.711
+            }
+          },
+          {
+            "type": "SiLU",
+            "elements": 256,
+            "forward_us": {
+              "baseline": 197.68,
+              "candidate": 207.76
+            },
+            "backward_us": {
+              "baseline": 74.68,
+              "candidate": 79.459
+            }
+          },
+          {
+            "type": "LayerNorm",
+            "elements": 256,
+            "forward_us": {
+              "baseline": 79.209,
+              "candidate": 92.865
+            },
+            "backward_us": {
+              "baseline": 100.629,
+              "candidate": 105.488
+            }
+          },
+          {
+            "type": "LayerNorm",
+            "elements": 4096,
+            "forward_us": {
+              "baseline": 195.226,
+              "candidate": 168.897
+            },
+            "backward_us": {
+              "baseline": 345.779,
+              "candidate": 362.21
+            }
+          },
+          {
+            "type": "LayerNorm",
+            "elements": 16384,
+            "forward_us": {
+              "baseline": 618.531,
+              "candidate": 666.981
+            },
+            "backward_us": {
+              "baseline": 1275.854,
+              "candidate": 1309.757
+            }
+          },
+          {
+            "type": "LayerNorm",
+            "elements": 256,
+            "forward_us": {
+              "baseline": 80.761,
+              "candidate": 80.842
+            },
+            "backward_us": {
+              "baseline": 113.594,
+              "candidate": 101.992
+            }
+          },
+          {
+            "type": "Conv2d",
+            "elements": 256,
+            "forward_us": {
+              "baseline": 144.23,
+              "candidate": 145.092
+            },
+            "backward_us": {
+              "baseline": 267.391,
+              "candidate": 264.005
+            }
+          },
+          {
+            "type": "Conv2d",
+            "elements": 4096,
+            "forward_us": {
+              "baseline": 251.562,
+              "candidate": 320.791
+            },
+            "backward_us": {
+              "baseline": 3206.956,
+              "candidate": 3284.441
+            }
+          },
+          {
+            "type": "Conv2d",
+            "elements": 16384,
+            "forward_us": {
+              "baseline": 731.251,
+              "candidate": 658.736
+            },
+            "backward_us": {
+              "baseline": 10647.623,
+              "candidate": 11531.48
+            }
+          },
+          {
+            "type": "Conv2d",
+            "elements": 256,
+            "forward_us": {
+              "baseline": 163.086,
+              "candidate": 160.892
+            },
+            "backward_us": {
+              "baseline": 255.72,
+              "candidate": 262.643
+            }
+          }
+        ]
+      },
+      "CUDA": {
+        "status": "unavailable",
+        "reason": "CUDA not compiled"
+      },
+      "ROCM": {
+        "status": "unavailable",
+        "reason": "ROCm execution disabled for this benchmark"
+      }
+    }
+  },
+  "gradient_commit_host_microbenchmark": [
+    {
+      "candidate_us": 0.06,
+      "exact": true,
+      "parameters": 33,
+      "reference_us": 0.1
+    },
+    {
+      "candidate_us": 1.092,
+      "exact": true,
+      "parameters": 4099,
+      "reference_us": 6.803
+    },
+    {
+      "candidate_us": 72.927,
+      "exact": true,
+      "parameters": 262147,
+      "reference_us": 433.503
+    },
+    {
+      "candidate_us": 1348.129,
+      "exact": true,
+      "parameters": 1048579,
+      "reference_us": 2663.075
+    }
+  ],
+  "focused_tests": {
+    "core": 8,
+    "gpu_and_transport": 10,
+    "status": "passed"
+  },
+  "full_gpu_cpu_parity": {
+    "OPENCL": "174 subcases passed, then failed on Reparameterize RNG mismatch",
+    "VULKAN": "174 subcases passed, then failed on Reparameterize RNG mismatch",
+    "rng_sources_modified": false
+  },
+  "backend_limits": {
+    "CUDA": "SDK absent, not compiled or executed",
+    "ROCM": "HIP host/device syntax check passed for gfx906; no runtime execution",
+    "TPU": "transport mock passed, no hardware or JAX validation in this environment",
+    "FPGA": "detection/validation tests only; generic layer forward/backward not implemented"
+  }
+}

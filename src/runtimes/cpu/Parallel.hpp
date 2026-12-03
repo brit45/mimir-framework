@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <limits>
 #include "Planning/ExecutionPolicy.hpp"
+#include "SimdDispatch.hpp"
 #ifdef _OPENMP
 #include <omp.h>
 #endif
@@ -18,8 +19,13 @@ inline void forEach(size_t count, int thread_count, const Function& operation) {
         #pragma omp simd
         for (size_t i = 0; i < count; ++i) operation(i);
     } else {
-        #pragma omp parallel for simd num_threads(thread_count) schedule(static)
-        for (size_t i = 0; i < count; ++i) operation(i);
+        const auto isa=RuntimeSimd::selectedIsa();
+        #pragma omp parallel num_threads(thread_count)
+        {
+            RuntimeSimd::IsaScope isa_scope(isa);
+            #pragma omp for simd schedule(static)
+            for (size_t i = 0; i < count; ++i) operation(i);
+        }
     }
 }
 // The planner supplies a measured choice. Outside a planned dispatch, the

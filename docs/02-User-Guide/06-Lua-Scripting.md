@@ -11,17 +11,22 @@
 
 Ce chapitre explique **comment écrire des scripts Lua “robustes”** pour Mímir : démarrage, arguments, conventions, patterns, et pièges fréquents.
 
-Le script pilote une architecture définie en C/C++ dans une classe dérivée de
-`Model` ; il ne décrit pas son graphe DL. L’alternative MPK reste expérimentale
-et pas entièrement exploitable en production. Le
+Les exemples de ce guide pilotent les architectures natives du registre.
+Pour composer une topologie dans le script, suivre le
+[tutoriel JavaScript](../08-Tuto/18-Tuto-Architecture-JavaScript.md).
+Le format MPK transporte l’architecture sans les poids. Le
 [contrat des architectures](../07-Devs/08-Architecture-Contract.md) et le
 [tutoriel d’orchestration](../08-Tuto/03-Tuto-Coder-Script.md) précisent ce rôle.
 
-## Etat des autres bindings
+## Autres langages de scripting
 
-- Lua est le chemin supporte complet pour le scripting metier.
-- Les bridges JS, C# et Rust existent, mais ils sont encore incomplets.
-- Si vous lisez ce guide pour migrer un script, considere Lua comme la reference; les autres langages doivent etre valides au cas par cas.
+Lua définit le registre de référence. Les bridges
+[JavaScript](../03-API-Reference/21-JavaScript-API.md),
+[Rust](../03-API-Reference/23-Rust-API.md) et
+[C#](../03-API-Reference/24-CSharp-API.md) utilisent les mêmes callbacks natifs
+synchrones. Leurs bibliothèques standard, modules applicatifs et contraintes
+de transport restent propres à chaque langage ; consulter leurs références
+avant de déplacer un workflow.
 
 ## 1) Lancer un script (et passer des args)
 

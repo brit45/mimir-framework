@@ -3,6 +3,7 @@
 import base64
 import copy
 import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import http.cookiejar
 import json
 import os
@@ -10,15 +11,77 @@ from pathlib import Path
 import re
 import shlex
 import socket
+import struct
 import subprocess
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
 import urllib.parse
+import zlib
 
 APP = Path(__file__).resolve().parents[1]
-PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGZkAAAAASUVORK5CYII=')
+PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC')
+
+def rgb_png(width, height):
+    def chunk(kind, data):
+        body = kind + data
+        return struct.pack('!I',len(data)) + body + struct.pack('!I',zlib.crc32(body) & 0xffffffff)
+    rows = bytearray()
+    for y in range(height):
+        rows.append(0)
+        for x in range(width):
+            rows.extend((20,20,20) if 20 <= x < 44 and 20 <= y < 44 else (235,235,235))
+    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR',struct.pack('!2I5B',width,height,8,2,0,0,0)) + chunk(b'IDAT',zlib.compress(rows)) + chunk(b'IEND',b'')
+
+
+class OllamaMock(BaseHTTPRequestHandler):
+    requests = []
+    caption = ('Une scène de test éclairée par une lumière douce. ' + 'Les détails visibles et leur position sont décrits avec précision. ' * 24).strip()
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        self.requests.append(body)
+        if 'budget test' in body['prompt']:
+            response = json.dumps({
+                'response':'',
+                'thinking':'<think>Still reasoning',
+                'done':True,
+                'done_reason':'length',
+            }).encode()
+            self.send_response(200)
+            self.send_header('Content-Type','application/json')
+            self.send_header('Content-Length',str(len(response)))
+            self.end_headers()
+            self.wfile.write(response)
+            return
+        if 'points squelettiques' in body['prompt']:
+            suggestion = {'points':[
+                {'name':'tête','position':[.4,.2],'confidence':.95},
+                {'name':'coude gauche','position':[.3,.4],'confidence':.4},
+                {'name':'point injecté','position':[.9,.9],'confidence':1},
+            ]}
+        else:
+            suggestion = {
+                'caption':self.caption,
+                'identity':{'name':'Sakura Haruno','work':'Naruto'},
+                'lighting':{'description':'Lumière douce','source':'gauche','target':'sujet'},
+                'composition':{'description':'Sujet au centre'},
+                'entities':[{'label':'sujet','description':'Une personne','role':'primary_subject','bbox':[100,100,900,900]}],
+            }
+        generated = json.dumps(suggestion)
+        if 'points squelettiques' in body['prompt']:
+            generated = f'```json\n{generated}\n```'
+        response = json.dumps({'response':generated,'done':True}).encode()
+        self.send_response(200)
+        self.send_header('Content-Type','application/json')
+        self.send_header('Content-Length',str(len(response)))
+        self.end_headers()
+        self.wfile.write(response)
+
+    def log_message(self, *_):
+        pass
 
 
 class Client:
@@ -30,6 +93,8 @@ class Client:
         self.token = re.search(r'name="csrf-token" content="([^"]+)"', page)[1]
 
     def post(self, endpoint, payload, expected=200, token=None):
+        if endpoint == 'create':
+            payload = {'dataset_type':'mixed', **payload}
         if endpoint not in ['scan', 'create']:
             payload = {**payload, 'dataset_root': self.root}
         req = urllib.request.Request(self.base + '/api/' + endpoint + '.php', json.dumps(payload).encode(),
@@ -83,10 +148,15 @@ def main():
             sock.bind(('127.0.0.1', 0))
             port = sock.getsockname()[1]
         base = f'http://127.0.0.1:{port}'
+        ollama = ThreadingHTTPServer(('127.0.0.1',0),OllamaMock)
+        ollama_thread = threading.Thread(target=ollama.serve_forever,daemon=True);ollama_thread.start()
         sessions = Path(temp) / 'sessions'; sessions.mkdir()
         cmd = [os.environ.get('PHP_BIN', 'php'), *shlex.split(os.environ.get('PHP_ARGS', '')), '-d', 'session.save_path=' + str(sessions), '-S', f'127.0.0.1:{port}', '-t', str(APP)]
         with tempfile.TemporaryFile() as log:
-            process = subprocess.Popen(cmd, stdout=log, stderr=log)
+            environment = os.environ.copy()
+            environment['ANNOTATOR_OLLAMA_URL'] = f'http://127.0.0.1:{ollama.server_port}'
+            environment.pop('ANNOTATOR_VISION_MODEL', None)
+            process = subprocess.Popen(cmd, stdout=log, stderr=log, env=environment)
             try:
                 for _ in range(100):
                     try:
@@ -102,9 +172,198 @@ def main():
                 directories = client.post('directories', {'path':temp})
                 assert directories['path'] == str(Path(temp).resolve())
                 assert client.post('directories', {'path':temp}, expected=403, token='invalid')
+                # Creation choices persist and are enforced on the server.
+                client.post('create', {'parent':temp,'name':'missing-type','dataset_type':None}, 400)
+                client.post('create', {'parent':temp,'name':'bad-type','dataset_type':'unknown'}, 400)
+                client.post('create', {'parent':temp,'name':'bad-format','image_format':'gif'}, 400)
+                client.post('create', {'parent':temp,'name':'text-convert','dataset_type':'text','image_format':'png'}, 400)
+                typed = client.post('create', {'parent':temp,'name':'text-only','dataset_type':'text'})
+                client.upload(typed['root'], 'image.png', PNG, 400)
+                client.upload(typed['root'], '.annotation_config.json', b'{}', 409)
+                client.upload(typed['root'], 'text.txt', b'Texte')
+                client.post('scan', {'root':typed['root']})
+                loaded = client.post('load', {'image':'text.txt'})
+                loaded['annotation']['captions']['primary']=''
+                client.post('save', {'image':'text.txt','annotation':loaded['annotation'],'revision':None})
+                assert 'text.txt' in client.post('scan', {'root':typed['root']})['annotated']
+                assert client.post('load', {'image':'text.txt'})['annotation']['captions']['primary']==''
+                if Path('/usr/bin/convert').exists():
+                    for fmt, suffix, signature in [('png','png',b'\x89PNG'),('jpeg','jpg',b'\xff\xd8'),('webp','png',b'\x89PNG'),('bmp','png',b'\x89PNG')]:
+                        created_format = client.post('create', {'parent':temp,'name':'format-'+fmt,'dataset_type':'image','image_format':fmt})
+                        dest = Path(created_format['root'])
+                        assert json.loads((dest/'.annotation_config.json').read_text())['image_format']==fmt
+                        result = client.upload(dest, 'nested/photo.png', PNG)
+                        assert result['relative_path']=='nested/photo.'+suffix
+                        assert (dest/result['relative_path']).read_bytes().startswith(signature)
+                        assert client.upload(dest, 'nested/photo.png', PNG)['skipped']
+                        client.upload(dest, 'masks/photo_mask.png', PNG)
+                        assert (dest/'masks/photo_mask.png').read_bytes()==PNG
+                        client.upload(dest, 'wrong.txt', b'text', 400)
+                        legacy_annotation = {'image':'photo.png','captions':{'primary':''}}
+                        migrated = client.upload(dest, 'nested/photo.png.json', json.dumps(legacy_annotation).encode())
+                        assert migrated['relative_path']=='nested/photo.'+suffix+'.json'
+                        client.post('scan', {'root':str(dest)})
+                        loaded = client.post('load', {'image':'nested/photo.'+suffix})
+                        loaded['annotation']['captions']['primary']=''
+                        saved = client.post('save', {'image':'nested/photo.'+suffix,'annotation':loaded['annotation'],'revision':loaded['revision']})
+                        assert 'nested/photo.'+suffix in client.post('scan', {'root':str(dest)})['annotated']
+                        loaded['annotation']['captions']['primary']=None
+                        client.post('save', {'image':'nested/photo.'+suffix,'annotation':loaded['annotation'],'revision':saved['revision']}, 400)
+                    # Default automatic conversion, including formats PHP cannot inspect itself.
+                    auto = Path(client.post('create', {'parent':temp,'name':'automatic-png','dataset_type':'image'})['root'])
+                    pixels = Path(temp)/'conversion-source.png'; pixels.write_bytes(PNG)
+                    encoded = {}
+                    for fmt in ['webp','bmp','gif','tiff','ppm']:
+                        encoded[fmt] = subprocess.check_output(['/usr/bin/convert',str(pixels),fmt+':-'])
+                        result = client.upload(auto, 'import-'+fmt+'.'+fmt, encoded[fmt])
+                        assert result['relative_path']=='import-'+fmt+'.png'
+                        assert (auto/result['relative_path']).read_bytes().startswith(b'\x89PNG')
+                        assert client.upload(auto, 'import-'+fmt+'.'+fmt, encoded[fmt])['skipped']
+                        side = client.upload(auto, 'import-'+fmt+'.'+fmt+'.json', b'{"captions":{"primary":""}}')
+                        assert side['relative_path']=='import-'+fmt+'.png.json'
+                    jpeg = subprocess.check_output(['/usr/bin/convert',str(pixels),'jpeg:-'])
+                    client.upload(auto, 'preserve.JPG', jpeg)
+                    client.upload(auto, 'preserve-png.PNG', PNG)
+                    assert (auto/'preserve.JPG').read_bytes()==jpeg
+                    assert (auto/'preserve-png.PNG').read_bytes()==PNG
+                    scanned = client.post('scan', {'root':str(auto)})
+                    assert len(scanned['images'])==7
+                    for fmt in encoded:
+                        assert client.post('load', {'image':'import-'+fmt+'.png'})['annotation']['image']=='import-'+fmt+'.png'
+                    # Existing datasets: preserve original bytes, canonical/legacy annotations,
+                    # partition assignments, and resume paths; rescanning is idempotent.
+                    existing = Path(temp)/'automatic-existing'; existing.mkdir()
+                    for fmt, content in encoded.items(): (existing/('scan-'+fmt+'.'+fmt)).write_bytes(content)
+                    (existing/'scan-webp.webp.json').write_text('{"image":"scan-webp.webp","captions":{"primary":"Existing"}}')
+                    index = {'schema':'mimir.dataset_index','version':1,'producer':'mimir.annotator',
+                             'profiles':{'annotations':{'format':'annotated_images_v1','splits':{'train':[],
+                             'validation':[{'path':'scan-webp.webp'}],'test':[]}}}}
+                    (existing/'dataset.index.json').write_text(json.dumps(index))
+                    (existing/'.annotation_state.json').write_text(json.dumps({'last_image':'scan-webp.webp','annotated':[]}))
+                    result = client.post('scan', {'root':str(existing),'refresh_index':False})
+                    assert sorted(result['images'])==sorted('scan-'+fmt+'.png' for fmt in encoded)
+                    assert result['state']['last_image']=='scan-webp.png'
+                    native = json.loads((existing/'dataset.index.json').read_text())
+                    assert native['profiles']['annotations']['splits']['validation'][0]['path']=='scan-webp.png'
+                    for fmt, content in encoded.items():
+                        backups=list(existing.glob('scan-'+fmt+'.'+fmt+'.converted-*.bak'))
+                        assert len(backups)==1 and backups[0].read_bytes()==content
+                        assert (existing/('scan-'+fmt+'.png')).read_bytes().startswith(b'\x89PNG')
+                    assert client.post('load', {'image':'scan-webp.png'})['annotation']['captions']['primary']=='Existing'
+                    assert not client.post('scan', {'root':str(existing)})['repairs']
+                    print('PASS: automatic PNG imports/scans, TIFF/GIF/BMP/WebP/PPM, retries, original backups, annotations, index partitions and resume paths.')
+                    print('PASS: required dataset type, persisted import policy, PNG/JPEG encoding and legacy policy normalization, conversion retries, unchanged masks and optional descriptions.')
+                # Multimodal import, repair, temporal annotation, and byte ranges.
+                import io
+                import wave
+                mixed = Path(temp)/'mixed'; mixed.mkdir()
+                (mixed/'sample.png').write_bytes(PNG)
+                (mixed/'sample.jpg').write_bytes(PNG)
+                client.post('scan', {'root':str(mixed)})
+                assert (mixed/'sample_png.png').exists() and (mixed/'sample.jpg').exists()
+                text = 'Été 😀 : une personne parle.'
+                client.upload(mixed, 'document.txt', text.encode())
+                audio = io.BytesIO()
+                with wave.open(audio, 'wb') as wav:
+                    wav.setnchannels(1); wav.setsampwidth(2); wav.setframerate(8000); wav.writeframes(b'\0\0'*16000)
+                client.upload(mixed, 'voice.wav', audio.getvalue())
+                video = mixed/'clip.webm'
+                if Path('/usr/bin/ffmpeg').exists():
+                    subprocess.run(['/usr/bin/ffmpeg','-v','error','-f','lavfi','-i','color=c=black:s=32x24:d=2','-c:v','libvpx','-y',str(video)], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                scan = client.post('scan', {'root':str(mixed)})
+                assert scan['media']['document.txt']['kind'] == 'text'
+                assert scan['media']['voice.wav']['kind'] == 'audio'
+                loaded = client.post('load', {'image':'document.txt'})
+                assert loaded['annotation']['captions']['primary'] == text
+                annotation = loaded['annotation']
+                annotation['entities'] = [{'id':'passage','phrase':'Été','role':'object','text_span':{'start':0,'end':3,'text':'Été'}}]
+                saved = client.post('save', {'image':'document.txt','annotation':annotation,'revision':None})
+                annotation['entities'][0]['text_span']['text'] = 'Non'
+                client.post('save', {'image':'document.txt','annotation':annotation,'revision':saved['revision']}, 400)
+                loaded = client.post('load', {'image':'voice.wav'})
+                annotation = loaded['annotation']; annotation['segments'] = [{'start':0.1,'end':1.5,'text':'Parole.'}]
+                if Path('/usr/bin/ffprobe').exists(): assert abs(loaded['media']['duration']-2) < .01
+                saved = client.post('save', {'image':'voice.wav','annotation':annotation,'revision':None})
+                assert client.post('load', {'image':'voice.wav'})['annotation']['segments'] == annotation['segments']
+                annotation['segments'][0]['end'] = -1
+                client.post('save', {'image':'voice.wav','annotation':annotation,'revision':saved['revision']}, 400)
+                query = urllib.parse.urlencode({'dataset_root':str(mixed),'image':'voice.wav'})
+                response = client.opener.open(urllib.request.Request(base+'/api/image.php?'+query, headers={'Range':'bytes=0-31'}))
+                assert response.status == 206 and response.read() == audio.getvalue()[:32]
+                if video.exists():
+                    loaded = client.post('load', {'image':'clip.webm'})
+                    assert loaded['media']['kind'] == 'video'
+                    annotation = loaded['annotation']; annotation['segments'] = [{'start':0,'end':1,'text':'Écran noir.'}]
+                    client.post('save', {'image':'clip.webm','annotation':annotation,'revision':None})
+                loaded = client.post('load', {'image':'sample.jpg'})
+                annotation = loaded['annotation']; annotation['image']='wrong.png'; annotation['width']=99; annotation['height']=88; del annotation['quality']; del annotation['captions']['alternatives']
+                annotation['entities']=[{'id':'box','phrase':'zone','role':'object','bbox':[.8,.9,.1,.2]}]
+                sidecar = mixed/'sample.jpg.json'
+                sidecar.write_text(json.dumps(annotation))
+                scan = client.post('scan', {'root':str(mixed)})
+                fixed = json.loads((mixed/'sample.json').read_text())
+                assert fixed['image']=='sample.jpg' and fixed['width']==1 and fixed['height']==1
+                assert fixed['entities'][0]['bbox']==[.1,.2,.8,.9]
+                assert list(mixed.glob('sample.json.repair-*.bak')) and scan['repairs']
+                assert not client.post('scan', {'root':str(mixed)})['repairs']
+                detected = client.post('detect', {
+                    'image':'sample.jpg',
+                    'image_data':'data:image/png;base64,' + base64.b64encode(PNG).decode(),
+                })
+                assert 'annotation' in detected
+                assert detected['annotation']['captions']['primary'] == OllamaMock.caption
+                assert detected['annotation']['identity'] == {'name':'Sakura Haruno','work':'Naruto'}
+                assert detected['annotation']['lighting']['description'] == 'Lumière douce'
+                assert any(entity['phrase']=='Une personne' for entity in detected['annotation']['entities'])
+                assert OllamaMock.requests and OllamaMock.requests[-1]['images']
+                assert OllamaMock.requests[-1]['model']=='qwen3-vl:2b'
+                assert OllamaMock.requests[-1]['options']['num_predict'] == -1
+                assert base64.b64decode(OllamaMock.requests[-1]['images'][0]) == PNG
+                client.post('detect', {
+                    'image':'sample.jpg',
+                    'image_data':'data:image/png;base64,' + base64.b64encode(rgb_png(769,1)).decode(),
+                }, 400)
+                pose = client.post('pose',{
+                    'image':'sample.jpg',
+                    'image_data':'data:image/png;base64,' + base64.b64encode(PNG).decode(),
+                    'bbox':[.1,.1,.9,.9],
+                    'points':['tête','coude gauche']
+                })
+                assert pose['points']=={'tête':{'position':[.4,.2],'confidence':.95}}
+                assert OllamaMock.requests[-1]['options']['num_predict'] == -1
+                assert OllamaMock.requests[-1]['format']['properties']['points']['items']['properties']['name']['enum'] == ['tête','coude gauche']
+                assert base64.b64decode(OllamaMock.requests[-1]['images'][0]) == PNG
+                budget = client.post('pose',{'image':'sample.jpg','bbox':[.1,.1,.9,.9],'points':['budget test']},expected=503)
+                assert 'épuisé son budget de génération' in budget['error']
+                ollama.shutdown()
+                ollama.server_close()
+                unavailable = client.post('pose',{'image':'sample.jpg','bbox':[.1,.1,.9,.9],'points':['tête']}, expected=503)
+                assert 'Modèle de vision local indisponible' in unavailable['error']
+                assert 'Connection refused' in unavailable['error']
+                python = os.environ.get('ANNOTATOR_PYTHON') or str(APP.parent / '.venv/bin/python')
+                if Path(python).is_file() and subprocess.run([python,'-c','import cv2, numpy'],capture_output=True).returncode == 0:
+                    client.upload(mixed,'silhouette.png',rgb_png(64,64))
+                    client.post('scan',{'root':str(mixed)})
+                    contour=client.post('segment',{'image':'silhouette.png','bbox':[.15,.15,.85,.85]})
+                    assert len(contour['points'])>=3 and all(0<=v<=1 for point in contour['points'] for v in point)
+                mixed_index = json.loads((mixed/'dataset.index.json').read_text())
+                assert all(entry['path'].endswith(('.png','.jpg')) for entry in mixed_index['profiles']['annotations']['splits']['train'])
+                assert {entry['path'] for entry in mixed_index['profiles']['media']['splits']['train']} >= {'document.txt','voice.wav'}
+                if Path('/usr/bin/convert').exists() and Path('/usr/bin/tesseract').exists():
+                    subprocess.run(['/usr/bin/convert','-size','640x180','xc:white','-font','/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf','-pointsize','48','-fill','black','-gravity','center','-annotate','0','HELLO DATASET',str(mixed/'ocr.png')], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                    client.post('scan', {'root':str(mixed)})
+                    ocr = client.post('load', {'image':'ocr.png'})['annotation']
+                    assert ocr['prefill_source']=='tesseract' and len(ocr['entities']) >= 2
+                    assert 'HELLO' in ocr['captions']['primary']
+                    client.post('save', {'image':'ocr.png','annotation':ocr,'revision':None})
+                print('PASS: multimodal import/load/save, Unicode text spans, audio/video segments, media index, ranges, collision and sidecar repair, backups and idempotence.')
                 created = client.post('create', {'parent':temp,'name':'dataset-importé'})
                 imported_root = Path(created['root'])
                 assert imported_root.is_dir() and imported_root.parent == Path(temp)
+                initial_index = json.loads((imported_root/'dataset.index.json').read_text())
+                assert initial_index['producer'] == 'mimir.annotator'
+                assert initial_index['profiles']['annotations']['splits'] == {'train':[], 'validation':[], 'test':[]}
+                client.upload(imported_root, 'dataset.index.json', b'{}', expected=409)
                 imported = client.upload(imported_root, 'chapitre 1/page.png', PNG)
                 assert imported == {'relative_path':'chapitre 1/page.png','skipped':False}
                 assert client.upload(imported_root, 'chapitre 1/page.png', PNG)['skipped']
@@ -127,6 +386,58 @@ def main():
                 stored_composer = json.loads((imported_root/'chapitre 1/page.json').read_text())
                 assert stored_composer['boxes'] == [{'x1':.1,'y1':.2,'x2':.8,'y2':.9,'class_id':0,'label':'Masse'}]
                 assert stored_composer['captions']['primary'] == 'Mammographie présentant une masse.'
+                dataset_index = json.loads((imported_root/'dataset.index.json').read_text())
+                assert dataset_index['schema'] == 'mimir.dataset_index' and dataset_index['version'] == 1
+                assert dataset_index['default_profile'] == 'annotations'
+                indexed = dataset_index['profiles']['annotations']
+                assert indexed['format'] == 'annotated_images_v1' and indexed['split_policy'] == 'all_train'
+                assert indexed['class_names'] == ['Masse']
+                assert indexed['splits']['validation'] == [] and indexed['splits']['test'] == []
+                assert len(indexed['splits']['train']) == 1
+                indexed_image = indexed['splits']['train'][0]
+                assert indexed_image['path'] == 'chapitre 1/page.png'
+                assert indexed_image['annotation']['path'] == 'chapitre 1/page.json'
+                assert indexed_image['annotation']['format'] == 'mimir_annotation'
+                assert indexed_image['mask']['path'] == 'chapitre 1/masks/page_mask.png'
+                for asset in [indexed_image, indexed_image['annotation'], indexed_image['mask']]:
+                    content = (imported_root/asset['path']).read_bytes()
+                    assert asset['bytes'] == len(content)
+                    assert asset['sha256'] == hashlib.sha256(content).hexdigest()
+                if os.environ.get('MIMIR_BIN'):
+                    lua = Path(temp)/'index-loader.lua'
+                    lua.write_text('local root = '+json.dumps(str(imported_root),ensure_ascii=False)+'\n'+
+                        'local ok,n=Mimir.Dataset.load(root,1,1,2);assert(ok,n);assert(n==1)\n'+
+                        'local item,e=Mimir.Dataset.get(1,true);assert(item,e)\n'+
+                        'assert(item.dataset_metadata.format=="annotated_images_v1")\n'+
+                        'assert(item.text=="Mammographie présentant une masse.")\n'+
+                        'assert(item.annotation.boxes[1].class_id==0)\n'+
+                        'assert(#item.image==3)\nprint("ANNOTATOR_NATIVE_INDEX_OK")\n')
+                    result = subprocess.run([os.environ['MIMIR_BIN'],'--lua',str(lua)],
+                        capture_output=True,text=True,timeout=60)
+                    assert result.returncode == 0 and 'ANNOTATOR_NATIVE_INDEX_OK' in result.stdout, result.stdout+result.stderr
+                # A rescan preserves manually assigned partitions and additional profiles.
+                partitioned = copy.deepcopy(dataset_index)
+                partitioned['profiles']['annotations']['splits']['validation'] = partitioned['profiles']['annotations']['splits']['train']
+                partitioned['profiles']['annotations']['splits']['train'] = []
+                (imported_root/'dataset.index.json').write_text(json.dumps(partitioned))
+                client.post('scan', {'root':str(imported_root)})
+                preserved = json.loads((imported_root/'dataset.index.json').read_text())
+                assert preserved['profiles']['annotations']['splits']['train'] == []
+                assert len(preserved['profiles']['annotations']['splits']['validation']) == 1
+                (imported_root/'dataset.index.json').write_text(json.dumps(dataset_index))
+                # Keep indexes belonging to another tool intact.
+                foreign = Path(temp)/'foreign';foreign.mkdir();(foreign/'sample.png').write_bytes(PNG)
+                foreign_index = b'{"schema":"mimir.dataset_index","version":1,"producer":"other"}'
+                (foreign/'dataset.index.json').write_bytes(foreign_index)
+                foreign_scan = client.post('scan', {'root':str(foreign)})
+                assert any('autre outil' in warning for warning in foreign_scan['warnings'])
+                assert (foreign/'dataset.index.json').read_bytes() == foreign_index
+                linked = Path(temp)/'linked-index';linked.mkdir();(linked/'sample.png').write_bytes(PNG)
+                (linked/'dataset.index.json').symlink_to(foreign/'dataset.index.json')
+                client.post('scan', {'root':str(linked)}, expected=409)
+                assert (foreign/'dataset.index.json').read_bytes() == foreign_index
+                client.post('scan', {'root':str(imported_root)})
+
                 assert (imported_root/'composition.mimir-meta').is_file()
                 client.post('scan', {'root':str(imported_root)})
                 client.upload(imported_root, 'chapitre 1/page.png', PNG+b'changed', 409)
@@ -157,6 +468,7 @@ def main():
                 a = loaded['annotation']
                 a['captions']['primary'] = 'Une femme près d’une fenêtre, éclairée par le soleil.'
                 a['captions']['alternatives'] = ['Un portrait baigné de lumière.']
+                a['identity'] = {'name':'Sakura Haruno','work':'Naruto'}
                 a['entities'] = [{'id':'person_1','phrase':'une femme','role':'primary_subject','bbox':[.1,.2,.5,.9],
                                   'mask':{'type':'polygon','points':[[.1,.2],[.5,.2],[.5,.9],[.1,.9]]},
                                   'track':{'id':'chapter-asha','name':'Asha'}},
@@ -175,6 +487,8 @@ def main():
                     {'name':'tête','position':[.3,.2],'parent':'hanche','role':'tête'},
                     {'name':'bras gauche','position':None,'parent':'hanche'}]}
 
+                a['entities'][0]['skeleton']['points'].append({'name':'main test','parent':'bras gauche','role':'saisie','marker':'hand','position':[.4,.4],
+                    'direction':{'from':[.35,.45],'to':[.45,.35]}})
                 a['entities'][0]['skeleton']['points'][1]['entities'] = ['person_1','window_1','floor_1']
                 a['entities'][0]['skeleton']['edges'] = [{'from':'tête','to':'bras gauche','label':'articulation'}]
                 saved = client.post('save', {'image':relative, 'annotation':a, 'revision':None})
@@ -182,6 +496,20 @@ def main():
                 assert json.loads((root / 'portraits/étoile.json').read_text()) == a
                 reloaded = client.post('load', {'image':relative})
                 assert reloaded['annotation'] == a and reloaded['revision'] == saved['revision']
+                # Per-limb support types are explicit, optional metadata and
+                # survive the real save/load route without changing geometry.
+                for stance in ['digitigrade', 'plantigrade', 'unguligrade']:
+                    typed = copy.deepcopy(a)
+                    typed['entities'][0]['skeleton']['points'][-1]['stance'] = stance
+                    typed_saved = client.post('save', {'image':relative,'annotation':typed,'revision':saved['revision']})
+                    typed_loaded = client.post('load', {'image':relative})
+                    assert typed_loaded['annotation'] == typed
+                    saved = client.post('save', {'image':relative,'annotation':a,'revision':typed_saved['revision']})
+                    assert 'stance' not in client.post('load', {'image':relative})['annotation']['entities'][0]['skeleton']['points'][-1]
+                for invalid_stance in ['onguligrade', '', 'unknown', None, 3, {}, []]:
+                    bad = copy.deepcopy(a)
+                    bad['entities'][0]['skeleton']['points'][-1]['stance'] = invalid_stance
+                    client.post('save', {'image':relative,'annotation':bad,'revision':saved['revision']}, 400)
                 client.post('save', {'image':relative,'annotation':a,'revision':None}, 409)
                 for mutation in ['position', 'duplicate', 'parent', 'name', 'shape', 'role']:
                     bad = copy.deepcopy(a)
@@ -193,6 +521,15 @@ def main():
                     if mutation == 'role': skeleton['points'][0]['role'] = 'invalid'
                     if mutation == 'shape': skeleton['points'][0]['position'] = [.5]
                     client.post('save', {'image':relative,'annotation':bad,'revision':saved['revision']}, 400)
+                for invalid in [None, {}, {'from':[.3,.4]}, {'from':[.3,.4],'to':[.3,.4]},
+                                {'from':[-.1,.4],'to':[.4,.5]}, {'from':[.3,.4],'to':['.4',.5]},
+                                {'from':[.3],'to':[.4,.5]}, {'from':[.3,.4],'to':[.4,1.1]}]:
+                    bad=copy.deepcopy(a);bad['entities'][0]['skeleton']['points'][-1]['direction']=invalid
+                    client.post('save', {'image':relative,'annotation':bad,'revision':saved['revision']},400)
+                bad=copy.deepcopy(a);bad['entities'][0]['skeleton']['points'][-1]['marker']='invalid'
+                client.post('save', {'image':relative,'annotation':bad,'revision':saved['revision']},400)
+                bad=copy.deepcopy(a);bad['entities'][0]['skeleton']['points'][-1]['position']=None
+                client.post('save', {'image':relative,'annotation':bad,'revision':saved['revision']},400)
                 for mutation in ['unknown_entity','duplicate_entity','bad_edge','self_edge']:
                     bad = copy.deepcopy(a); skeleton = bad['entities'][0]['skeleton']
                     if mutation == 'unknown_entity': skeleton['points'][1]['entities'] = ['missing']
@@ -223,7 +560,11 @@ def main():
                 client.post('save', {'image':relative,'annotation':bad,'revision':saved['revision']}, 400)
                 bad = copy.deepcopy(a); bad['relations'][0]['object'] = 'missing'
                 client.post('save', {'image':relative,'annotation':bad,'revision':saved['revision']}, 400)
-                bad = copy.deepcopy(a); bad['captions']['primary'] = ' '
+                bad = copy.deepcopy(a); bad['captions']['primary'] = None
+                client.post('save', {'image':relative,'annotation':bad,'revision':saved['revision']}, 400)
+                bad = copy.deepcopy(a); bad['identity'] = {'name':'','work':'Naruto'}
+                client.post('save', {'image':relative,'annotation':bad,'revision':saved['revision']}, 400)
+                bad = copy.deepcopy(a); bad['identity'] = {'name':'Sakura Haruno','work':[]}
                 client.post('save', {'image':relative,'annotation':bad,'revision':saved['revision']}, 400)
                 client.post('load', {'image':'../outside.png'}, 403)
                 client.post('load', {'image':'escape.png'}, 404)
@@ -276,7 +617,7 @@ def main():
                 for path, digest in originals.items():
                     assert hashlib.sha256(path.read_bytes()).hexdigest() == digest
                 assert not list(root.rglob('.annotation-tmp-*'))
-                print('PASS: dataset creation, image import/retry safety, recursive scan, UTF-8 sidecars, OCR, tracked identities, reload, polygon masks, metadata, normalized boxes, references, revisions, exact resume, CSRF, Host, traversal, symlinks, name collisions, scan rollback, dataset switch, unchanged images.')
+                print('PASS: automatic native index creation/refresh, SHA-256, image/annotation/mask routing, foreign index preservation, dataset creation, image import/retry safety, recursive scan, UTF-8 sidecars, OCR, tracked identities, reload, polygon masks, metadata, normalized boxes, references, revisions, exact resume, CSRF, Host, traversal, symlinks, name collisions, scan rollback, dataset switch, unchanged images.')
             except Exception:
                 log.seek(0)
                 print(log.read().decode())
@@ -284,6 +625,9 @@ def main():
             finally:
                 process.terminate()
                 process.wait(timeout=5)
+                ollama.shutdown()
+                ollama.server_close()
+                ollama_thread.join(timeout=5)
 
 
 if __name__ == '__main__':

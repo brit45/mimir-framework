@@ -31,7 +31,7 @@ println!("{:?}", Model::total_params(&[])?);
 
 // Une API future reste accessible sans modifier de catalogue Rust.
 let layers = mimir::call("Model.get_layers", &[])?;
-assert!(layers.as_array().is_some());
+println!("{:?}", layers);
 ```
 
 Chaque méthode prend `&[Value]`, conserve l'ordre des arguments Lua et renvoie
@@ -75,16 +75,16 @@ la configuration complète selon les mêmes conventions que JS et Lua :
 Le modèle, tokenizer, dataset et moniteur persistent entre les exécutions d'un
 même contexte Rust. Les variables du programme Rust ne persistent pas : chaque
 exécution compile et lance un nouveau processus. Le contexte Lua préexistant
-est restauré, même après une erreur. Les exécutions JS et Rust partagent un
+est restauré, même après une erreur. Les exécutions JS, Rust et C# partagent un
 verrou ; les accès concurrents directs au singleton Lua restent hors contrat.
 
 ## Transport et limites
 
 Le transport POSIX utilise un socket dédié, distinct de stdin/stdout/stderr.
 Sur Windows, configurer `ENABLE_SCRIPTING_RUST=OFF` et
-`ENABLE_SCRIPTING_JS=OFF` ; ces bridges sont désactivés par défaut pour cette
-cible. Une activation explicite est rejetée à la configuration. Lua et C#
-restent compilables, notamment dans la CI de compilation croisée MinGW.
+`ENABLE_SCRIPTING_JS=OFF` et `ENABLE_SCRIPTING_CSHARP=OFF` ; ces bridges sont
+désactivés par défaut pour cette cible. Une activation explicite est rejetée à
+la configuration. Le moteur et son API Lua restent compilables.
 Les arguments ne passent pas par un shell et l'environnement du parent n'est
 pas modifié. Les fichiers temporaires sont créés dans un dossier privé et
 supprimés après l'exécution, y compris après erreur. Un programme complet garde
@@ -113,3 +113,31 @@ Les helpers sont dans [ide/rust](../../ide/rust/Cargo.toml) ; voir
 - [Index de la documentation](../00-INDEX.md)
 - [Bridge JavaScript](21-JavaScript-API.md)
 - [Contrat de scripting](00-Scripting-Contract.md)
+
+## ONNX
+
+`Serialization::save(&[path.into(), "onnx".into()])?` et
+`Serialization::load(&[path.into()])?` utilisent les sérialiseurs natifs.
+`Value::object` transmet les options ; `Serialization::detect_format` renvoie
+`"ONNX"` pour un fichier `.onnx`. La lecture ne réinitialise pas les poids.
+
+```sh
+./bin/mimir --rust scripts/examples/bridge_onnx.rs -- /tmp/model.onnx
+```
+
+L’export couvre les graphes séquentiels FLOAT32 `Linear`/`Gemm`, `ReLU`,
+`Sigmoid` et `Tanh`, opset 13. Les opérateurs et options d’optimiseur hors
+périmètre renvoient une erreur native. ONNX sert à l’inférence ; conserver
+SafeTensors/RawFolder pour reprendre l’entraînement.
+`BridgeTest.RustParity` compare les prédictions avant/après relecture ONNX et
+vérifie ces refus. Voir [la référence de sérialisation](16-Serialization.md).
+
+### Reconstruction automatique à la lecture
+
+`Serialization.load` peut charger sans création préalable d’un modèle.
+Le lecteur ONNX reconstruit les opérations et branches prises en charge depuis
+le graphe déclaré ; le lecteur SafeTensors utilise les noms, formes et une
+configuration d’architecture lorsqu’elle est nécessaire. Le rapport d’import
+est accessible via `Model.get_config().import_report`. Les limites du lecteur
+sont distinctes de celles de l’export séquentiel ; voir
+[la reconstruction des modèles externes](16-Serialization.md#import-automatique-de-modèles-externes).

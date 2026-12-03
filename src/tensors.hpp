@@ -5,6 +5,7 @@
 #include <vector>
 #include <cstdint>
 #include <memory>
+#include <functional>
 
 // Forward declaration
 class DynamicTensorAllocator;
@@ -62,6 +63,9 @@ struct tensor {
     float* getData();
     const float* getData() const;
     size_t getSize() const;
+    bool isStreamed() const;
+    void forEachChunk(const std::function<void(float*, size_t, size_t)>& visitor);
+    void releaseStreamedPages() const noexcept;
 };
 
 class TensorSystem {

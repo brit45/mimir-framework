@@ -26,7 +26,7 @@ namespace HardwareOpt {
 // tiles. Nested calls never create another OpenMP team.
 inline int matmul_workers(size_t rows,size_t columns,size_t reduction) {
     if(!rows || !columns || !reduction)return 1;
-    return RuntimeParallel::workers(rows);
+    return Mimir::Planning::ExecutionPolicy::vaeMatmulWorkers(rows,columns,reduction);
 }
 
 #if defined(_MSC_VER)

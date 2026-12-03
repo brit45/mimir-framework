@@ -1,4 +1,5 @@
 #include "Planning/ExecutionPolicy.hpp"
+#include "Planning/CpuTopology.hpp"
 #include "MemoryGuard.hpp"
 #include <cstdlib>
 #include <limits>
@@ -10,7 +11,7 @@
 #include <unistd.h>
 #endif
 namespace Mimir::Planning::ExecutionPolicy {
-namespace {thread_local CpuChoice active;}
+namespace {thread_local CpuChoice active;thread_local bool vae_matmul_parallel=false;}
 CpuChoice cpuChoice(){return active;}
 CpuScope::CpuScope(int workers,CpuAlgorithm algorithm):previous_(active){active={std::max(1,workers),algorithm};}
 CpuScope::~CpuScope(){active=previous_;}
@@ -23,17 +24,47 @@ int cpuWorkers(size_t work){
     return 1;
 #endif
 }
-std::vector<int> cpuCandidates(bool ordered_reduction){
-    std::vector<int> result{1};
-    if(ordered_reduction)return result;
+VaeCpuMatmulScope::VaeCpuMatmulScope(bool enabled):previous_(vae_matmul_parallel){vae_matmul_parallel=enabled;}
+VaeCpuMatmulScope::~VaeCpuMatmulScope(){vae_matmul_parallel=previous_;}
+bool vaeCpuOptimizations(){return vae_matmul_parallel;}
+int vaeConvolutionWorkers(size_t independent,size_t work) {
+    if(!vae_matmul_parallel)return cpuWorkers(independent);
 #ifdef _OPENMP
-    if(omp_in_parallel())return result;
-    const int maximum=std::max(1,omp_get_max_threads());
-    for(int n=2;n<maximum && n>0;){result.push_back(n);if(n>maximum/2)break;n*=2;}
-    if(maximum>1 && result.back()!=maximum)result.push_back(maximum);
+    if(omp_in_parallel())return 1;
+    return int(std::max(size_t(1),std::min({independent,work/(4*1024*1024),
+        size_t(std::min(4,std::max(1,omp_get_max_threads())))})));
+#else
+    return 1;
 #endif
-    return result;
 }
+int vaeMatmulWorkers(size_t rows,size_t columns,size_t reduction){
+    if(!vae_matmul_parallel)return cpuWorkers(rows);
+#ifdef _OPENMP
+    if(!rows || !columns || !reduction || omp_in_parallel())return 1;
+    // A team owns independent output tiles; each dot product keeps its exact
+    // reduction order. Amortize team startup on at least 16 Mi MACs/worker.
+    constexpr size_t grain=16*1024*1024;
+    const size_t maximum=std::numeric_limits<size_t>::max();
+    size_t work=rows>maximum/columns?maximum:rows*columns;
+    work=work>maximum/reduction?maximum:work*reduction;
+    const int count=int(std::max(size_t(1),std::min({rows,work/grain,size_t(std::min(4,std::max(1,omp_get_max_threads())))})));
+    return count;
+#else
+    return 1;
+#endif
+}
+std::vector<int> cpuCandidates(bool ordered_reduction){
+#ifdef _OPENMP
+    if(omp_in_parallel())return {1};
+    // The launcher may bind the main thread. OpenMP places preserve the full
+    // allowed process topology even when this thread has one CPU in its mask.
+    static const auto topology=CpuTopology::discover();
+    return CpuTopology::workerCounts(topology,std::max(1,omp_get_max_threads()),ordered_reduction);
+#else
+    (void)ordered_reduction;return {1};
+#endif
+}
+
 std::vector<CpuAlgorithm> cpuAlgorithms(bool pointwise){
     return pointwise?std::vector<CpuAlgorithm>{CpuAlgorithm::Reference,CpuAlgorithm::PointwiseConvolution}:
         std::vector<CpuAlgorithm>{CpuAlgorithm::Reference};

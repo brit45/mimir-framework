@@ -5,8 +5,10 @@ développement du framework. Le [catalogue des tutoriels](../08-Tuto/00-INDEX.md
 permet aussi de choisir un aspect précis.
 
 Les architectures DL sont définies en C/C++ dans une classe dérivée de `Model`.
-Lua et JSON pilotent leur configuration et leur exécution. MPK est l’alternative
-expérimentale, pas encore entièrement exploitable en production. Consultez le
+JavaScript permet aussi de composer des prototypes avec `nn.Module` et
+`nn.Sequential` ; le moteur natif valide et exécute leur graphe. Lua et JSON
+pilotent la configuration et l’exécution des modèles du registre. MPK conserve
+l’architecture sans les poids, avec une prise en charge partielle des graphes. Consultez le
 [contrat des architectures](../07-Devs/08-Architecture-Contract.md).
 
 ## Choisir un parcours
@@ -36,6 +38,17 @@ script et checkpoint. Aucun benchmark volumineux n’est nécessaire.
 
 Exercice : inspectez `basic_mlp`, changez une dimension dans sa configuration et
 retrouvez l’effet sur ses paramètres. Le builder C++ reste la source du graphe.
+
+## Prototyper une architecture en JavaScript
+
+Pour coder les couches et les connexions dans votre script, suivez
+[l’atelier architecture JavaScript](../08-Tuto/18-Tuto-Architecture-JavaScript.md).
+Il couvre `nn.Sequential`, les sous-classes de `nn.Module`, le calcul des
+gradients, l’export MPK par appel natif et le rechargement des poids séparés.
+Le parcours utilise FLOAT32 et des formes fixes ; les calculs restent dans
+les runtimes C++. Consultez la
+[référence du bridge JS](../03-API-Reference/21-JavaScript-API.md) pour les limites
+des couches et du modèle actif unique.
 
 ## Niveau 2 — Réaliser un cycle d’apprentissage
 
@@ -102,7 +115,7 @@ formes ou la précision non prises en charge.
 | Question | Source |
 | --- | --- |
 | Quelles architectures existent ? | `src/Models/Registry/ModelArchitectures.cpp` |
-| Qui définit le graphe ? | La classe dérivée sous `src/Models/` |
+| Qui définit le graphe ? | La classe dérivée sous `src/Models/`, ou les modules JS construits en graphe natif par `Mimir.nn` |
 | Quelle API de script est disponible ? | `src/scriptings/Lua/luaScripting/` et `ide/lua/mimir-api.lua` |
 | Comment sont lus les arguments ? | `scripts/modules/args.lua` et global standard `arg` |
 | Quel runtime exécute une couche ? | `src/runtimes/RuntimeRouter.cpp` et les traces du run |

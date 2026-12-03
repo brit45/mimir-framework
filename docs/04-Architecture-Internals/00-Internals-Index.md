@@ -5,12 +5,16 @@ exécution des layers, autograd, mémoire, sérialisation, registre et runtimes.
 Elle est destinée aux développeurs qui doivent vérifier ou modifier le
 comportement du moteur.
 
+Pour lire les signatures et les relations entre classes, consultez
+[Doctypes C/C++ : prototypes et contrats du moteur](../09-Doctypes/00-INDEX.md).
+
 ## Moteur
 
 - [Vue d'ensemble](01-Engine-Overview.md)
 - [Classe `Model`](10-Model-Class.md)
 - [Stockage des tenseurs](12-Tensor-Storage.md)
 - [Layers et opérations](14-Layers-And-Ops.md)
+- [Formules des 97 types et audit des runtimes](23-Layer-Formula-Audit.md)
 - [Autograd et gradients](13-Autograd-Gradients.md)
 - [Planification](22-Planning.md)
 

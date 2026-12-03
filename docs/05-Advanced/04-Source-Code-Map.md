@@ -26,13 +26,13 @@ Objectif : quand une fonctionnalité est mentionnée dans la doc (mémoire stric
 ## Sur cette page
 
 - [1) Point d’entrée et exposition API](#1-point-dentrée-et-exposition-api)
-- [2) Noyau du runtime : Model + exécution](#2-noyau-du-runtime-model-exécution)
-- [3) Tenseurs : stockage et allocations](#3-tenseurs-stockage-et-allocations)
+- [2) Noyau du runtime : Model + exécution](#2-noyau-du-runtime--model--exécution)
+- [3) Tenseurs : stockage et allocations](#3-tenseurs--stockage-et-allocations)
 - [4) Tokenizer et encodage](#4-tokenizer-et-encodage)
 - [5) Registry d’architectures et modèles built-in](#5-registry-darchitectures-et-modèles-built-in)
-- [6) Sérialisation / debug](#6-sérialisation-debug)
+- [6) Sérialisation / debug](#6-sérialisation--debug)
 - [7) Hardware, SIMD et backends compute](#7-hardware-simd-et-backends-compute)
-- [8) Monitoring / visualisation](#8-monitoring-visualisation)
+- [8) Monitoring / visualisation](#8-monitoring--visualisation)
 - [9) Utilitaires](#9-utilitaires)
 - [Lecture guidée (par tâche)](#lecture-guidée-par-tâche)
 - [Étapes suivantes](#étapes-suivantes)

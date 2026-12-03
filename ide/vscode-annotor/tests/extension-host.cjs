@@ -1,0 +1,28 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path');
+exports.run=async()=>{
+ const vscode=require('vscode'),folder=vscode.workspace.workspaceFolders[0].uri.fsPath,uri=vscode.Uri.file(path.join(folder,'personnage_exemple.jpg')),jsonUri=vscode.Uri.file(path.join(folder,'personnage_exemple.json'));
+ const wait=async condition=>{for(let i=0;i<200;++i){if(await condition())return;await new Promise(r=>setTimeout(r,75));}throw new Error('Délai hôte VS Code dépassé');};
+ const api=await vscode.extensions.getExtension('mimir-local.annotor-viewer').activate();await vscode.commands.executeCommand('annotor.openPreview',uri);await wait(()=>api.snapshot(uri)?.ready && api.snapshot(uri)?.model);
+ const tab=vscode.window.tabGroups.activeTabGroup.activeTab;assert.ok(tab.input instanceof vscode.TabInputCustom);assert.equal(tab.input.viewType,'mimir.annotorItem');assert.ok(api.snapshot(uri).model.mediaUri.endsWith('personnage_exemple.jpg'));
+ assert.equal(api.snapshot(uri).model.annotation.entities[0].skeleton.points.length,26);
+ await wait(()=>api.snapshot(uri)?.rendered?.width===736);assert.equal(api.snapshot(uri).rendered.points,24);assert.equal(api.snapshot(uri).rendered.bones,23);
+ const before=await fs.readFile(jsonUri.fsPath),doc=await vscode.workspace.openTextDocument(jsonUri);await vscode.window.showTextDocument(doc,{viewColumn:vscode.ViewColumn.Beside});
+ const changed=JSON.parse(doc.getText());changed.captions.primary='Modification non enregistrée 😀';const edit=new vscode.WorkspaceEdit();edit.replace(jsonUri,new vscode.Range(doc.positionAt(0),doc.positionAt(doc.getText().length)),JSON.stringify(changed));assert.ok(await vscode.workspace.applyEdit(edit));
+ try{await wait(()=>api.snapshot(uri)?.model?.annotation.captions.primary===changed.captions.primary);}catch(e){throw new Error(e.message+' '+JSON.stringify({snapshot:api.snapshot(uri),docUri:doc.uri.toString(),dirty:doc.isDirty,current:JSON.parse(doc.getText()).captions.primary}));}assert.deepEqual(await fs.readFile(jsonUri.fsPath),before,'Preview must not save dirty JSON');
+ await vscode.commands.executeCommand('workbench.action.files.revert');await wait(()=>api.snapshot(uri)?.model?.annotation.captions.primary!==changed.captions.primary);
+ const previous=api.snapshot(uri).model.mediaVersion;const time=new Date(Date.now()+3000);await fs.utimes(uri.fsPath,time,time);await wait(()=>api.snapshot(uri)?.model?.mediaVersion!==previous);
+ const plain=vscode.Uri.file(path.join(folder,'plain.png'));await api.open(plain);await wait(()=>api.snapshot(plain)?.model);assert.equal(api.snapshot(plain).model.annotationUri,null);
+ await fs.writeFile(path.join(folder,'plain.json'),JSON.stringify({image:'plain.png',captions:{primary:'Créée ensuite'},entities:[]}));await wait(()=>api.snapshot(plain)?.model?.annotation.captions.primary==='Créée ensuite');
+ const unrelated=vscode.Uri.file(path.join(folder,'package.json'));await api.open(unrelated);await wait(()=>api.snapshot(unrelated)?.error);assert.match(api.snapshot(unrelated).error,/pas un item/);
+ const index=vscode.Uri.file(path.join(folder,'dataset.index.json'));
+ await vscode.commands.executeCommand('vscode.open',index);await wait(()=>api.datasetSnapshot(index)?.rendered);
+ assert.equal(vscode.window.tabGroups.activeTabGroup.activeTab.input.viewType,'mimir.annotorDataset');
+ assert.equal(api.datasetSnapshot(index).dataset.entries.length,2);assert.equal(api.datasetSnapshot(index).rendered.rows,1);
+ const indexDoc=await vscode.workspace.openTextDocument(index),indexBefore=await fs.readFile(index.fsPath);
+ const indexEdit=new vscode.WorkspaceEdit();indexEdit.replace(index,new vscode.Range(indexDoc.positionAt(0),indexDoc.positionAt(indexDoc.getText().length)),'{}');await vscode.workspace.applyEdit(indexEdit);
+ await wait(()=>api.datasetSnapshot(index)?.error);assert.deepEqual(await fs.readFile(index.fsPath),indexBefore);
+ await vscode.commands.executeCommand('vscode.openWith',index,'default');await vscode.commands.executeCommand('workbench.action.files.revert');
+ await vscode.commands.executeCommand('workbench.action.closeAllEditors');await wait(()=>!api.snapshot(uri));assert.deepEqual(await fs.readFile(jsonUri.fsPath),before);
+ console.log('ANNOTOR_VSCODE_HOST_OK custom_editor_tab real_webview_image_and_24_points dirty_json_live_refresh no_write file_watcher sidecar_creation unrelated_json_refused dispose');
+};

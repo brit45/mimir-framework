@@ -7,6 +7,7 @@ local cfg = {
   num_kv_heads = 1,
   mlp_hidden = 16,
   padding_idx = 0,
+  reflection_steps = 2,
 }
 
 local ok, err = Mimir.Model.create("causal_lm", cfg)

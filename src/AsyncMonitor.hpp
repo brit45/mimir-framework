@@ -2,6 +2,7 @@
 #define __ASYNC_MONITOR_HPP__
 
 #include "viz/TrainingCapture.hpp"
+#include "viz/ReconstructionLossSelection.hpp"
 #include <thread>
 #include <mutex>
 #include <atomic>
@@ -9,6 +10,7 @@
 #include <chrono>
 #include <memory>
 #include <utility>
+#include <functional>
 #include <optional>
 #include <limits>
 #include <string>
@@ -139,6 +141,7 @@ public:
         float grad_max = 0.0f;
         // Métriques propres au modèle (par ex. cross_entropy/perplexity pour CausalLM).
         std::map<std::string, double> model_metrics;
+        std::map<std::string, std::string> model_metric_text;
 
         // Warmup KL: beta effectif appliqué (après warmup)
         float kl_beta_effective = 0.0f;
@@ -714,6 +717,23 @@ public:
         else pending_images_.push_back(std::move(img));
     }
 
+    void beginValidationImages() {
+        std::lock_guard<std::mutex> lock(viz_mutex_);
+        pending_validation_images_reset_=true;
+        pending_images_.erase(std::remove_if(pending_images_.begin(),pending_images_.end(),
+            [](const PendingImage& item){return item.validation;}),pending_images_.end());
+    }
+
+    void addGeneratedText(const std::string& prompt, const std::string& generation,
+                          const std::string& reference, const std::string& details, bool validation=false) {
+        if (!getViz()) return;
+        std::lock_guard<std::mutex> lock(viz_mutex_);
+        PendingImage item;
+        item.text=true; item.prompt=prompt; item.generation=generation;
+        item.reference=reference; item.details=details; item.validation=validation;
+        pending_images_.push_back(std::move(item));
+    }
+
     void clearImages() {
         std::lock_guard<std::mutex> lock(viz_mutex_);
         pending_images_.clear();
@@ -729,6 +749,7 @@ public:
         context_dirty_ = true;
         if (pending_dataset_sample_) pending_dataset_text_ = pending_dataset_sample_->text;
         pending_dataset_sample_.reset();
+        pending_annotations_.reset();
         pending_dataset_image_ = PendingFrame{pixels, w, h, channels, label, bbox_supervision, boxes};
     }
 
@@ -763,13 +784,8 @@ public:
         PendingDatasetSample s;
         s.frame = PendingFrame{pixels, w, h, channels, label, bbox_supervision, boxes};
         s.text = PendingText{raw_text, tags, tokenized, encoded};
-        if(annotations->annotation.contains("entities") && !annotations->annotation["entities"].empty()) {
-            AnnotationFeatureOverlay::rgb(s.frame.pixels,w,h,channels);
-            AnnotationFeatureOverlay::geometry(s.frame.pixels,w,h,annotations->annotation);
-            s.frame.channels=3;
-        }
         std::lock_guard<std::mutex> lock(viz_mutex_);
-        staged_annotations_=std::move(annotations);++annotation_generation_;
+        staged_annotations_=std::move(annotations);
 
         // Input N must not replace the displayed input until outputs N are ready.
         staged_dataset_sample_ = std::move(s);
@@ -847,20 +863,12 @@ public:
     void setLayerBlockImages(std::vector<Visualizer::BlockFrame> frames) {
         // No capture this step: keep the last completed preview on screen.
         if (frames.empty()) return;
-        std::shared_ptr<const AnnotationSnapshot> annotations;
-        size_t generation=0;int image_w=1,image_h=1;
-        {
-            std::lock_guard<std::mutex> lock(viz_mutex_);
-            annotations=staged_annotations_;generation=annotation_generation_;
-            if(staged_dataset_sample_) {image_w=staged_dataset_sample_->frame.w;image_h=staged_dataset_sample_->frame.h;}
-        }
-        // Rasterization and feature pooling stay outside the producer/UI lock.
-        if(annotations)AnnotationFeatureOverlay::decorate(frames,annotations->annotation,annotations->config,image_w,image_h);
+        // Publish only immutable raw captures on the training thread. Rasterization,
+        // region weights and feature correspondence belong to the Viz consumer.
         auto capture = std::make_shared<const std::vector<Visualizer::BlockFrame>>(std::move(frames));
         std::lock_guard<std::mutex> lock(viz_mutex_);
-        if(generation!=annotation_generation_)return;
-        staged_annotations_.reset();
         if (staged_dataset_sample_) {
+            pending_annotations_ = std::move(staged_annotations_);
             pending_dataset_sample_ = std::move(staged_dataset_sample_);
             staged_dataset_sample_.reset();
             pending_dataset_image_.reset(); pending_dataset_text_.reset();
@@ -929,8 +937,9 @@ public:
     }
     void setTrainingPaused(bool paused) { training_paused_->store(paused); }
     bool trainingPaused() const { return training_paused_->load(); }
-    void waitWhileTrainingPaused() {
+    void waitWhileTrainingPaused(const std::function<void()>& service = {}) {
         while (running_ && trainingPaused()) {
+            if(service)service();
             auto viz = getViz();
             if (interrupt_signal_pending_ || safe_stop_requested_ ||
                 (viz && viz->stopTrainingRequested())) break;
@@ -1265,7 +1274,13 @@ private:
         const char* configured_lua = std::getenv("MIMIR_LUA");
         if (!configured_lua || !*configured_lua) configured_lua = std::getenv("LUA");
 #if defined(_WIN32)
-        const std::string executable = configured_lua && *configured_lua
+        const auto native_binary=job.root_path/"bin"/"mimir.exe";
+#else
+        const auto native_binary=job.root_path/"bin"/"mimir";
+#endif
+        const bool native=(!configured_lua || !*configured_lua) && std::filesystem::is_regular_file(native_binary);
+#if defined(_WIN32)
+        const std::string executable = native?native_binary.string():configured_lua && *configured_lua
             ? configured_lua : "lua.exe";
         const auto log_path = graphWide(job.log_path.string());
         HANDLE log_file = CreateFileW(log_path.c_str(), GENERIC_WRITE,
@@ -1279,9 +1294,13 @@ private:
         SetHandleInformation(log_file, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
         std::vector<std::string> args;
         args.reserve(script_args.size() + 4);
-        args.push_back("-e");
-        args.push_back("ROOTWORK=os.getenv('ROOTWORK') or " + luaStringLiteral(job.root_path.string()));
-        args.push_back(job.script_path.string());
+        if(native) {
+            args.push_back("--lua");args.push_back(job.script_path.string());args.push_back("--");
+        } else {
+            args.push_back("-e");
+            args.push_back("ROOTWORK=os.getenv('ROOTWORK') or " + luaStringLiteral(job.root_path.string()));
+            args.push_back(job.script_path.string());
+        }
         args.insert(args.end(), script_args.begin(), script_args.end());
         std::wstring command = graphQuoteWindowsArg(graphWide(executable));
         for (const auto& arg : args) command += L" " + graphQuoteWindowsArg(graphWide(arg));
@@ -1309,14 +1328,18 @@ private:
         CloseHandle(process.hProcess);
         result.exit_code = static_cast<int>(exit_code);
 #else
-        const std::string executable = configured_lua && *configured_lua
+        const std::string executable = native?native_binary.string():configured_lua && *configured_lua
             ? configured_lua : "lua";
         std::vector<std::string> args;
         args.reserve(script_args.size() + 4);
         args.push_back(executable);
-        args.push_back("-e");
-        args.push_back("ROOTWORK=os.getenv('ROOTWORK') or " + luaStringLiteral(job.root_path.string()));
-        args.push_back(job.script_path.string());
+        if(native) {
+            args.push_back("--lua");args.push_back(job.script_path.string());args.push_back("--");
+        } else {
+            args.push_back("-e");
+            args.push_back("ROOTWORK=os.getenv('ROOTWORK') or " + luaStringLiteral(job.root_path.string()));
+            args.push_back(job.script_path.string());
+        }
         args.insert(args.end(), script_args.begin(), script_args.end());
         std::vector<char*> argv;
         argv.reserve(args.size() + 1);
@@ -1582,6 +1605,29 @@ private:
                     args.push_back(*job->n_dataset);
                 }
 
+                // Model access belongs to a training boundary. The report worker
+                // only consumes a completed immutable file, never live weights.
+                const auto control=std::atomic_load(&runtime_config_);
+                const auto projection_control=std::atomic_load(&latent_space_control_);
+                if(control && projection_control && projection_control->training_active.load()) {
+                    const auto stamp=std::chrono::duration_cast<std::chrono::microseconds>(
+                        std::chrono::system_clock::now().time_since_epoch()).count();
+                    const auto path=job->checkpoint_dir/(graphSafeName(job->model_name)+"_report_"+std::to_string(stamp)+".debug.json");
+                    if(const auto request=control->requestReportExport(path.string())) {
+                        graph_report_control_->setMessage("Capture du modèle et des vues 3D en attente…");
+                        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(120);
+                        while(!request->done.load(std::memory_order_acquire) && projection_control->training_active.load() &&
+                              std::chrono::steady_clock::now()<deadline) {
+                            {std::lock_guard<std::mutex> lock(graph_report_worker_mutex_);
+                             if(graph_report_worker_stop_) {request->canceled.store(true);return;}}
+                            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                        }
+                        if(request->done.load(std::memory_order_acquire)) {
+                            if(!request->error.empty())throw std::runtime_error(request->error);
+                            args.push_back("--debug-json");args.push_back(path.string());
+                        } else request->canceled.store(true);
+                    }
+                }
                 const auto process = runGraphReportLua(*job, args);
                 if (!process.started || process.exit_code != 0 ||
                     !std::filesystem::exists(job->html_path)) {
@@ -1682,21 +1728,11 @@ private:
     }
 
     static int reconLossIndex(std::string name) {
-        std::transform(name.begin(), name.end(), name.begin(),
-            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        if (name == "l1" || name == "mae") return 1;
-        if (name == "huber" || name == "smooth_l1" || name == "smoothl1") return 2;
-        if (name == "charbonnier") return 3;
-        if (name == "gaussian_nll" || name == "nll_gaussian" || name == "gaussian-nll") return 4;
-        if (name == "bce") return 5;
-        return 0;
+        return mimir::viz::reconstructionLossIndex(name);
     }
 
     static const char* reconLossName(int index) {
-        static constexpr const char* names[] = {
-            "mse", "mae", "huber", "charbonnier", "gaussian_nll", "bce"
-        };
-        return names[std::clamp(index, 0, 5)];
+        return mimir::viz::reconstructionLossName(index);
     }
 
     void startOutputCapture()
@@ -2077,6 +2113,14 @@ private:
         }
 
         const bool had_overrides = live_overrides_enabled_.load(std::memory_order_relaxed);
+        int next_reconstruction_loss = 0;
+        if (component == 4) {
+            const int current = had_overrides ? live_recon_loss_index_.load(std::memory_order_relaxed)
+                : runtime_recon_loss_index_.load(std::memory_order_relaxed);
+            next_reconstruction_loss = mimir::viz::nextReconstructionLoss(current, direction,
+                std::atomic_load(&runtime_config_));
+            if (next_reconstruction_loss == current) return;
+        }
         if (!had_overrides) {
             live_lr_ = runtime_lr_.load(std::memory_order_relaxed);
             live_lr_warmup_steps_ = runtime_lr_warmup_steps_.load(std::memory_order_relaxed);
@@ -2110,10 +2154,7 @@ private:
                 : runtime_kl_warmup_steps_.load(std::memory_order_relaxed);
             live_kl_warmup_steps_ = std::max(0, value + direction * std::max(10, value / 10));
         } else {
-            const int value = had_overrides
-                ? live_recon_loss_index_.load(std::memory_order_relaxed)
-                : runtime_recon_loss_index_.load(std::memory_order_relaxed);
-            live_recon_loss_index_ = (value + (direction > 0 ? 1 : 5)) % 6;
+            live_recon_loss_index_ = next_reconstruction_loss;
         }
         publishHtopLiveControls(true);
     }
@@ -2270,6 +2311,7 @@ private:
                     &local_metrics.detection
                 );
                 current_viz->setModelMetrics(local_metrics.model_metrics);
+                current_viz->setModelMetricText(local_metrics.model_metric_text);
                 auto records = metricsHistorySnapshot(history_offset);
                 current_viz->setMetricsHistory(records, history_offset);
                 history_offset += records.size();
@@ -2297,7 +2339,8 @@ private:
                     snapshot.pending_validation_images_reset_ = false;
                 }
                 for (const auto& img : snapshot.pending_images_) {
-                    current_viz->addGeneratedImage(img.pixels, img.w, img.h, img.channels, img.prompt, img.validation);
+                    if (img.text) current_viz->addGeneratedText(img.prompt,img.generation,img.reference,img.details,img.validation);
+                    else current_viz->addGeneratedImage(img.pixels, img.w, img.h, img.channels, img.prompt, img.validation);
                 }
                 snapshot.pending_images_.clear();
 
@@ -2464,6 +2507,8 @@ private:
         int channels = 0;
         std::string prompt;
         bool validation = false;
+        bool text = false;
+        std::string generation, reference, details;
     };
     bool pending_validation_images_reset_ = false;
     bool pending_clear_images_ = false;
@@ -2472,7 +2517,7 @@ private:
 
     struct AnnotationSnapshot {nlohmann::json annotation; nlohmann::json config;};
     std::shared_ptr<const AnnotationSnapshot> staged_annotations_;
-    size_t annotation_generation_=0;
+    std::shared_ptr<const AnnotationSnapshot> pending_annotations_;
 
     struct PendingFrame {
         std::vector<uint8_t> pixels;
@@ -2535,30 +2580,54 @@ private:
 
     VizUpdate takeVizUpdate() {
         VizUpdate snapshot;
-        std::lock_guard<std::mutex> lock(viz_mutex_);
-        snapshot.pending_loss_log_file_ = std::move(pending_loss_log_file_);
-        pending_loss_log_file_.reset();
-        snapshot.pending_loss_log_enabled_ = pending_loss_log_enabled_;
-        pending_loss_log_enabled_.reset();
-        snapshot.pending_clear_images_ = std::exchange(pending_clear_images_, false);
-        snapshot.pending_validation_images_reset_ = std::exchange(pending_validation_images_reset_, false);
-        snapshot.pending_images_.swap(pending_images_);
-        snapshot.context_dirty_ = std::exchange(context_dirty_, false);
-        if (snapshot.context_dirty_) {
-            snapshot.pending_dataset_sample_ = pending_dataset_sample_;
-            snapshot.pending_dataset_image_ = pending_dataset_image_;
-            snapshot.pending_dataset_text_ = pending_dataset_text_;
-            snapshot.pending_projection_image_ = pending_projection_image_;
-            snapshot.pending_understanding_image_ = pending_understanding_image_;
+        std::shared_ptr<const AnnotationSnapshot> annotations;
+        {
+            std::lock_guard<std::mutex> lock(viz_mutex_);
+            snapshot.pending_loss_log_file_ = std::move(pending_loss_log_file_);
+            pending_loss_log_file_.reset();
+            snapshot.pending_loss_log_enabled_ = pending_loss_log_enabled_;
+            pending_loss_log_enabled_.reset();
+            snapshot.pending_clear_images_ = std::exchange(pending_clear_images_, false);
+            snapshot.pending_validation_images_reset_ = std::exchange(pending_validation_images_reset_, false);
+            snapshot.pending_images_.swap(pending_images_);
+            snapshot.context_dirty_ = std::exchange(context_dirty_, false);
+            if (snapshot.context_dirty_) {
+                snapshot.pending_dataset_sample_ = pending_dataset_sample_;
+                snapshot.pending_dataset_image_ = pending_dataset_image_;
+                snapshot.pending_dataset_text_ = pending_dataset_text_;
+                snapshot.pending_projection_image_ = pending_projection_image_;
+                snapshot.pending_understanding_image_ = pending_understanding_image_;
+            }
+            snapshot.layer_blocks_dirty_ = std::exchange(layer_blocks_dirty_, false);
+            if (snapshot.layer_blocks_dirty_) {
+                snapshot.pending_layer_blocks_ = pending_layer_blocks_;
+            }
+            if(snapshot.context_dirty_ || snapshot.layer_blocks_dirty_)annotations=pending_annotations_;
+            snapshot.pending_detections_ = std::move(pending_detections_);
+            pending_detections_.reset();
+            snapshot.pending_detection_overlay_enabled_ = pending_detection_overlay_enabled_;
+            pending_detection_overlay_enabled_.reset();
+            snapshot.pending_detection_score_threshold_ = pending_detection_score_threshold_;
+            pending_detection_score_threshold_.reset();
         }
-        snapshot.layer_blocks_dirty_ = std::exchange(layer_blocks_dirty_, false);
-        if (snapshot.layer_blocks_dirty_) snapshot.pending_layer_blocks_ = pending_layer_blocks_;
-        snapshot.pending_detections_ = std::move(pending_detections_);
-        pending_detections_.reset();
-        snapshot.pending_detection_overlay_enabled_ = pending_detection_overlay_enabled_;
-        pending_detection_overlay_enabled_.reset();
-        snapshot.pending_detection_score_threshold_ = pending_detection_score_threshold_;
-        pending_detection_score_threshold_.reset();
+        // This work runs only for a consumed, completed preview. Neither image
+        // painting nor large tap copies may hold the producer mutex.
+        if (annotations && annotations->annotation.contains("entities") && !annotations->annotation["entities"].empty()) {
+            int w=1,h=1;
+            auto paint=[&](PendingFrame& frame) {
+                w=frame.w;h=frame.h;
+                AnnotationFeatureOverlay::rgb(frame.pixels,w,h,frame.channels);
+                AnnotationFeatureOverlay::geometry(frame.pixels,w,h,annotations->annotation);
+                frame.channels=3;
+            };
+            if(snapshot.pending_dataset_sample_)paint(snapshot.pending_dataset_sample_->frame);
+            if(snapshot.pending_dataset_image_)paint(*snapshot.pending_dataset_image_);
+            if(snapshot.layer_blocks_dirty_ && snapshot.pending_layer_blocks_) {
+                auto frames=*snapshot.pending_layer_blocks_;
+                AnnotationFeatureOverlay::decorate(frames,annotations->annotation,annotations->config,w,h);
+                snapshot.pending_layer_blocks_=std::make_shared<const std::vector<Visualizer::BlockFrame>>(std::move(frames));
+            }
+        }
         return snapshot;
     }
     // Pending Viz-side settings

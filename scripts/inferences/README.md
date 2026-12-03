@@ -1,4 +1,4 @@
-# Inférence native Lumen et VAEConv
+# Inférence native des modèles
 
 Exécuter depuis la racine du dépôt, après compilation de `mimir` :
 
@@ -7,12 +7,59 @@ cmake --build build -j2 --target mimir
 ```
 
 Les chemins ci-dessous sont des exemples à remplacer par vos checkpoints.
-Chaque script accepte `--help` ou `-h`, sans charger de modèle.
+Les scripts Lumen et VAEConv proposent `--help` ou `-h` sans charger de modèle.
+Les arguments requis de VAEText sont indiqués dans la section correspondante.
+
+## Llama importé : passe native et génération d'IDs
+
+L'outil Lua `scripts/tools/convert_external_safetensors.lua` produit une
+architecture MPK et des poids SafeTensors séparés depuis un Llama HF compatible.
+`imported_llama_forward.lua` permet ensuite une passe native ou une génération
+gloutonne avec les **IDs du tokenizer d'origine** :
+
+```sh
+./run_mimir.sh --lua scripts/inferences/imported_llama_forward.lua -- \
+  --architecture exports/llama/architecture.mpk \
+  --weights exports/llama/weights.safetensors \
+  --ids-json prompt_ids.json --out logits.json --max-new-tokens 8
+```
+
+La sortie JSON contient les logits et les IDs ; le décodage en texte nécessite
+le tokenizer HF d'origine. Voir le [guide d'import](../../docs/02-User-Guide/16-Import-External-Llama.md)
+pour les restrictions de cette première version.
+
+## VAEText : prompt naturel vers logits de reconstruction
+
+```sh
+./run_mimir.sh --lua scripts/inferences/vae_text_logits.lua -- \
+  --checkpoint checkpoint/vae_text_windows/final \
+  --prompt "Le chat dort sur le canapé." \
+  --top-k 5 --out /tmp/vae_text_top5.json --no-viz
+```
+
+Le script charge l'architecture et le tokenizer d'un checkpoint RawFolder.
+`--checkpoint`, `--prompt` et `--out` sont requis. Le prompt doit tenir dans
+`seq_len`, avec les tokens de début et de fin ajoutés par le tokenizer.
+Il s'agit d'une reconstruction du prompt, sans génération autorégressive.
+
+Sans `--top-k`, l'export `position_major` contient la liste aplatie `logits`
+de taille `seq_len * vocab_size`. `--top-k N` demande un entier de 1 à
+`vocab_size` et sélectionne les meilleurs logits dans le code natif, avant le
+transfert vers Lua. L'export `position_major_top_k` contient alors
+`positions[].token_ids` (IDs zéro-basés) et `positions[].logits` (valeurs brutes).
+Les deux formats incluent `reconstruction_ids` et `reconstruction`, obtenus par
+argmax avec le tokenizer du checkpoint.
+
+Pour un processus d'inférence persistant, VAEText garde un cache LRU des IDs
+de prompts (32 entrées, 256 Kio maximum), invalidé si le tokenizer change.
+Les logits sont toujours recalculés. Voir le
+[guide VAEText](../../docs/02-User-Guide/11-VAEText.md#prompt-naturel-et-logits)
+pour les options d'entraînement, le parcours des fenêtres et la reprise.
 
 ## Lumen : texte vers image
 
 ```sh
-./bin/mimir --lua scripts/inferences/lumen_text2img.lua -- \
+./bin/mimir --lua scripts/inferences/lumen_text2img_generate.lua -- \
   --checkpoint checkpoints/lumen_diffusion \
   --vae-checkpoint checkpoint/mon_vae \
   --prompt "un paysage de montagne au lever du soleil" \
@@ -34,11 +81,11 @@ positive avec `--vae-scale`. Sa sortie ne valide pas la qualité du modèle.
 ## VAEConv : image vers latent, puis latent vers image
 
 ```sh
-./bin/mimir --lua scripts/inferences/infer_vae_conv.lua -- \
+./bin/mimir --lua scripts/inferences/infer_vae_conv_generate.lua -- \
   --encode --checkpoint checkpoint/mon_vae \
   --input image.ppm --output outputs/image.raw
 
-./bin/mimir --lua scripts/inferences/infer_vae_conv.lua -- \
+./bin/mimir --lua scripts/inferences/infer_vae_conv_generate.lua -- \
   --decode --checkpoint checkpoint/mon_vae \
   --input outputs/image.raw --output outputs/reconstruction.ppm
 ```
@@ -55,17 +102,18 @@ Avec `raw_folder`, les dimensions et la configuration proviennent du checkpoint,
 et la normalisation du décodeur est déduite des couches sérialisées pour les
 anciens checkpoints. Le chargement du décodeur est partiel : les poids de
 l'encodeur présents dans le checkpoint complet ne sont pas utilisés.
-Le mode SafeTensors existant exige une configuration modèle correspondante
-fournie au binaire via `--config` ; il ne lit pas automatiquement la configuration
-depuis l'en-tête SafeTensors.
+Un SafeTensors natif contenant `model/architecture_json` fournit aussi la
+configuration au script. Pour un ancien export sans ces métadonnées,
+`--config chemin/config.json` doit fournir la configuration correspondante.
 
-Un dossier parent contenant des sous-dossiers `epoch_*` est accepté par les deux
-scripts via le résolveur de checkpoints du projet.
+Le résolveur de checkpoints accepte aussi un dossier parent de run contenant
+des sous-dossiers `epoch_*`, `step_*` ou `final`, puis choisit un candidat selon
+la progression sauvegardée.
 
 ## VAEConv : édition interactive d'image
 
 ```sh
-./bin/mimir --lua scripts/inferences/edit_vae_conv.lua -- \
+./bin/mimir --lua scripts/inferences/generate_edit_vae_conv.lua -- \
   --checkpoint checkpoint/mon_vae \
   --input photo.ppm --output outputs/edition.ppm
 ```

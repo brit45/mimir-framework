@@ -5,6 +5,7 @@
 local DEFAULT_CONFIG_PATH = "configs/t5.json"
 local Args = dofile(ROOTWORK.."/scripts/modules/args.lua")
 local opts = Args.parse(arg) or {}
+local TrainingDataset = dofile((ROOTWORK or ".").."/scripts/modules/training_dataset.lua")
 local cli_config_path =
     Args.get_str(opts, "conf", Args.get_str(opts, "config", DEFAULT_CONFIG_PATH))
 
@@ -62,17 +63,10 @@ apply_cli(CONF.training, "ddp", "ddp", Args.get_bool)
 
 -- Les overrides structurés ont la priorité sur les raccourcis CLI.
 CONF = Args.apply_overrides(CONF, opts)
+local dataset_selection = TrainingDataset.resolve(opts, {aliases={"text-path","corpus","dataset-root","context-dir"},
+  config=CONF.dataset,formats={"plain_utf8"}})
+CONF.dataset.text_path = dataset_selection.source
 
-local function require_readable_file(path, label)
-  assert(type(path) == "string" and path ~= "",
-         label .. " path is missing from the T5 configuration")
-  local file, open_err = io.open(path, "rb")
-  assert(file,
-         string.format("%s not found or unreadable: %s (%s). "
-                       .. "Update '%s' or pass another --conf file.",
-                       label, path, tostring(open_err), cli_config_path))
-  return file
-end
 
 local model_cfg = CONF.model
 local train_cfg = CONF.training
@@ -94,9 +88,7 @@ model_cfg.encoder_only = false
 
 math.randomseed(tonumber(train_cfg.seed) or 1337)
 
-local corpus_file = require_readable_file(CONF.dataset.text_path, "training corpus")
-local corpus = corpus_file:read("*a")
-corpus_file:close()
+local corpus = TrainingDataset.read_text(dataset_selection)
 
 local tokenizer_path = tokenizer_cfg.path
 if opts["checkpoint-dir"] and not opts.tokenizer then

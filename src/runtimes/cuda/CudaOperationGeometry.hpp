@@ -16,7 +16,7 @@ struct Norm {
         const long long space=1LL*l.input_height*l.input_width;
         if (channels<=0 || groups<=0 || groups>channels || channels%groups ||
             l.input_height<=0 || l.input_width<=0 || space>INT_MAX ||
-            1LL*channels*space>INT_MAX || count!=static_cast<size_t>(channels*space) || !(l.eps>0.f)) return false;
+            1LL*channels*space>INT_MAX || count!=static_cast<size_t>(channels*space) || !(l.eps>0.f) || !std::isfinite(l.eps)) return false;
         spatial=space;
         if(l.type_enum==LayerType::InstanceNorm2d && l.affine && !l.use_bias)return false; // CPU forward always reads beta.
         return !l.affine || (l.getWeights() && l.getWeightsSize()>=static_cast<size_t>(channels)*(l.use_bias?2:1));
@@ -64,12 +64,12 @@ struct Pool {
         if (l.type_enum==LayerType::GlobalAvgPool2d || l.type_enum==LayerType::AdaptiveAvgPool2d) {
             kh=h; kw=w; sh=sw=1; ph=pw=0; oh=ow=1; return true;
         }
-        kh=one?(l.kernel_h>0?l.kernel_h:2):l.get_kernel_h();
-        sh=one?(l.stride_h>0?l.stride_h:kh):l.get_stride_h();
-        ph=one?(l.pad_h>=0?l.pad_h:0):l.get_pad_h();
-        kw=one?1:(maximum?kh:l.get_kernel_w());
-        sw=one?1:(maximum?sh:l.get_stride_w());
-        pw=one?0:(maximum?ph:l.get_pad_w());
+        kh=one?(l.kernel_h>0?l.kernel_h:(l.kernel_size>0?l.kernel_size:2)):l.get_kernel_h();
+        sh=one?(l.stride_h>0?l.get_stride_h():kh):l.get_stride_h();
+        ph=l.get_pad_h();
+        kw=one?1:l.get_kernel_w();
+        sw=one?1:l.get_stride_w();
+        pw=one?0:l.get_pad_w();
         const long long nh=1LL*h+2LL*ph-kh,nw=1LL*w+2LL*pw-kw;
         if (kh<=0 || kw<=0 || sh<=0 || sw<=0 || ph<0 || pw<0 || nh<0 || nw<0 || nh/sh+1>INT_MAX || nw/sw+1>INT_MAX) return false;
         oh=nh/sh+1; ow=nw/sw+1;
@@ -191,10 +191,8 @@ struct ExtendedConv {
         mode=l.type_enum==LayerType::Conv1d?1:(l.type_enum==LayerType::DepthwiseConv2d?2:3);
         ic=l.in_channels>0?l.in_channels:1;oc=mode==2?ic:(l.out_channels>0?l.out_channels:1);
         h=mode==1?static_cast<int>(n/ic):l.input_height;w=mode==1?1:l.input_width;
-        kh=l.kernel_h>0?l.kernel_h:3;kw=mode==1?1:kh;
-        stride=mode==3?l.get_stride_h():(l.stride_h>0?l.stride_h:1);pad=mode==3?l.get_pad_h():(l.pad_h>=0?l.pad_h:0);
-        // Raw legacy fields and getters must describe the same CPU forward/backward.
-        if(kh!=l.get_kernel_h() || stride!=l.get_stride_h() || pad!=l.get_pad_h())return false;
+        kh=l.get_kernel_h();kw=mode==1?1:kh;
+        stride=l.get_stride_h();pad=l.get_pad_h();
         if(h<=0 || w<=0 || kh<=0 || stride<=0 || pad<0 || 1LL*ic*h*w>INT_MAX || n!=static_cast<size_t>(1LL*ic*h*w))return false;
         const long long nh=mode==3?(1LL*h-1)*stride-2LL*pad+kh:1LL*h+2LL*pad-kh;
         const long long nw=mode==1?1:(mode==3?(1LL*w-1)*stride-2LL*pad+kw:1LL*w+2LL*pad-kw);
@@ -291,7 +289,7 @@ inline bool batchNormType(LayerType t){return t==LayerType::BatchNorm1d || t==La
 struct BatchNorm {
     int channels=0,spatial=1,batch=0;bool affine=false,bias=false,running=false;
     bool valid(const Layer& l,size_t n){
-        if(!n || n>INT_MAX || !(l.eps>0.f))return false;
+        if(!n || n>INT_MAX || !(l.eps>0.f) || !std::isfinite(l.eps))return false;
         channels=l.in_channels>0?l.in_channels:l.out_channels;
         if(channels<=0 && !l.running_mean.empty())channels=l.running_mean.size();
         if(channels<=0 && l.affine && l.getWeights()){const size_t z=l.getWeightsSize();channels=l.use_bias && z%2==0?z/2:z;}
@@ -312,6 +310,9 @@ struct Attention {
     int ed=0,ked=0,heads=0,q=0,k=0;bool cross=false,causal=false;int qbias=-1,obias=-1;
     size_t mainParameters=0,output=0;
     bool valid(const Layer& l,const std::vector<const std::vector<float>*>& in,bool backward=false){
+        // CPU selects a different packed projection/rotary attention contract
+        // for this variant. The ordinary GPU kernels cannot execute it.
+        if(l.type_enum==LayerType::MultiHeadAttention && l.num_kv_heads>0 && l.rope_theta>0.f)return false;
         if(in.empty() || !in[0] || in[0]->empty() || in[0]->size()>INT_MAX)return false;
         cross=l.type_enum==LayerType::CrossAttention;causal=l.causal;heads=l.num_heads>0?l.num_heads:1;
         ed=l.embed_dim>0?l.embed_dim:(cross?(l.head_dim>0 && 1LL*l.head_dim*heads<=INT_MAX?l.head_dim*heads:0):in[0]->size());

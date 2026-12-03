@@ -58,7 +58,24 @@ inline const char* latentVectorGroupName(LatentVectorGroup group) {
     return "Vecteurs";
 }
 
+struct TokenVectorNeighbor {
+    size_t point = 0;
+    float cosine = 0.f;
+    float pearson = 0.f;
+    bool pearson_defined = false;
+};
+struct TokenVectorDescription {
+    int id = -1;
+    std::string term;
+    float energy_entropy_bits = 0.f;
+    bool energy_defined = false;
+    float prediction_entropy_bits = -1.f;
+    std::vector<float> components;
+    std::vector<TokenVectorNeighbor> neighbors;
+};
+
 struct LatentVectorSample {
+    TokenVectorDescription token;
     std::string label;
     LatentVectorGroup group = LatentVectorGroup::TokenEmbedding;
     std::vector<float> values;
@@ -89,6 +106,7 @@ struct LatentSpaceRawSnapshot {
 };
 
 struct LatentSpacePoint {
+    TokenVectorDescription token;
     std::array<float, 3> position{{0.0f, 0.0f, 0.0f}};
     std::string label;
     LatentVectorGroup group = LatentVectorGroup::TokenEmbedding;
@@ -118,6 +136,8 @@ struct LiveWeightCoefficient {
     bool has_delta = false;
     size_t point_index = std::numeric_limits<size_t>::max();
     bool is_bias = false, mapped = false;
+    std::vector<size_t> kernel_shape;
+    std::vector<size_t> kernel_coordinate;
 };
 struct LiveWeightLink {
     size_t source = 0, target = 0, coefficient_index = 0;
@@ -228,6 +248,45 @@ inline LatentSpaceProjection projectLatentSpace3D(const LatentSpaceRawSnapshot& 
     }
     if (valid.empty()) return result;
 
+    // Term comparisons stay in the measured feature space, before PCA. Never
+    // compare different layers, widths or sampled windows as semantic peers.
+    auto describe_terms = [&] {
+        for (size_t i=0;i<result.points.size();++i) {
+            auto& token=result.points[i].token;
+            token=valid[i]->token;
+            if(token.id<0 || token.term.empty()) continue;
+            const auto& values=valid[i]->values;
+            token.components.assign(values.begin(),values.begin()+std::min<size_t>(8,values.size()));
+            double energy=0.;for(float x:values)energy+=double(x)*x;
+            token.energy_defined=energy>1e-30;
+            if(token.energy_defined)for(float x:values) {
+                const double probability=double(x)*x/energy;
+                if(probability>0.)token.energy_entropy_bits-=float(probability*std::log2(probability));
+            }
+            for(size_t j=0;j<valid.size();++j) {
+                const auto& other=*valid[j];
+                if(i==j || other.token.id<0 || other.layer!=valid[i]->layer ||
+                    other.group!=valid[i]->group || other.original_dimension!=valid[i]->original_dimension ||
+                    other.feature_offset!=valid[i]->feature_offset || other.values.size()!=values.size())continue;
+                double dot=0.,ee=0.,sx=0.,sy=0.,xx=0.,yy=0.;
+                for(size_t k=0;k<values.size();++k) {
+                    const double x=values[k],y=other.values[k];dot+=x*y;ee+=y*y;sx+=x;sy+=y;xx+=x*x;yy+=y*y;
+                }
+                if(energy<=1e-30 || ee<=1e-30)continue;
+                TokenVectorNeighbor neighbor;neighbor.point=j;
+                neighbor.cosine=float(std::clamp(dot/std::sqrt(energy*ee),-1.,1.));
+                const double vx=xx-sx*sx/values.size(),vy=yy-sy*sy/values.size();
+                neighbor.pearson_defined=vx>1e-20 && vy>1e-20;
+                if(neighbor.pearson_defined)neighbor.pearson=float(std::clamp(
+                    (dot-sx*sy/values.size())/std::sqrt(vx*vy),-1.,1.));
+                token.neighbors.push_back(neighbor);
+            }
+            std::stable_sort(token.neighbors.begin(),token.neighbors.end(),[](const auto& a,const auto& b){
+                return a.cosine>b.cosine;
+            });
+            if(token.neighbors.size()>3)token.neighbors.resize(3);
+        }
+    };
     const size_t count = valid.size();
     std::vector<double> rows(count * dimension, 0.0);
     std::vector<double> mean(dimension, 0.0);
@@ -278,6 +337,7 @@ inline LatentSpaceProjection projectLatentSpace3D(const LatentSpaceRawSnapshot& 
             point.feature_offset=sample.feature_offset;point.sampled_dimension=sample.values.size();
             result.points.push_back(std::move(point));
         }
+        describe_terms();
         return result;
     }
 
@@ -373,6 +433,7 @@ inline LatentSpaceProjection projectLatentSpace3D(const LatentSpaceRawSnapshot& 
         point.sampled_dimension = sample.values.size();
         result.points.push_back(std::move(point));
     }
+    describe_terms();
     return result;
 }
 
@@ -493,7 +554,8 @@ inline bool liveWeightSchemaEqual(const LiveWeightNetworkSnapshot& a,
         if (x.key != y.key || x.parameter_index != y.parameter_index || x.layer != y.layer ||
             x.source_layer != y.source_layer || x.target_layer != y.target_layer ||
             x.input_unit != y.input_unit || x.output_unit != y.output_unit ||
-            x.is_bias != y.is_bias || x.mapped != y.mapped) return false;
+            x.is_bias != y.is_bias || x.mapped != y.mapped ||
+            x.kernel_shape != y.kernel_shape || x.kernel_coordinate != y.kernel_coordinate) return false;
     }
     return true;
 }
@@ -539,6 +601,8 @@ inline LatentSpaceProjection projectLiveWeightNetwork3D(const LatentSpaceRawSnap
         coefficient.key = sample.key; coefficient.label = sample.label;
         coefficient.parameter_index = sample.parameter_index; coefficient.value = sample.value;
         coefficient.is_bias = sample.is_bias;
+        coefficient.kernel_shape = sample.kernel_shape;
+        coefficient.kernel_coordinate = sample.kernel_coordinate;
         coefficient.has_delta = baseline && std::isfinite(previous->live_weights.weights[index].value);
         if (coefficient.has_delta)
             coefficient.delta = static_cast<double>(sample.value) - previous->live_weights.weights[index].value;
@@ -647,6 +711,7 @@ struct LatentSpaceControl {
     }
     void clearCorrelations() {
         std::lock_guard<std::mutex> lock(session_mutex_);
+        report_projections_[1].reset();
         resetCorrelationHistory(correlations_enabled.load(std::memory_order_acquire));
         if (correlations_enabled.load(std::memory_order_acquire))
             setMessage("Historique effacé : nouvelles observations attendues…");
@@ -736,6 +801,7 @@ struct LatentSpaceControl {
     uint64_t resetSession(std::string model_name,std::string architecture,bool active=true) {
         std::lock_guard<std::mutex> lock(session_mutex_);
         const uint64_t token=generation.fetch_add(1,std::memory_order_acq_rel)+1;
+        report_projections_={};
         latest_revision_=0;
         capture_inflight_=false;
         awaiting_raw_=false;
@@ -888,6 +954,7 @@ struct LatentSpaceControl {
         const std::string correlation_message = projection.correlation_status;
         auto immutable = std::make_shared<const LatentSpaceProjection>(std::move(projection));
         if (published) *published = immutable;
+        report_projections_[correlations?1:neurons?2:live_weights?3:0]=immutable;
         std::atomic_store_explicit(&projection_, std::move(immutable), std::memory_order_release);
         finishInflight();
         const bool pending=requested.load(std::memory_order_acquire);
@@ -897,6 +964,12 @@ struct LatentSpaceControl {
                            : (correlations ? correlation_message : live_weights ? "Poids actifs DL prêts"
                                            : neurons ? "Répartition des neurones prête" : "Projection 3D prête"));
         return true;
+    }
+    std::vector<std::shared_ptr<const LatentSpaceProjection>> reportProjectionSnapshots() const {
+        std::lock_guard<std::mutex> lock(session_mutex_);
+        std::vector<std::shared_ptr<const LatentSpaceProjection>> result;
+        for(const auto& projection:report_projections_)if(projection)result.push_back(projection);
+        return result;
     }
     std::shared_ptr<const LatentSpaceProjection> projectionSnapshot() const {
         return std::atomic_load_explicit(&projection_,std::memory_order_acquire);
@@ -951,6 +1024,7 @@ private:
     std::string message_;
     std::shared_ptr<const LatentSpaceRawSnapshot> pending_raw_;
     std::shared_ptr<const LatentSpaceProjection> projection_;
+    std::array<std::shared_ptr<const LatentSpaceProjection>,4> report_projections_{};
     std::vector<LatentCorrelationObservation> pending_correlations_;
     uint64_t last_correlation_forward_serial_ = 0;
     uint64_t last_correlation_data_revision_ = 0;

@@ -6,11 +6,11 @@ renvoie à un atelier progressif, avec un résultat concret et ses prérequis.
 
 ## Poser les responsabilités
 
-Le graphe DL doit être défini en C/C++ dans une **classe héritant de `Model`**.
-La configuration et l'exécution appartiennent à Lua, JSON et aux autres bridges.
-Le seul autre moyen de décrire une architecture est **MPK**, encore expérimental
-et pas encore entièrement exploitable en production. Le chargement d'un package
-ne démontre pas l'équivalence de sa reconstruction avec un modèle natif.
+Les architectures du registre sont définies en C/C++ dans une classe dérivée de
+`Model`. JavaScript permet aussi de composer les couches dans `nn.Module` ou
+`nn.Sequential`, puis de construire leur graphe natif. Les scripts et JSON
+pilotent les modèles ; MPK conserve l’architecture sans les poids, dans le
+périmètre des opérateurs pris en charge.
 
 Lisez le [contrat des architectures](../07-Devs/08-Architecture-Contract.md)
 avant de commencer un modèle ou de convertir une structure existante.
@@ -44,6 +44,7 @@ nécessaires.
 | 8 | Build, portabilité, AMP et DDP | [Compilation et distribution](16-Tuto-Compilation-Portabilite-AMP-DDP.md) : options compilées et options de run distinguées |
 | 9 | Scripts, exports, tests et contribution | [Workflow de développement](17-Tuto-Scripting-Exports-Tests-Contribution.md) : artefact vérifié et validation reproductible |
 | 10 | Architectures C++ | [Ajouter un modèle](02-Tuto-Ajouter-Modele.md) : classe dérivée de `Model`, factory et test |
+| Option | Architecture objet JS | [Composer et exporter un prototype](18-Tuto-Architecture-JavaScript.md) : couches, gradients natifs et rechargement MPK avec poids séparés |
 | 11 | Layers, autograd et noyaux | [Ajouter une opération](05-Tuto-Ajouter-Op.md) : contrat de formes, calculs runtime et gradients vérifiés |
 | 12 | Backends et routage | [Ajouter ou modifier un runtime](04-Tuto-Modifier-Ou-Ajouter-Runtime.md) : choix du backend et repli explicites |
 | Option | Packages d'architecture expérimentaux | [Créer un MPK](09-Tuto-Creer-MPK.md) : spécification inspectée, avec limites de reconstruction documentées |

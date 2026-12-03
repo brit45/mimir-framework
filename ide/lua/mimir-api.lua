@@ -168,7 +168,8 @@ function Mimir.Benchmark.now() end
 ---@field viz_taps_max_side? int @Limite taille preview "viz taps" (si viz active)
 ---@field viz_registered_tips_only? bool @N'affiche que les couches repérées par l'architecture
 ---@field validate_every_steps? int @Validation toutes les N étapes d'optimizer (0 = désactivé)
----@field validate_items? int @Nombre d'items évalués par validation
+---@field validate_items? int @Nombre maximal de fenêtres évaluées par validation
+---@field validate_window_stride_tokens? integer @VAEText : espacement fixe des fenêtres, >= seq_len ; défaut 8*seq_len
 ---@field validate_holdout? bool @Active un split holdout (si supporté par le script/archi)
 ---@field validate_holdout_frac? float @Fraction du dataset allouée au holdout
 ---@field validate_holdout_items? int @Nombre d'items holdout (optionnel, selon script)
@@ -176,7 +177,7 @@ function Mimir.Benchmark.now() end
 ---@field kl_beta? float @Coefficient KL modifiable en direct pour les modèles VAE
 ---@field vae_kl_beta? float @Valeur initiale historique de kl_beta
 ---@field kl_warmup_steps? int @Warmup KL modifiable en direct pour les modèles VAE
----@field recon_loss? string @Loss VAE modifiable en direct: mse, mae/l1, huber, charbonnier, gaussian_nll ou bce
+---@field recon_loss? string @Loss selon topologie : ce (cross_entropy/cross-entropy/xent) pour logits de tokens ; mse, mae/l1, huber, charbonnier, gaussian_nll ou bce pour pixels
 ---@field ssim_weight? float @Poids SSIM modifiable en direct pour les VAE image
 ---@field spectral_weight? float @Poids spectral modifiable en direct pour les VAE image
 ---@field marker_wass_scale? float @Échelle Wasserstein modifiable en direct pour les VAE image
@@ -236,11 +237,28 @@ function Mimir.Benchmark.now() end
 ---@field encoder_causal? boolean @Attention causale de l'encodeur (défaut false), indépendante du décodeur
 ---@field decoder_causal? boolean @Attention causale du décodeur
 ---@field text_mask_ratio? number @Fraction de tokens masqués pendant l'entraînement, dans [0,1[ (0.15)
+---@field text_mask_warmup_steps? integer @Montée progressive du masquage ; nouveau VAEText v3=1000, anciens=0
+---@field posterior_warmup_steps? integer @Étapes z=mu avant échantillonnage demandé ; nouveau VAEText v3=3000, anciens=0
+---@field posterior_noise_warmup_steps? integer @Montée progressive de l'écart type du posterior après warmup ; nouveau VAEText v3=1000, anciens=0
 ---@field content_weight? number @Poids CE du contenu textuel prédit depuis mu (0.1)
----@field text_context_version? integer @Version de topologie sérialisée : 1 historique, 2 contextuelle
+---@field text_context_version? integer @Version de topologie sérialisée : 1 historique, 2 contextuelle, 3 latents structurés
 ---@field content_dim? integer @Taille de la tête de contenu ; vocab_size en version 2
+---@field text_window_mode? "all"|"sample" @Natif absent=sample ; script officiel nouveau run=all
+---@field text_tokenization? "words"|"bpe" @Encodage entraînement/validation/prompts ; absent=words, CLI auto résout selon tokenizer
+---@field steps_per_epoch? integer @VAEText all : 0=passe corpus complète ; positif=budget, curseur conservé
+---@field text_token_cache_dir? string @Cache incrémental ; défaut <checkpoint_dir>/token-cache
+---@field text_token_cache_block_bytes? integer @Bloc natif 1..16 Mio ; défaut 262144, CLI au moins 64
+---@field autosave_every_steps? integer @VAEText all : cadence checkpoints step_N ; 0 désactive
+---@field text_window_trace? boolean @Écrit text_windows.jsonl ; défaut false
+---@field enable_conditional_encoder? boolean
+---@field enable_context_heads? boolean
+---@field correlation_train? VAETextCorrelationProbe[] @Triplets annotés utilisés pour superviser mu
+---@field correlation_validation? VAETextCorrelationProbe[] @Triplets séparés, évalués sans backward
+---@field correlation_weight? number @Poids de la perte contrastive ; défaut 0.1
+---@field correlation_margin? number @Marge cosine dans ]0,2] ; défaut 0.2
+---@field reinforce_weight? number @Poids REINFORCE sur reconstruction ; défaut 0 (désactivé)
 ---@field dropout? float
--- Training helper defaults (Model::trainStepVAEText)
+-- Entraînement natif via VAETextModel::trainStep et VAETraining::trainText.
 ---@field image_dim? int
 ---@field output_dim? int
 ---@field target_tensor? string
@@ -260,9 +278,32 @@ function Mimir.Benchmark.now() end
 ---@field align_weight? float
 ---@field kl_beta? float
 ---@field kl_warmup_steps? int
----@field recon_loss? string @"ce"|"mse"
+---@field recon_loss? "ce"|"cross_entropy"|"cross-entropy"|"xent" @VAEText à logits : CE requise, alias normalisés en ce ; autres pertes refusées
 ---@field logvar_clip_min? float
 ---@field logvar_clip_max? float
+
+---@class VAETextCorrelationProbe
+---@field kind "concept"|"theme"
+---@field anchor string
+---@field positive string
+---@field negative string
+
+---@class VAETextForwardOptions
+---@field top_k? integer @Positif et <= vocab_size ; absent conserve la liste complète
+
+---@class VAETextTopKPosition
+---@field token_ids integer[] @IDs zéro-basés classés par logit décroissant, puis ID croissant
+---@field logits number[] @Logits bruts correspondants, sans softmax
+
+---@class VAETextTopKResult
+---@field seq_len integer
+---@field vocab_size integer
+---@field top_k integer
+---@field layout "position_major_top_k"
+---@field task "reconstruction"
+---@field positions VAETextTopKPosition[] @Table Lua indexée à partir de 1
+---@field reconstruction_ids integer[] @Argmax zéro-basé pour chaque position
+---@field reconstruction string
 
 ---@class ViTConfig: ModelConfig
 ---@field num_tokens? int @Nombre de tokens/patches (entrée = num_tokens*d_model)
@@ -729,6 +770,8 @@ function Mimir.Model.get_config() end
 ---@param seed? integer
 ---@return boolean ok
 ---@return table|string stats_or_error
+---Pour un index : tous profils/splits lus pour la couverture ; seul le train du profil sélectionné entraîne les poids.
+---IDs/BPE existants conservés ; compteurs tokenizer_scan_* via Model.get_config().
 function Mimir.Model.causal_lm_prepare_corpus(corpus_path, tokenizer_path, bpe_merges, seed) end
 
 ---Entraîne le modèle causal sur son corpus préparé jusqu'au nombre de steps demandé.
@@ -740,16 +783,18 @@ function Mimir.Model.causal_lm_prepare_corpus(corpus_path, tokenizer_path, bpe_m
 function Mimir.Model.causal_lm_train(steps, learning_rate, seed) end
 
 ---@param prompt string
----@param options? table
+---@param options? table trace_tokens=true returns native token IDs; raw_prompt=true bypasses chat formatting; use_system_prompt=false omits the system section; thinking=true enables declared reflection with max_thinking_tokens=32 within max_new_tokens.
 ---@return string? response
 ---@return string? err
+---@return table? trace Fields usage (prompt_tokens, completion_tokens, total_tokens, reasoning_tokens), prompt, generated and steps (logits_position base 0, selected_token_id, first-step logits and sampling probabilities, control_phase and forced_control); only when trace_tokens=true.
 function Mimir.Model.causal_lm_generate(prompt, options) end
 
 ---@param message string
 ---@param memory_path? string
----@param options? table
+---@param options? table raw_prompt=true bypasses memory and chat formatting; use_system_prompt=false omits the system section; thinking=true enables declared reflection with max_thinking_tokens=32 within max_new_tokens.
 ---@return string? response
 ---@return string? err
+---@return table? trace Fields usage (prompt_tokens, completion_tokens, total_tokens, reasoning_tokens), prompt, generated and steps; only when options.trace_tokens=true.
 function Mimir.Model.causal_lm_chat(message, memory_path, options) end
 
 ---@param memory_path? string
@@ -777,6 +822,17 @@ function Mimir.Model.create_empty(model_type, config) end
 ---@return string? arch_or_err
 function Mimir.Model.create_from_config(cfg) end
 
+---Construire un graphe natif validé ; allocation et initialisation séparées.
+---@param descriptor table name, config, input_shape, layers et output.
+---@return boolean ok
+---@return string? err
+function Mimir.Model.create_from_graph(descriptor) end
+
+---Identité de l'instance native courante ; ne fait pas partie des checkpoints.
+---@return string? identity
+---@return string? err
+function Mimir.Model.instance_id() end
+
 ---[COMPAT] Reconstruit le modèle courant via le registre.
 ---Préférez `Mimir.Model.create(type, cfg)`.
 ---Retour: ok + nombre de paramètres (scalars).
@@ -785,7 +841,8 @@ function Mimir.Model.create_from_config(cfg) end
 function Mimir.Model.build() end
 
 ---Entraîner le modèle courant.
----Nécessite un dataset chargé et des séquences préparées via `Mimir.Dataset.prepare_sequences(max_seq_len)`.
+---Nécessite un dataset chargé ; préparation des entrées selon l'architecture.
+---VAEText all lit ses fenêtres depuis le cache natif, sans Dataset.prepare_sequences.
 ---@param epochs integer @Nombre d'epochs
 ---@param learning_rate number @LR (ex: 3e-4)
 ---@return boolean ok
@@ -940,7 +997,11 @@ function Mimir.Model.push_layer(name, layer_type, params_count, params) end
 function Mimir.Model.set_layer_io(layer_name, inputs, output) end
 
 ---Forward pass (si exposé par l'implémentation).
----Mode training activé par défaut pour permettre le backward pass.
+---Mode training activé par défaut pour permettre le backward pass des tableaux.
+---VAEText accepte aussi un prompt naturel (inférence seulement), avec liste complète
+---seq_len*vocab_size ou résultat top-k natif via le troisième argument.
+---@overload fun(prompt: string, training?: boolean): (float[]|nil, string?)
+---@overload fun(prompt: string, training: boolean, options: VAETextForwardOptions): (VAETextTopKResult|float[]|nil, string?)
 ---@param input TokenIds|float[]|table<string, number[]> @Liste simple ou tenseurs nommés; `text_ids` conserve le chemin entier
 ---@param training? bool @Mode training (défaut: true) pour calculer les gradients
 ---@return float[]|nil @Sortie du modèle
@@ -1567,10 +1628,12 @@ Mimir.Tokenizer = {}
 ---@return boolean ok
 function Mimir.Tokenizer.create(max_vocab) end
 
----Tokeniser un texte (word/BPE selon impl).
+---Tokeniser sans enrichir le vocabulaire. Le mode par défaut utilise tokenizeBPE.
 ---@param text string
+---@param mode? "bpe"|"words" @words applique la segmentation native par mots même si BPE est actif.
 ---@return TokenIds tokens
-function Mimir.Tokenizer.tokenize(text) end
+---@return string? err
+function Mimir.Tokenizer.tokenize(text, mode) end
 
 ---Dé-tokeniser une séquence (ids -> texte).
 ---@param tokens TokenIds
@@ -1730,6 +1793,7 @@ function Mimir.Tokenizer.extract_keywords(text, top_k) end
 ---@field quality? {caption_verified: boolean, relations_verified: boolean}
 
 ---@class DatasetItem
+---@field dataset_metadata? table Profil, split, format, index, empreinte et informations de groupe du manifeste.
 ---@field text_file? string Chemin du fichier texte
 ---@field image_file? string Chemin du fichier image
 ---@field audio_file? string Chemin du fichier audio
@@ -1755,10 +1819,10 @@ function Mimir.Tokenizer.extract_keywords(text, top_k) end
 ---@class MimirDatasetAPI
 Mimir.Dataset = {}
 
---- Charge un dataset depuis un répertoire.
+--- Charge un dataset depuis un répertoire, un index JSON ou un fichier texte.
 ---
 --- Signature:
----   `Mimir.Dataset.load(dir, target_w?, target_h?, min_modalities?, use_cache?, cache_path?, max_ram_mb?, lazy_loading?)`
+---   `Mimir.Dataset.load(dir, target_w?, target_h?, min_modalities?, use_cache?, cache_path?, max_ram_mb?, lazy_loading?, profile?, split?)`
 ---
 --- Si `use_cache` vaut `true`, utilise le cache JSON via `loadDatasetCached()`.
 ---@param dir string
@@ -1769,9 +1833,11 @@ Mimir.Dataset = {}
 ---@param cache_path? string
 ---@param max_ram_mb? integer
 ---@param lazy_loading? boolean
+---@param profile? string Profil de dataset.index.json (défaut: default_profile).
+---@param split? string train, validation ou test (défaut: train).
 ---@return boolean ok
 ---@return integer|string count_or_err @Nombre d'items si ok, sinon message d'erreur
-function Mimir.Dataset.load(dir, target_w, target_h, min_modalities, use_cache, cache_path, max_ram_mb, lazy_loading) end
+function Mimir.Dataset.load(dir, target_w, target_h, min_modalities, use_cache, cache_path, max_ram_mb, lazy_loading, profile, split) end
 
 ---Récupérer un item du dataset par son index (1-based).
 ---Charge les pixels RGB par défaut; passer false pour ne lire que texte et métadonnées.
@@ -2313,6 +2379,55 @@ function Mimir.IO.suppress_stdout_logs(enabled) end
 function Mimir.IO.suppressStdoutLogs(enabled) end
 
 --=============================================================================
+-- Module: Mimir.FPGA
+--=============================================================================
+
+---@class MimirFpgaAPI
+Mimir.FPGA = {}
+
+---Piloter la LED RGB intégrée de l'iCESugar-Pro.
+---Chaque couleur active expire automatiquement après au plus 5 s.
+---Le contrôle exige MIMIR_FPGA_ALLOW_RGB_LED=1 et un firmware compatible.
+---@param color "off"|"red"|"green"|"yellow"|"blue"|"magenta"|"cyan"|"white"
+---@param lease_seconds? integer @1..5; pour "off", omettre la durée ou passer 0
+---@return boolean ok
+---@return string? err
+function Mimir.FPGA.set_rgb_led(color, lease_seconds) end
+
+---Alias camelCase de `set_rgb_led`.
+---@param color "off"|"red"|"green"|"yellow"|"blue"|"magenta"|"cyan"|"white"
+---@param lease_seconds? integer
+---@return boolean ok
+---@return string? err
+function Mimir.FPGA.setRgbLed(color, lease_seconds) end
+
+---Lire une entrée numérique du connecteur d'extension.
+---`site` est le nom de pastille indiqué dans le brochage officiel, par exemple `T6`.
+---Les broches démarrent en haute impédance; les signaux flottants ne sont pas filtrés.
+---@param connector "P2"|"P3"|"P4"|"P5"|"P6"
+---@param site string
+---@return boolean|nil level
+---@return string? err
+function Mimir.FPGA.read_gpio(connector, site) end
+
+---Libérer une broche et la remettre en entrée haute impédance.
+---@param connector "P2"|"P3"|"P4"|"P5"|"P6"
+---@param site string
+---@return boolean ok
+---@return string? err
+function Mimir.FPGA.set_gpio_input(connector, site) end
+
+---Écrire un niveau logique 0/1 pour une durée maximale de 5 s.
+---Niveaux 3,3 V uniquement; exige MIMIR_FPGA_ALLOW_GPIO=1.
+---@param connector "P2"|"P3"|"P4"|"P5"|"P6"
+---@param site string
+---@param level 0|1
+---@param lease_seconds? integer @1..5
+---@return boolean ok
+---@return string? err
+function Mimir.FPGA.write_gpio(connector, site, level, lease_seconds) end
+
+--=============================================================================
 -- Mimir.Serialization API (v2.4.0)
 --=============================================================================
 -- Nouveau système de sérialisation avec 3 formats :
@@ -2327,8 +2442,9 @@ Mimir.Serialization = {}
 ---| "safetensors"|"st" # Format production (défaut)
 ---| "raw_folder"|"raw"|"folder" # Dossier brut avec checksums
 ---| "debug_json"|"debug"|"json" # JSON d'inspection
+---| "onnx" # Graphe d’inférence séquentiel FLOAT32, opset 13
 
----@alias DetectedSerializationFormat "SAFETENSORS"|"RAWFOLDER"|"DEBUGJSON"
+---@alias DetectedSerializationFormat "SAFETENSORS"|"RAWFOLDER"|"DEBUGJSON"|"ONNX"
 
 ---@class SaveOptions
 ---@field save_tokenizer? boolean @Sauvegarder le tokenizer (défaut: true)
@@ -2342,6 +2458,7 @@ Mimir.Serialization = {}
 ---@field max_values_per_tensor? integer @[DebugJson v1.3] Nb valeurs par tensor (défaut: 20)
 ---@field include_activations? boolean @[DebugJson v1.3] Inclure activations (défaut: false)
 ---@field include_checksums? boolean @[DebugJson v1.3] Inclure checksums (défaut: false)
+---@field include_visualizations? boolean @Inclure les six vues 3D interactives dans le DebugJSON.
 ---@field include_weight_deltas? boolean @[DebugJson v1.3] Inclure weight deltas (défaut: false)
 
 ---@class LoadOptions
@@ -2361,6 +2478,7 @@ Mimir.Serialization = {}
 ---  • SAFETENSORS : Format production compatible HuggingFace/PyTorch
 ---  • RAWFOLDER   : Format debug avec checksums SHA256
 ---  • DEBUGJSON   : Format inspection avec statistiques
+---  • ONNX        : Graphe d’inférence séquentiel FLOAT32, opset 13
 ---
 ---@param path string @Chemin du fichier/dossier (ex: "model.safetensors", "checkpoint/")
 ---@param format? SerializationFormat @Format (défaut: "SAFETENSORS")
@@ -2396,14 +2514,24 @@ Mimir.Serialization = {}
 ---```
 function Mimir.Serialization.save(path, format, options) end
 
+---Exporter l'architecture courante sans poids vers MPK source et binaire optionnel.
+---@param path string Chemin .mpk.
+---@param options? table compile=true ou chemin .mpk.bin ; name, description et author.
+---@return boolean ok
+---@return string? err
+function Mimir.Serialization.export_mpk(path, options) end
+
 ---Charger un checkpoint avec détection automatique du format.
+---Reconstruit les modèles externes pris en charge, sans Model.create préalable.
+---SafeTensors : les opérations absentes des poids exigent une configuration déclarée.
 ---
 ---La fonction détecte automatiquement le format :
 ---  • Fichier .safetensors → SafeTensors
+---  • Fichier .onnx → ONNX
 ---  • Dossier avec manifest.json → RawFolder
 ---
 ---@param path string @Chemin du fichier/dossier
----@param format? SerializationFormat @Format (optionnel, auto-détecté)
+---@param format? SerializationFormat|"auto"|LoadOptions @Format ou options si le format est omis
 ---@param options? LoadOptions @Options de chargement
 ---@return boolean ok @true si succès
 ---@return string? err @Message d'erreur si échec
@@ -2626,9 +2754,19 @@ function Pipeline:train(dataset_path, epochs, lr) end
 function Pipeline:infer(input) end
 
 ---@param path string
+---@param format? SerializationFormat
+---@param options? SaveOptions
 ---@return boolean ok
 ---@return string? err
-function Pipeline:save(path) end
+function Pipeline:save(path, format, options) end
+
+---Charge via Mimir.Serialization, sans réinitialiser les poids.
+---@param path string
+---@param format? SerializationFormat|"auto"
+---@param options? LoadOptions
+---@return boolean ok
+---@return string? err
+function Pipeline:load(path, format, options) end
 
 ---@class PipelineManagerAPI
 ---@field pipelines table<string, PipelineAPI>
@@ -2648,6 +2786,8 @@ function PipelineManager:get(name) end
 function PipelineManager:list() end
 
 ---@param base_path string
+---@return boolean ok
+---@return string? err
 function PipelineManager:save_all(base_path) end
 
 ---@class PipelineModule
@@ -3264,7 +3404,9 @@ function Mimir.model.create_empty(...) end
 ---@return any
 function Mimir.model.create_from_config(...) end
 
----Native API: Mimir.model.forward.
+---Native API: Mimir.model.forward ; mêmes formes que Mimir.Model.forward.
+---@overload fun(prompt: string, training?: boolean): (float[]|nil, string?)
+---@overload fun(prompt: string, training: boolean, options: VAETextForwardOptions): (VAETextTopKResult|float[]|nil, string?)
 ---@param ... any
 ---@return any
 function Mimir.model.forward(...) end
@@ -3388,3 +3530,33 @@ function Mimir.model.vision_train_step(...) end
 ---@param ... any
 ---@return any
 function Mimir.model.zero_grads(...) end
+
+---Native API: Mimir.Layers.GatedDeltaNet.
+---@param ... any
+---@return any
+function Mimir.Layers.GatedDeltaNet(...) end
+
+---Native API: Mimir.Layers.GatedQueryAttention.
+---@param ... any
+---@return any
+function Mimir.Layers.GatedQueryAttention(...) end
+
+---Native API: Mimir.Layers.gateddeltanet.
+---@param ... any
+---@return any
+function Mimir.Layers.gateddeltanet(...) end
+
+---Native API: Mimir.Layers.gatedqueryattention.
+---@param ... any
+---@return any
+function Mimir.Layers.gatedqueryattention(...) end
+
+---Native API: Mimir.model.create_from_graph.
+---@param ... any
+---@return any
+function Mimir.model.create_from_graph(...) end
+
+---Native API: Mimir.model.instance_id.
+---@param ... any
+---@return any
+function Mimir.model.instance_id(...) end

@@ -1,8 +1,9 @@
 # État réel du projet
 
-Cette page est la carte de maturité du checkout Mímir 3.6.0, relue contre les
-sources le 8 novembre 2026. Les mentions de tests matériels concernent les
-contrôles ciblés cités, pas une revalidation de tous les backends à cette date.
+Cette page présente les capacités du checkout Mímir 3.6.0 et leurs limites.
+Les évolutions de scripting, d’import et de documentation sont reliées à leurs
+références actuelles. Les mentions de tests matériels concernent les contrôles
+ciblés cités, sans revalidation implicite de tous les backends.
 Elle distingue ce qui est compilé et exploitable de ce qui est partiel, en test,
 prototype ou simple placeholder. Une entrée dans le registre, un fichier source
 ou un bouton d'interface ne constitue pas à lui seul une garantie de production.
@@ -62,14 +63,14 @@ disponibilité d'un GPU, de SFML, de FFmpeg ou d'un bridge externe.
 
 | Système | Statut | Ce qui est réellement utilisable | Limites principales |
 | --- | --- | --- | --- |
-| Graphe `Model` et layers | Actif, exploitable | Construction C++, forward/backward, paramètres nommés, routage nommé, entraînement ciblé. | La couverture backward dépend du type de layer et du runtime. |
+| Graphe `Model` et layers | Actif, exploitable | Architectures C++ du registre, graphes scriptés validés, forward/backward, paramètres et tenseurs nommés. | La couverture backward dépend du type de couche et du runtime. |
 | [Primitives Primer](04-Architecture-Internals/14-Layers-And-Ops.md) | Actives, testées sur CPU et Vulkan AMD | 18 types supplémentaires, forward/backward, architectures natives C++ et checkpoints RawFolder/SafeTensors ; import MPK expérimental. | OpenCL : kernels générés et syntaxe vérifiée, exécution matérielle non validée pour ces 18 types. CUDA/ROCm : repli CPU. Les domaines et budgets peuvent aussi provoquer un refus ou un repli. |
 | Registry | Actif, exploitable | Création par nom, config par défaut, alias `sd3.5`, auto-enregistrement MPK. | « enregistré » ne veut pas dire « modèle complet ». |
 | Planner | Expérimental, en test | Plans legacy/static/cost, calibration des opérations natives, politiques de travail, réutilisation de buffers, fusion et inspection JSON. | Parité et coût sont vérifiés sur des cas ciblés, pas sur tous les graphes ni toutes les charges. |
 | RuntimeRouter | Actif, en test | Classe les capacités en `Unsupported`, `HostFallback`, `Native`, `NativeOptimized`; planifie forward et backward. | Le fallback hôte peut masquer une absence de kernel GPU natif. |
 | CPU | Actif, exploitable | Référence générale, OpenMP, dispatch SIMD selon les capacités CPU/OS, parallélisme borné et kernels pointwise fusionnés en forward/backward. | Certains chemins restent float32 internes ou coûtent beaucoup de mémoire. |
 | Mémoire | Actif, exploitable | `MemoryGuard`, allocator dynamique, scratchpads, métriques et limites explicites. | Les politiques strictes doivent être dimensionnées pour la charge réelle. |
-| Sérialisation | Actif, exploitable | RawFolder, SafeTensors, DebugJson, vérification de formes/types/checksums selon format. | Un checkpoint externe doit correspondre à la topologie attendue. |
+| Sérialisation | Actif, exploitable selon format | RawFolder, SafeTensors, DebugJSON, ONNX et export MPK d’architecture ; reconstruction des imports pris en charge. | Poids seuls et graphe ONNX ne fournissent pas toujours les mêmes informations. Les opérateurs et ambiguïtés refusés sont documentés. |
 | Tokenizer/Encoder | Actif, exploitable | Tokenizer natif, BPE, séquences, encodeur et assets de checkpoint. | La compatibilité d'un tokenizer externe doit être vérifiée, pas supposée. |
 | Dataset multimodal | Actif, partiel par format | Texte, image, audio et vidéo sont représentés; FFmpeg décode les médias si compilé. | Les octets compressés ne sont pas des tenseurs décodés; FFmpeg est optionnel. |
 | Viz SFML/Qt/GTK/Web et Htop | Optionnel, exploitable | Monitoring, panneaux, contrôles et snapshots ; backend graphique exclusif choisi par CMake. Qt/GTK utilisent un hôte desktop séparé et des caches de textures. | Les hôtes Qt/GTK/Web ciblent Linux ; `NONE` permet le headless. |
@@ -83,13 +84,16 @@ disponibilité d'un GPU, de SFML, de FFmpeg ou d'un bridge externe.
 Le graphe d’une architecture native est défini en C/C++ dans une classe
 dérivée de `Model`. Les scripts et JSON le configurent et l’exécutent, selon
 le [contrat des architectures](07-Devs/08-Architecture-Contract.md).
+JavaScript permet aussi de composer le graphe avec `nn.Module` ou
+`nn.Sequential`, puis de le construire et l’exécuter dans le moteur natif.
+Le [tutoriel JS](08-Tuto/18-Tuto-Architecture-JavaScript.md) couvre ce parcours.
 
 Les entrées natives du registre se répartissent par famille ; l’inventaire
 effectif se consulte avec les outils d’inspection :
 
 | Famille | Entrées | Statut utile |
 | --- | --- | --- |
-| Général | `basic_mlp` | Exploitable et adapté aux smoke tests. |
+| Général | `basic_mlp`, `custom_graph` | MLP natif et construction de graphes scriptés validés ; `custom_graph` demande un descripteur pour définir une topologie. |
 | NLP | `transformer`, `causal_lm`, `t5`, `vae_text`, `vae_text_decode` | `t5` fournit un encodeur bidirectionnel et une tête de débruitage par tokens; ce n'est pas le pipeline T5 original avec décodeur text-to-text. |
 | Vision | `vit`, `vae`, `vae_conv`, `vae_conv_decode`, `resnet`, `unet`, `mobilenet`, `vgg16`, `vgg19`, `vgg16_feat`, `patch_discriminator`, `medical_detector` | Graphes exécutables; entraînement et géométrie varient selon l'architecture. |
 | Interopérabilité HF/SDXL | `hf_clip_text_encoder_1`, `hf_clip_text_encoder_2`, `hf_vae_decoder`, `hf_sdxl_transformer_block`, `external_safetensors_base` | Les quatre premiers construisent des composants exécutables; `external_safetensors_base` reflète des clés et n'est pas un modèle autonome. |
@@ -98,8 +102,9 @@ effectif se consulte avec les outils d’inspection :
 
 ### Architectures MPK livrées
 
-MPK est l’autre voie de définition, encore expérimentale et pas entièrement
-exploitable en production. Une entrée chargée dans le registre ne démontre pas
+MPK transporte une description d’architecture, notamment depuis les modules
+JS via `Serialization.export_mpk`, sans les poids. Sa prise en charge reste
+expérimentale. Une entrée chargée dans le registre ne démontre pas
 une compatibilité complète de ses opérations ou de son entraînement.
 
 `_archi/` fournit `deeplab`, `r_cnn`, `ssd` et `yolo`. Elles démontrent le
@@ -142,12 +147,12 @@ initialisé, capacité native, fallback hôte, et backend effectivement exécut�
 | Surface | Statut | Contrat |
 | --- | --- | --- |
 | Lua | Actif, principal | Binding natif, table `Mimir`, global standard `arg`, modules sous `scripts/modules/`. |
-| JSON `--conf` | Actif | Injecte `CONF`, `CONF_PATH`, `CONF_DIR` et les arguments; chaque script obtient une nouvelle VM Lua. |
-| Tâches `--run` | Actif | Sélectionne `tasks.<nom>.lua` ou `tasks.<nom>.run.lua`. |
+| JSON `--conf` | Actif | Injecte `CONF`, `CONF_PATH`, `CONF_DIR` et les arguments dans le bridge sélectionné ; les options de chaque langage sont décrites dans sa référence. |
+| Tâches `--run` | Actif | Sélectionne une tâche et ses scripts, dont les entrées `lua`, `js`, `rust` ou `csharp` lorsque le bridge est compilé. |
 | `env` dans JSON | Actif | Appliqué au processus après les overrides et avant le run; remplace le shell. `OMP_NUM_THREADS` met aussi à jour OpenMP. |
-| JavaScript | Optionnel, expérimental | Activé par défaut sous POSIX, indisponible sous Windows natif ; nécessite Node.js au runtime. |
-| Rust | Optionnel, expérimental | Nécessite `rust-script`; passe par le contrat de bridge. |
-| C# | Optionnel, expérimental | Nécessite `dotnet-script` ou un outil compatible. |
+| JavaScript | Optionnel, testé sur des parcours ciblés | Callbacks natifs synchrones et composition `nn.Module`/`Sequential` en FLOAT32 à formes fixes ; option activée par défaut sous POSIX, Node.js requis. |
+| Rust | Optionnel, expérimental | POSIX, `rustc` requis ; appels natifs synchrones, dont la sérialisation ONNX prise en charge. |
+| C# | Optionnel, expérimental | POSIX, SDK .NET 8+ requis ; appels natifs synchrones, sans `dotnet-script`, dont la sérialisation ONNX prise en charge. |
 | REST natif | Non supporté | `ENABLE_SCRIPTING_REST=ON` est explicitement forcé à `OFF` par CMake. |
 | [`Mimir.Layers`](03-API-Reference/18-Layers-Module.md) | Actif, inspection | `available()`, `by_type()` et filtres par type du registre : snapshots en lecture seule du modèle courant. |
 
@@ -171,7 +176,7 @@ local opts = Args.parse(arg)
   systématiquement BPE ; voir le [guide causal](02-User-Guide/12-Transformer-GPT.md).
 - `train_t5.lua` entraîne l'encodeur T5 depuis un corpus local; Lumen peut
   charger ce checkpoint ou un checkpoint VAEText pour le conditionnement texte.
-- `lumen_text2img.lua` propose une génération interactive dans Viz quand un
+- `lumen_text2img_generate.lua` propose une génération interactive dans Viz quand un
   backend graphique est disponible; `--headless`/`--no-viz` conserve une
   génération ponctuelle en ligne de commande.
 - `train_lumen_diffusion.lua` consomme les contextes texte et les annotations

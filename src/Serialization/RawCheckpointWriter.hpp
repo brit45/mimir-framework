@@ -4,6 +4,7 @@
 #include "../include/json.hpp"
 #include <unordered_map>
 #include <vector>
+#include <functional>
 
 class Model;
 
@@ -41,7 +42,8 @@ public:
         Model& model,
         const std::string& path,
         const SaveOptions& options,
-        std::string* error = nullptr
+        std::string* error = nullptr,
+        const std::function<void(const std::string&)>& before_publish = {}
     );
     
 private:

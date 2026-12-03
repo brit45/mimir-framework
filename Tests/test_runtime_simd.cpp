@@ -138,6 +138,18 @@ static int verify() {
             if(count>1){add(actual.data()+1,a.data()+1,b.data()+1,count-1);CHECK(std::memcmp(actual.data()+1,reference.data()+1,(count-1)*sizeof(float))==0);}
         }
     }
+    for(Isa isa:{Isa::Scalar,Isa::SSE2,Isa::AVX,Isa::AVX2,Isa::AVX512})if(supported(isa)) {
+        CHECK(requestIsa(isa));
+        for(size_t count:{0u,1u,7u,32u,513u})for(size_t stride:{1u,3u})for(bool fused:{false,true})for(float initial:{0.f,-0.f,.125f}) {
+            std::vector<float> a(count*stride+1),b(count*2+1);
+            for(size_t i=0;i<a.size();++i)a[i]=float(int(i%31)-15)*.03125f;
+            for(size_t i=0;i<b.size();++i)b[i]=float(int(i%19)-9)*.013f;
+            float expected=initial;
+            for(size_t i=0;i<count;++i){if(fused)expected=std::fma(a[i*stride],b[i*2],expected);else expected+=a[i*stride]*b[i*2];}
+            const float actual=dotContinue(a.data(),b.data(),count,initial,stride,2,fused);
+            CHECK(std::memcmp(&actual,&expected,sizeof(float))==0);
+        }
+    }
     // A width-dependent polynomial/clamped-tanh activation is not GELU.
     std::vector<float> x(35),gelu(35);
     for(std::size_t i=0;i<x.size();++i)x[i]=(float(i)-17.f)*.21f;

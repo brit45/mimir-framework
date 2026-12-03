@@ -50,6 +50,9 @@ template<LayerType Type> inline float backward(float x,float g,const Layer& l) {
     case LayerType::GELU: {
         const float c=std::sqrt(2.f/3.14159265358979323846f),x2=x*x,x3=x2*x;
         const float u=c*(x+.044715f*x3),t=std::tanh(u),sech2=1.f-t*t;
+        if(t==1.f)return g;
+        // Keep the sign of a zero upstream gradient, as the unfused g*d does.
+        if(t==-1.f)return g*0.f;
         const float du=c*(1.f+3.f*.044715f*x2);
         const float d=.5f*(1.f+t)+.5f*x*sech2*du;
         return g*d;

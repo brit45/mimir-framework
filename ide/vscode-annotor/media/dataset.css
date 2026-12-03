@@ -1,0 +1,89 @@
+:root { color-scheme: light dark; }
+* { box-sizing: border-box; }
+body {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  margin: 0;
+  color: var(--vscode-editor-foreground, #ddd);
+  background: var(--vscode-editor-background, #1e1e1e);
+  font: 13px var(--vscode-font-family, system-ui);
+}
+header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--vscode-panel-border, #444);
+  background: var(--vscode-editor-background, #1e1e1e);
+}
+.brand, .header-actions { display: flex; align-items: center; gap: 9px; }
+.brand strong { color: var(--vscode-textLink-foreground, #5bc8ff); letter-spacing: .08em; }
+.page-tag {
+  padding: 3px 7px;
+  border-radius: 10px;
+  color: var(--vscode-badge-foreground, #fff);
+  background: var(--vscode-badge-background, #4b4b4b);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .06em;
+}
+main { flex: 1; min-height: 0; padding: 16px; }
+.workspace {
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+  gap: 12px;
+  height: 100%;
+  min-height: 0;
+}
+.filters {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) minmax(140px, 1fr) minmax(220px, 2fr);
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--vscode-panel-border, #444);
+  border-radius: 5px;
+  background: var(--vscode-sideBar-background, #252526);
+}
+.filters label { display: grid; align-content: center; gap: 5px; color: var(--vscode-descriptionForeground); }
+.filters input, .filters select, button {
+  min-height: 30px;
+  padding: 6px 9px;
+  border: 1px solid var(--vscode-input-border, transparent);
+  border-radius: 3px;
+  color: var(--vscode-input-foreground, #ddd);
+  background: var(--vscode-input-background, #333);
+  font: inherit;
+}
+button { cursor: pointer; color: var(--vscode-button-secondaryForeground, #eee); background: var(--vscode-button-secondaryBackground, #333); }
+button:hover { background: var(--vscode-list-hoverBackground, #444); }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+button:disabled { opacity: .5; cursor: default; }
+#breadcrumbs { display: flex; align-items: center; gap: 6px; min-height: 30px; overflow-x: auto; white-space: nowrap; }
+#breadcrumbs button { min-height: 26px; padding: 3px 7px; }
+#status, #error { margin: 0; color: var(--vscode-descriptionForeground); }
+#error { color: var(--vscode-errorForeground); white-space: pre-wrap; overflow-wrap: anywhere; }
+.listing { min-height: 0; overflow: auto; border: 1px solid var(--vscode-panel-border, #444); border-radius: 5px; }
+table { width: 100%; border-collapse: collapse; text-align: left; }
+th, td { padding: 9px 10px; border-bottom: 1px solid var(--vscode-panel-border, #444); overflow-wrap: anywhere; }
+th { position: sticky; top: 0; z-index: 1; background: var(--vscode-sideBar-background, #252526); color: var(--vscode-descriptionForeground); font-weight: 600; }
+.group-row th { position: static; padding: 8px 10px 5px; color: var(--vscode-descriptionForeground); background: var(--vscode-editor-background, #1e1e1e); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
+tr.folder-row td { color: var(--vscode-descriptionForeground); background: var(--vscode-sideBar-background, #252526); }
+tr.folder-row td:first-child button { color: var(--vscode-foreground, #ddd); }
+tbody tr:hover { background: var(--vscode-list-hoverBackground); }
+td:first-child button { min-height: 28px; padding: 3px 6px; color: var(--vscode-textLink-foreground, #5bc8ff); text-align: left; background: transparent; }
+footer { display: flex; align-items: center; justify-content: center; gap: 12px; }
+#page { min-width: 48px; color: var(--vscode-descriptionForeground); text-align: center; }
+@media (max-width: 700px) {
+  header { align-items: flex-start; flex-direction: column; padding: 10px; }
+  .header-actions { flex-wrap: wrap; }
+  main { padding: 10px; }
+  .filters { grid-template-columns: 1fr 1fr; gap: 8px; padding: 9px; }
+  .filters .search { grid-column: 1 / -1; }
+  th, td { padding: 7px; }
+}

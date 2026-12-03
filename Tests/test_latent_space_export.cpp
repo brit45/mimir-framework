@@ -104,7 +104,7 @@ LatentSpaceExportView viewFixture() {
     LatentSpaceExportView view;
     view.yaw = -.6875;
     view.pitch = .3125;
-    view.zoom = 2.25;
+    view.zoom = 2.25; view.pan_x=.125; view.pan_y=-.25;
     view.correlation_threshold = .8125;
     view.width = 931;
     view.height = 617;
@@ -135,7 +135,7 @@ void documentCases() {
         check(model.at("d_model") == 64 && model.at("latent_dim") == 17 &&
               model.at("sequence_length") == 113 && model.at("position_encoding") == "rope",
               "model projection configuration lost");
-        check(result.at("view") == Json{{"organic", false}, {"heatspots", false}, {"yaw", -.6875}, {"pitch", .3125}, {"zoom", 2.25},
+        check(result.at("view") == Json{{"organic", false}, {"heatspots", false}, {"synapses",false}, {"yaw", -.6875}, {"pitch", .3125}, {"zoom", 2.25}, {"pan_x", .125}, {"pan_y", -.25},
               {"correlation_threshold", .8125}, {"correlation_show_all_candidates", false},
               {"width", 931}, {"height", 617}},
               "camera, displayed dimensions or correlation threshold changed");
@@ -363,9 +363,100 @@ void nonfiniteCase() {
           "nonfinite export accounting is incorrect");
     check(Json::parse(result.dump()) == result, "nonfinite values produced invalid JSON");
 }
+
+void dynamicsCase() {
+    auto projection=fixture();projection.live_weight_mode=true;
+    const auto raw=projection.points[0].position;
+    const auto first=latentSpaceExportDocument(projection,viewFixture());
+    check(first.at("live_weight_dynamics").at("available")==true,
+          "measured weight geometry unavailable");
+    check(first.at("projection").at("coordinate_system")=="graph_depth_weight_state",
+          "live view still claims a fixed topology grid");
+    const auto& point=first.at("points").at(0);
+    check(point.at("position")==Json(raw) && point.at("metric_signal").at("measured")==true &&
+          point.at("metric_signal").at("scope")=="incident_coefficients" &&
+          point.at("metric_signal").at("mean_weight")==-.875,
+          "measured coefficient provenance or raw topology lost");
+    check(point.at("display_position")==point.at("metric_position") &&
+          !point.at("identity").get<std::string>().empty(),
+          "default live export omits measured positions or stable identity");
+    projection.live_weight_coefficients[0].value=.875f;
+    const auto changed=latentSpaceExportDocument(projection,viewFixture());
+    check(changed.at("points").at(0).at("metric_position")!=point.at("metric_position") &&
+          changed.at("points").at(0).at("identity")==point.at("identity") &&
+          projection.points[0].position==raw,
+          "weight change did not reconfigure diagnostic geometry or mutated source");
+    auto view=viewFixture();view.displayed_positions.assign(projection.points.size(),{{.1f,.2f,.3f}});
+    const auto frozen=latentSpaceExportDocument(projection,view);
+    check(frozen.at("points").at(0).at("display_position")==Json(view.displayed_positions[0]) &&
+          frozen.at("points").at(0).at("metric_position")==changed.at("points").at(0).at("metric_position") &&
+          frozen.at("live_weight_dynamics").at("displayed_position_source")=="native_displayed_interpolation",
+          "native interpolated export replaced visible coordinates with targets");
+    view.displayed_positions[0][1]=std::numeric_limits<float>::infinity();
+    const auto invalid=latentSpaceExportDocument(projection,view);
+    check(invalid.at("points").at(0).at("display_position")==invalid.at("points").at(0).at("metric_position"),
+          "nonfinite displayed coordinates bypassed diagnostic fallback");
+    const auto html=latentSpaceExportHtml(first);
+    check(html.find("mimir.replay.frame")!=std::string::npos && html.find("mimir.replay.pause")!=std::string::npos,
+          "offline viewer lacks state transitions or pause control");
+}
+
+void synapseCase() {
+    auto p=fixture();p.live_weight_mode=true;
+    p.live_weight_coefficients[0].kernel_shape={2,3,4,5};
+    p.live_weight_coefficients[0].kernel_coordinate={1,2,3,4};
+    p.live_weight_links.push_back({0,1,1}); // Biases never acquire a synapse glyph.
+    p.live_weight_links.push_back({999,1,0});
+    auto view=viewFixture();view.synapses=true;
+    view.displayed_positions={{{-.5f,0.f,1.f}},{{.5f,2.f,1.f}},{{.3f,.2f,.1f}}};
+    const auto document=latentSpaceExportDocument(p,view);
+    const auto& synapses=document.at("synapses");
+    check(document.at("view").at("synapses")==true && synapses.at("enabled")==true &&
+          synapses.at("available")==true && synapses.at("markers").size()==1,
+          "synapse export invented unverified or bias connections");
+    const auto& marker=synapses.at("markers").at(0);
+    check(marker.at("source")==0 && marker.at("target")==1 && marker.at("coefficient_index")==0 &&
+          marker.at("key")==p.live_weight_coefficients[0].key && marker.at("parameter_index_decimal")=="85",
+          "synapse coefficient identity lost");
+    check(marker.at("position")==Json::array({0.,1.,1.}) && marker.at("curve_t")==.5,
+          "synapse export ignored the actually displayed endpoints");
+    check(marker.at("kernel_shape")==Json::array({2,3,4,5}) &&
+          marker.at("kernel_coordinate")==Json::array({1,2,3,4}),
+          "conv4D calibrated kernel coordinates lost");
+    view.synapses=false;
+    const auto hidden=latentSpaceExportDocument(p,view);
+    check(hidden.at("synapses").at("enabled")==false &&
+          hidden.at("synapses").at("markers")==synapses.at("markers") && hidden.at("points")==document.at("points"),
+          "synapse style toggle changed captured model values or coordinates");
+    const auto html=latentSpaceExportHtml(document);
+    check(html.find("id=\"synapses\"")!=std::string::npos && html.find("drawSynapseMarkers")!=std::string::npos,
+          "offline HTML lacks synapse rendering and control");
+}
+
+void browserFixtures(const std::filesystem::path& root) {
+    std::filesystem::create_directories(root);
+    auto p=fixture();p.live_weight_mode=true;
+    auto view=viewFixture();view.synapses=true;
+    const auto first=latentSpaceExportDocument(p,view);
+    std::ofstream(root/"poids-dynamiques.html")<<latentSpaceExportHtml(first);
+    std::ofstream(root/"poids-dynamiques-replay.html")<<TrainingCapture::replayHtml();
+    std::ofstream frames(root/"poids-dynamiques.jsonl");
+    for(size_t frame=0;frame<3;++frame) {
+        if(frame) {
+            p.optimizer_step++;
+            p.live_weight_previous_step=p.optimizer_step-1;
+            p.live_weight_coefficients[0].value=frame==1?.875f:-.5f;
+            p.live_weight_coefficients[0].delta=frame==1?1.75:-1.375;
+        }
+        auto graph=latentSpaceExportDocument(p,view);
+        frames<<Json{{"format","mimir.training-capture"},{"version",1},
+            {"capture",{{"elapsed_ms",frame==0?0:frame==1?500:2000}}},
+            {"metrics",{{"optimizer_step",p.optimizer_step},{"loss",.25}}},{"graph",std::move(graph)}}.dump()<<'\n';
+    }
+}
 } // namespace
 
-int main() {
+int main(int argc,char** argv) {
     try {
         documentCases();
         allCorrelationCandidatesCase();
@@ -373,6 +464,9 @@ int main() {
         htmlCase();
         nonfiniteCase();
         captureCase();
+        dynamicsCase();
+        synapseCase();
+        if(argc>1)browserFixtures(argv[1]);
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';
         return 1;

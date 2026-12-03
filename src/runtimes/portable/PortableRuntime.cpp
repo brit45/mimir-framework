@@ -1,3 +1,4 @@
+#include "runtimes/portable/PortableHybridAttentionOps.hpp"
 #include "../ops_sequence_constant.hpp"
 #include "runtimes/portable/PortableRuntime.hpp"
 #include "PortableStaging.hpp"
@@ -391,6 +392,8 @@ bool PortableRuntime::supportsBackwardLayerType(const LayerType type) const {
 }
 
 RuntimeCapabilityLevel PortableRuntime::queryForwardCapability(const LayerType type) const {
+    if(RuntimeHybridAttention::supported(type))return config_.disabled?RuntimeCapabilityLevel::Unsupported:RuntimeCapabilityLevel::Native;
+
     if (!supportsForwardLayerType(type)) return RuntimeCapabilityLevel::Unsupported;
     if(RuntimePrimer::supported(type))return RuntimeCapabilityLevel::Native;
     if(type==LayerType::NMS)return RuntimeCapabilityLevel::Native;
@@ -436,6 +439,8 @@ RuntimeCapabilityLevel PortableRuntime::queryForwardCapability(const LayerType t
 }
 
 RuntimeCapabilityLevel PortableRuntime::queryBackwardCapability(const LayerType type) const {
+    if(RuntimeHybridAttention::supported(type))return config_.disabled?RuntimeCapabilityLevel::Unsupported:RuntimeCapabilityLevel::Native;
+
     if (!supportsBackwardLayerType(type)) return RuntimeCapabilityLevel::Unsupported;
     if(RuntimePrimer::supported(type))return RuntimeCapabilityLevel::Native;
     if(type==LayerType::Lambda)return RuntimeCapabilityLevel::Native;
@@ -480,6 +485,10 @@ RuntimeCapabilityLevel PortableRuntime::queryBackwardCapability(const LayerType 
 
 RuntimeCapabilityLevel PortableRuntime::queryForwardOperationCapability(
     const Layer& layer, const std::vector<const std::vector<float>*>& inputs, bool training) const {
+    if(RuntimeHybridAttention::supported(layer.type_enum))return !config_.disabled && config_.attention_enabled &&
+        runtimeCapabilityIsNative(queryForwardCapability(layer.type_enum)) && RuntimeHybridGpu::fits(layer,inputs,false)
+        ?RuntimeCapabilityLevel::Native:RuntimeCapabilityLevel::Unsupported;
+
     if(RuntimePrimer::supported(layer.type_enum))
         return !config_.disabled && PortableParallelGeometry::primerFits(layer,inputs,false)
             ?RuntimeCapabilityLevel::Native:RuntimeCapabilityLevel::Unsupported;
@@ -505,6 +514,10 @@ RuntimeCapabilityLevel PortableRuntime::queryForwardOperationCapability(
 
 RuntimeCapabilityLevel PortableRuntime::queryForwardGeometryCapability(
     const Layer& layer, const std::vector<const std::vector<float>*>& inputs, bool training) const {
+    if(RuntimeHybridAttention::supported(layer.type_enum))return !config_.disabled && config_.attention_enabled &&
+        runtimeCapabilityIsNative(queryForwardCapability(layer.type_enum)) && RuntimeHybridGpu::fits(layer,inputs,false)
+        ?RuntimeCapabilityLevel::Native:RuntimeCapabilityLevel::Unsupported;
+
     if(RuntimePrimer::supported(layer.type_enum))return queryForwardOperationCapability(layer,inputs,training);
     if(layer.type_enum==LayerType::CausalDepthwiseConv1d || layer.type_enum==LayerType::SwiGLU)
         return queryForwardOperationCapability(layer,inputs,training);
@@ -600,13 +613,17 @@ bool cuda_axis_geometry(const std::vector<float>& x, const Layer& layer, int& si
     return size>0 && static_cast<long long>(size)*inner<=INT_MAX && x.size()%(static_cast<size_t>(size)*inner)==0;
 }
 bool cuda_accumulate_parameters(Layer& layer,const std::vector<float>& weights,const std::vector<float>& bias){
-    return RuntimeGradientCommit::parameters(layer,weights,bias);
+    return RuntimeGradientCommit::parameters(layer,weights,bias,false,weights.size());
 }
 }
 
 RuntimeCapabilityLevel PortableRuntime::queryBackwardOperationCapability(
     const Layer& layer, const std::vector<const std::vector<float>*>& inputs,
     const std::vector<const std::vector<float>*>& grad_outputs, bool training) const {
+    if(RuntimeHybridAttention::supported(layer.type_enum))return grad_outputs.size()==1 && grad_outputs[0] &&
+        runtimeCapabilityIsNative(queryForwardOperationCapability(layer,inputs,training)) && RuntimeHybridGpu::fits(layer,inputs,true) &&
+        grad_outputs[0]->size()==inputs[0]->size()?RuntimeCapabilityLevel::Native:RuntimeCapabilityLevel::Unsupported;
+
     if(RuntimePrimer::supported(layer.type_enum))
         return !config_.disabled && PortableParallelGeometry::primerFits(layer,inputs,true) &&
             grad_outputs.size()==1 && grad_outputs[0] &&
@@ -663,7 +680,6 @@ RuntimeCapabilityLevel PortableRuntime::queryBackwardOperationCapability(
         CudaOperationGeometry::Projection g;return !config_.disabled && g.valid(layer,inputs) && grad_outputs.size()==1 && grad_outputs[0]->size()==g.output?queryBackwardCapability(layer.type_enum):RuntimeCapabilityLevel::Unsupported;
     }
     if(CudaOperationGeometry::poolType(layer.type_enum)) {
-        if(layer.type_enum==LayerType::MaxPool2d && (layer.get_kernel_w()!=layer.get_kernel_h() || layer.get_stride_w()!=layer.get_stride_h() || layer.get_pad_w()!=layer.get_pad_h()))return RuntimeCapabilityLevel::Unsupported;
         CudaOperationGeometry::Pool g;return !config_.disabled && g.valid(layer,inputs[0]->size()) && grad_outputs.size()==1 && grad_outputs[0]->size()==g.outputSize()?queryBackwardCapability(layer.type_enum):RuntimeCapabilityLevel::Unsupported;
     }
     if(CudaOperationGeometry::movementType(layer.type_enum)) {
@@ -811,6 +827,12 @@ bool PortableRuntime::forwardLayer(
     (void)training;
     if (config_.disabled) return false;
     if (!supportsForwardLayerType(layer.type_enum)) return false;
+    if(RuntimeHybridAttention::supported(layer.type_enum)){
+        if(!runtimeCapabilityIsNative(queryForwardOperationCapability(layer,inputs,training)))return false;
+        RuntimeHybridGpu::PortableDriver driver;std::vector<float> y;
+        if(!RuntimeHybridGpu::execute(driver,layer,*inputs[0],y))return false;
+        outputs={std::move(y)};return true;
+    }
 
     if(RuntimePrimer::supported(layer.type_enum))
         return PortableNativeOps::primer(inputs,outputs,layer);
@@ -1242,6 +1264,13 @@ bool PortableRuntime::backwardLayer(
     (void)training;
     if (config_.disabled) return false;
     if (!supportsBackwardLayerType(layer.type_enum)) return false;
+    if(RuntimeHybridAttention::supported(layer.type_enum)){
+        if(!runtimeCapabilityIsNative(queryBackwardOperationCapability(layer,inputs,grad_outputs,training)))return false;
+        RuntimeHybridGpu::PortableDriver driver;std::vector<float> y,dx,dw;
+        if(!RuntimeHybridGpu::execute(driver,layer,*inputs[0],y,grad_outputs[0],&dx,&dw) ||
+           !RuntimeGradientCommit::parameters(layer,dw,{}))return false;
+        grad_inputs={std::move(dx)};return true;
+    }
     if (!impl_ || !impl_->handle) return false;
     if(RuntimePrimer::supported(layer.type_enum))
         return PortableNativeOps::primer(inputs,grad_inputs,layer,grad_outputs[0]);
@@ -1293,7 +1322,8 @@ bool PortableRuntime::backwardLayer(
         if(!runtimeCapabilityIsNative(queryBackwardOperationCapability(layer,inputs,grad_outputs,training)))return false;
         CudaOperationGeometry::Attention g;g.valid(layer,inputs,true);std::vector<float> dw;std::vector<std::vector<float>> gi;
         if(!PortableNativeOps::attention(inputs,gi,layer,g,grad_outputs[0],&dw,impl_->handle))return false;
-        if(!RuntimeGradientCommit::finite(gi) || !cuda_accumulate_parameters(layer,dw,{}))return false;
+        std::vector<float> db;if(g.obias>=0)db.assign(dw.begin()+g.obias,dw.begin()+g.obias+g.ed);
+        if(!RuntimeGradientCommit::finite(gi) || !RuntimeGradientCommit::parameters(layer,dw,db,true))return false;
         grad_inputs=std::move(gi);
         return true;
     }

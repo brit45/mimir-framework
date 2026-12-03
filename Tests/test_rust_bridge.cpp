@@ -50,6 +50,32 @@ Serialization::save(&[checkpoint.clone().into(),"raw_folder".into()])?;
 Model::init_weights(&["he".into(),123.into()])?;
 Serialization::load(&[checkpoint.into(),"raw_folder".into()])?;
 assert_eq!(Model::forward(&[input,false.into()])?,trained);
+// ONNX traverses the same live API as native Lua; no deferred file command.
+assert!(Serialization::save(&[format!("{}/unsupported.onnx",base).into(),"onnx".into()]).is_err());
+Model::create_empty(&["rust_onnx".into(),Value::object(&[("dtype","float32".into())])])?;
+Model::push_layer(&["projection".into(),"Linear".into(),8.into(),Value::object(&[
+    ("in_features",3.into()),("out_features",2.into()),("use_bias",true.into())])])?;
+Model::push_layer(&["activation".into(),"ReLU".into(),0.into()])?;
+Model::allocate_params(&[])?;Model::init_weights(&["xavier".into(),42.into()])?;
+let onnx_input=floats(&[1.,2.,3.,3.,2.,1.])?;
+let onnx_expected=Model::forward(&[onnx_input.clone(),false.into()])?;
+assert_eq!(onnx_expected.as_array().unwrap().len(),4);
+let onnx=format!("{}/rust.onnx",base);
+Serialization::save(&[onnx.clone().into(),"onnx".into()])?;
+assert_eq!(Serialization::detect_format(&[onnx.clone().into()])?.as_str(),Some("ONNX"));
+assert!(std::path::Path::new(&onnx).is_file());
+let bad_onnx=format!("{}/optimizer.onnx",base);
+let rejected=Serialization::save(&[bad_onnx.clone().into(),"onnx".into(),
+    Value::object(&[("save_optimizer",true.into())])]);
+assert!(rejected.is_err());
+assert!(!std::path::Path::new(&bad_onnx).exists());
+Model::create_empty(&["restored_onnx".into()])?;
+Serialization::load(&[onnx.into()])?;
+assert_eq!(Model::forward(&[onnx_input,false.into()])?,onnx_expected);
+// Restore through an empty model so strict loading rebuilds the native topology.
+Model::create_empty(&["restored_training".into()])?;
+Serialization::load(&[format!("{}/checkpoint",base).into(),"raw_folder".into()])?;
+println!("PASS Rust ONNX export, reload, native equality and errors");
 Tokenizer::create(&[256.into()])?;
 Tokenizer::tokenize_ensure(&["bonjour monde".into()])?;
 let tokens=Tokenizer::tokenize(&["bonjour monde".into()])?;

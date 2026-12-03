@@ -134,7 +134,7 @@ void bilinear_backward(int dy,int dx,int count,int ih,int iw,int oh,int ow,__glo
     atomicAdd(dx+base+h1*iw+w1,g*dh*dd,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);
 }
 void causal_mask(int scores,int rows,int columns,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
-    int i=blockIdx_x*blockDim_x+threadIdx_x;if(i<rows*columns && i%columns>i/columns)memory[scores+(i)]=-1e9f;
+    int i=blockIdx_x*blockDim_x+threadIdx_x;if(i<rows*columns && i%columns>i/columns)memory[scores+(i)]=-as_float(0x7f800000u);
 }
 void softmax_kernel(int x,int dy,int y,int axis_size,int inner,bool logarithmic,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
     int scratch=0;
@@ -155,10 +155,8 @@ void softmax_kernel(int x,int dy,int y,int axis_size,int inner,bool logarithmic,
     for (int a = threadIdx_x; a < axis_size; a +=blockDim_x) {
         int i = base+a*inner;
         float probability = exp(memory[x+(i)]-maximum)/sum;
-        // Preserve the existing CPU LogSoftmax backward contract, which uses
-        // the log output_value rather than its exponential in_value the reduction term.
-        float log_probability = memory[x+(i)]-maximum-log(sum);
-        memory[y+(i)] = dy!=0 ? ( truth(logarithmic) ? memory[dy+(i)]-log_probability*reduction : probability*(memory[dy+(i)]-reduction))
+        // d log_softmax(x) = dy - softmax(x) * sum(dy).
+        memory[y+(i)] = dy!=0 ? ( truth(logarithmic) ? memory[dy+(i)]-probability*reduction : probability*(memory[dy+(i)]-reduction))
                   : ( truth(logarithmic) ? memory[x+(i)]-maximum-log(sum) : probability);
     }
 }
@@ -223,7 +221,11 @@ void projection_kernel(int a,int b,int w,int dy,int y,int da,int db,int dw,GProj
 void geglu_kernel(int x,int dy,int y,int width,int count,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
     int o=blockIdx_x*blockDim_x+threadIdx_x;if(o>=count)return;int a=(o/width)*2*width+o%width,b=a+width;
     float z=memory[x+(b)],th=tanh(.7978845608028654f*(z+.044715f*z*z*z)),gelu=z*.5f*(1+th);
-    if(!truth(dy))memory[y+(o)]=memory[x+(a)]*gelu;else{memory[y+(a)]=memory[dy+(o)]*gelu;memory[y+(b)]=memory[dy+(o)]*memory[x+(a)]*(.5f*(1+th)+.5f*z*(1-th*th)*.7978845608028654f*(1+3*.044715f*z*z));}
+    if(!truth(dy))memory[y+(o)]=memory[x+(a)]*gelu;else{
+        float derivative=th==1.f?1.f:th==-1.f?0.f:
+            .5f*(1+th)+.5f*z*(1-th*th)*.7978845608028654f*(1+3*.044715f*z*z);
+        memory[y+(a)]=memory[dy+(o)]*gelu;memory[y+(b)]=memory[dy+(o)]*memory[x+(a)]*derivative;
+    }
 }
 float cubic(float x,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){x=fabs(x);float a=-.75f;if(x<=1)return ((a+2)*x-(a+3))*x*x+1;if(x<2)return (((a*x-5*a)*x+8*a)*x)-4*a;return 0;}
 void bicubic_kernel(int x,int dy,int y,GResize g,int count,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
@@ -306,7 +308,7 @@ void reparameterize_kernel(int mu,int lv,int noise,int dy,int a,int b,int n,bool
 }
 void batch_norm_kernel(int x,int w,int running,int dy,int y,int dw,GBatchNorm g,float eps,bool training,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
     int scratch=0;int c=blockIdx_x,N=g.batch*g.spatial;float sum=0;
-    bool estimate=truth(dy) || truth(training) || !truth(g.running);
+    bool estimate=truth(training) || !truth(g.running);
     if(truth(estimate))for(int j=threadIdx_x;j<N;j+=blockDim_x)sum+=memory[x+((j/g.spatial*g.channels+c)*g.spatial+j%g.spatial)];
     float mean=truth(estimate) ?parallel_sum(sum,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch)/N:memory[running+(c)];float variance=0;
     if(truth(estimate))for(int j=threadIdx_x;j<N;j+=blockDim_x){float d=memory[x+((j/g.spatial*g.channels+c)*g.spatial+j%g.spatial)]-mean;variance+=d*d;}
@@ -317,7 +319,7 @@ void batch_norm_kernel(int x,int w,int running,int dy,int y,int dw,GBatchNorm g,
     for(int j=threadIdx_x;j<N;j+=blockDim_x){int i=(j/g.spatial*g.channels+c)*g.spatial+j%g.spatial;s1+=memory[dy+(i)];s2+=memory[dy+(i)]*(memory[x+(i)]-mean)*inv;}
     s1=parallel_sum(s1,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);s2=parallel_sum(s2,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);
     if(threadIdx_x==0 && truth(g.affine)){memory[dw+(c)]=s2;if(truth(g.bias))memory[dw+(g.channels+c)]=s1;}
-    for(int j=threadIdx_x;j<N;j+=blockDim_x){int i=(j/g.spatial*g.channels+c)*g.spatial+j%g.spatial;float xhat=(memory[x+(i)]-mean)*inv;memory[y+(i)]=inv*gamma*(memory[dy+(i)]-s1/N-xhat*s2/N);}
+    for(int j=threadIdx_x;j<N;j+=blockDim_x){int i=(j/g.spatial*g.channels+c)*g.spatial+j%g.spatial;float xhat=(memory[x+(i)]-mean)*inv;memory[y+(i)]=truth(estimate) ?inv*gamma*(memory[dy+(i)]-s1/N-xhat*s2/N):inv*gamma*memory[dy+(i)];}
 }
 void attention_add_bias(int y,int w,int n,int width,int offset,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
     int i=blockIdx_x*blockDim_x+threadIdx_x;if(i<n && offset>=0)memory[y+(i)]+=memory[w+(offset+i%width)];
@@ -325,7 +327,7 @@ void attention_add_bias(int y,int w,int n,int width,int offset,__global float* m
 void attention_project(int input_value,int w,int result,GAttention g,int part,bool backward,int n,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
     int i=blockIdx_x*blockDim_x+threadIdx_x;if(i>=n)return;int t=i/g.ed,d=i%g.ed;
     int features=truth(part) && g.cross?g.ked:g.ed;float value=0;
-    if(!truth(backward) && !truth(g.cross) && g.qbias>=0)value=memory[w+(g.qbias+part*g.ed+d)];
+    if(!truth(g.cross) && g.qbias>=0)value=memory[w+(g.qbias+part*g.ed+d)];
     for(int f=0;f<features;++f){
         int wi=!truth(g.cross)?(part*g.ed+d)*g.ed+f:(part!=0 ?g.ed*g.ed+f*2*g.ed+(part-1)*g.ed+d:f*g.ed+d);
         value+=memory[input_value+(t*features+f)]*memory[w+(wi)];
@@ -333,8 +335,8 @@ void attention_project(int input_value,int w,int result,GAttention g,int part,bo
 }
 void attention_probabilities(int q,int k,int p,GAttention g,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
     int scratch=0;int h=blockIdx_x/g.q,t=blockIdx_x%g.q,width=g.ed/g.heads,base=(h*g.q+t)*g.k;
-    float scale=rsqrtf((float)(width),memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);float maximum=-1e30f;
-    for(int j=threadIdx_x;j<g.k;j+=blockDim_x){float score=-1e9f;if(!truth(g.causal) || j<=t){score=0;for(int d=0;d<width;++d)score+=memory[q+(t*g.ed+h*width+d)]*memory[k+(j*g.ed+h*width+d)];score*=scale;}memory[p+(base+j)]=score;maximum=max(maximum,score);}
+    float scale=rsqrtf((float)(width),memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);float maximum=-as_float(0x7f800000u);
+    for(int j=threadIdx_x;j<g.k;j+=blockDim_x){float score=-as_float(0x7f800000u);if(!truth(g.causal) || j<=t){score=0;for(int d=0;d<width;++d)score+=memory[q+(t*g.ed+h*width+d)]*memory[k+(j*g.ed+h*width+d)];score*=scale;}memory[p+(base+j)]=score;maximum=max(maximum,score);}
     maximum=parallel_max(maximum,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);float sum=0;
     for(int j=threadIdx_x;j<g.k;j+=blockDim_x){float v=exp(memory[p+(base+j)]-maximum);memory[p+(base+j)]=v;sum+=v;}
     float inv=1.f/(parallel_sum(sum,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch)+1e-9f);for(int j=threadIdx_x;j<g.k;j+=blockDim_x)memory[p+(base+j)]*=inv;
@@ -362,6 +364,16 @@ void attention_projected_grad(int q,int k,int dc,int p,int ds,int result,GAttent
 }
 void attention_weight_grad(int x,int kv,int ctx,int dy,int dq,int dk,int dv,int dw,GAttention g,int count,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
     int wi=blockIdx_x*blockDim_x+threadIdx_x;if(wi>=count)return;float sum=0;int output_offset=g.mainParameters-g.ed*g.ed;
+    if(wi>=g.mainParameters){
+        if(g.qbias>=0 && wi>=g.qbias && wi<g.qbias+3*g.ed){
+            int part=(wi-g.qbias)/g.ed,d=(wi-g.qbias)%g.ed;
+            int grad=part==0?dq:(part==1?dk:dv);
+            for(int t=0;t<g.q;++t)sum+=memory[grad+(t*g.ed+d)];
+        }else if(g.obias>=0 && wi>=g.obias && wi<g.obias+g.ed){
+            int d=wi-g.obias;for(int t=0;t<g.q;++t)sum+=memory[dy+(t*g.ed+d)];
+        }
+        memory[dw+(wi)]=sum;return;
+    }
     if(wi>=output_offset){int r=(wi-output_offset)/g.ed,d=(wi-output_offset)%g.ed;for(int t=0;t<g.q;++t)sum+=memory[ctx+(t*g.ed+r)]*memory[dy+(t*g.ed+d)];}
     else if(!truth(g.cross)){int part=(wi/g.ed)/g.ed,d=(wi/g.ed)%g.ed,f=wi%g.ed;int grad=part==0?dq:(part==1?dk:dv);for(int t=0;t<g.q;++t)sum+=memory[x+(t*g.ed+f)]*memory[grad+(t*g.ed+d)];}
     else if(wi<g.ed*g.ed){int f=wi/g.ed,d=wi%g.ed;for(int t=0;t<g.q;++t)sum+=memory[x+(t*g.ed+f)]*memory[dq+(t*g.ed+d)];}
@@ -466,7 +478,10 @@ bool recurrent_forward_reference(SequenceVector x,SequenceVector* outputs,Sequen
                             if(truth(bih)) sz += memory[bih+((int)(H + h))];
                             if(truth(bhh)) sz += memory[bhh+((int)(H + h))];
                             memory[z.values+((int)(h))] = sigmoid_scalar(sz,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);
-
+                        }
+                        // The candidate uses all reset gates, not a partially
+                        // updated vector from the current channel loop.
+                        for (int h = 0; h < H; ++h) {
                             int w_in = Wih + (int)(2 * H + h) * (int)(I);
                             int w_hn = Whh + (int)(2 * H + h) * (int)(H);
                             float sn = 0.0f;
@@ -642,8 +657,8 @@ case 63: {
                         memory[c_state.values+((int)(t) * (int)(H) + (int)(h))] = c;
                         memory[h_state.values+((int)(t) * (int)(H) + (int)(h))] = hv;
                         memory[c_prev.values+((int)(h))] = c;
-                        memory[h_prev.values+((int)(h))] = hv;
                     }
+                    sequence_copy((h_state.values+((int)(t) * (int)(H))),(h_state.values+((int)(t) * (int)(H))) + H,h_prev.values,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);
                 }
 
                 if ((*layer).grad_weights.count != (*layer).weights_size) {
@@ -790,21 +805,25 @@ case 64: {
                         if(truth(bih)) sz += memory[bih+((int)(H + h))];
                         if(truth(bhh)) sz += memory[bhh+((int)(H + h))];
                         float z = sigmoid_scalar(sz,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);
-
+                        int th = (int)(t) * (int)(H) + (int)(h);
+                        memory[r_state.values+(th)] = r;
+                        memory[z_state.values+(th)] = z;
+                    }
+                    for (int h = 0; h < H; ++h) {
+                        int th = (int)(t) * (int)(H) + (int)(h);
+                        float z = memory[z_state.values+(th)];
                         int w_in = Wih + (int)(2 * H + h) * (int)(I);
                         int w_hn = Whh + (int)(2 * H + h) * (int)(H);
                         float sn = 0.0f;
                         for (int i = 0; i < I; ++i) sn += memory[w_in+((int)(i))] * memory[xt+((int)(i))];
-                        for (int k = 0; k < H; ++k) sn += memory[w_hn+((int)(k))] * (r * memory[h_prev.values+((int)(k))]);
+                        for (int k = 0; k < H; ++k) sn += memory[w_hn+((int)(k))] *
+                            (memory[r_state.values+((int)(t) * (int)(H) + (int)(k))] * memory[h_prev.values+((int)(k))]);
                         if(truth(bih)) sn += memory[bih+((int)(2 * H + h))];
                         if(truth(bhh)) sn += memory[bhh+((int)(2 * H + h))];
                         float n = tanh(sn);
 
                         float hv = (1.0f - z) * n + z * memory[h_prev.values+((int)(h))];
 
-                        int th = (int)(t) * (int)(H) + (int)(h);
-                        memory[r_state.values+(th)] = r;
-                        memory[z_state.values+(th)] = z;
                         memory[n_state.values+(th)] = n;
                         memory[h_state.values+(th)] = hv;
                     }
@@ -1094,8 +1113,8 @@ void cuda_binary_kernel(int a,int b,int out_value,int n,int op,__global float* m
             memory[out_value+(i)] = memory[a+(i)] * memory[b+(i)];
             break;
         case (int)(3): {
-            float d = memory[b+(i)];
-            memory[out_value+(i)] = (fabs(d) > 1e-12f) ? (memory[a+(i)] / d) : 0.0f;
+            float d = fabs(memory[b+(i)]) < 1e-8f ? (memory[b+(i)] >= 0.f ? 1e-8f : -1e-8f) : memory[b+(i)];
+            memory[out_value+(i)] = memory[a+(i)] / d;
             break;
         }
         default:
@@ -1139,6 +1158,10 @@ void cuda_unary_backward_kernel(int in_value,int grad_out,int grad_in,int n,int 
             float x3 = x2 * x;
             float u = c * (x + 0.044715f * x3);
             float t = tanh(u);
+            // In the saturated FP32 tails the tanh derivative is exactly zero.
+            // Avoid forming 0 * inf when x*x has overflowed for a finite input_value.
+            if (t == 1.0f) { d = 1.0f; break; }
+            if (t == -1.0f) { d = 0.0f; break; }
             float sech2 = 1.0f - t * t;
             float du = c * (1.0f + 0.134145f * x2);
             d = 0.5f * (1.0f + t) + 0.5f * x * sech2 * du;
@@ -1176,7 +1199,7 @@ void cuda_binary_backward_kernel(int a,int b,int grad_out,int grad_a,int grad_b,
     float av = memory[a+(i)];
     float bv = memory[b+(i)];
     float go = memory[grad_out+(i)];
-    float kEps = 1e-12f;
+    float kEps = 1e-8f;
 
     switch (op) {
         case (int)(0):
@@ -1192,13 +1215,10 @@ void cuda_binary_backward_kernel(int a,int b,int grad_out,int grad_a,int grad_b,
             memory[grad_b+(i)] = go * av;
             break;
         case (int)(3): {
-            if (fabs(bv) > kEps) {
-                memory[grad_a+(i)] = go / bv;
-                memory[grad_b+(i)] = -go * av / (bv * bv);
-            } else {
-                memory[grad_a+(i)] = 0.0f;
-                memory[grad_b+(i)] = 0.0f;
-            }
+            bool clamped = fabs(bv) < kEps;
+            float d =truth(clamped) ? (bv >= 0.f ? kEps : -kEps) : bv;
+            memory[grad_a+(i)] = go / d;
+            memory[grad_b+(i)] =truth(clamped) ? 0.f : -(go * (av / d)) / d;
             break;
         }
         default:
@@ -1289,6 +1309,8 @@ float fusion_derivative(float x,int op,float alpha,__global float* memory,int th
             float x3 = x2 * x;
             float u = c * (x + 0.044715f * x3);
             float t = tanh(u);
+            if (t == 1.0f) { d = 1.0f; break; }
+            if (t == -1.0f) { d = 0.0f; break; }
             float sech2 = 1.0f - t * t;
             float du = c * (1.0f + 0.134145f * x2);
             d = 0.5f * (1.0f + t) + 0.5f * x * sech2 * du;
@@ -1608,6 +1630,135 @@ void primer_triangle(int x,int y,int rows,int columns,int count,__global float* 
     int row=(index/columns)%rows,column=index%columns;
     memory[y+(index)]=column<=row?memory[x+(index)]:0.f;
 }
+float hy_sig(float x,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){return x>=0.f?1.f/(1.f+exp(-x)):exp(x)/(1.f+exp(x));}
+float hy_softplus(float x,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){return max(x,0.f)+log1pf(exp(-fabs(x)),memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);}
+float hy_decay_hazard(float log_decay,float step,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
+ return exp(log_decay+(step<-20.f?step:log(hy_softplus(step,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch))));
+}
+float hy_decay_step_ratio(float step,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
+ return step<-20.f?1.f:hy_sig(step,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch)/hy_softplus(step,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);
+}
+void hy_project(int x,int w,int y,int rows,int input_value,int width,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
+ int i=blockIdx_x*blockDim_x+threadIdx_x;if(i>=rows*width)return;
+ int t=i/width,c=i%width;float sum=0.f;for(int d=0;d<input_value;++d)sum+=memory[x+(t*input_value+d)]*memory[w+(c*input_value+d)];memory[y+(i)]=sum;
+}
+void hy_project_dx(int dy,int w,int dx,int rows,int input_value,int width,bool add,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
+ int i=blockIdx_x*blockDim_x+threadIdx_x;if(i>=rows*input_value)return;
+ int t=i/input_value,d=i%input_value;float sum=0.f;for(int c=0;c<width;++c)sum+=memory[dy+(t*width+c)]*memory[w+(c*input_value+d)];memory[dx+(i)]=sum+( truth(add) ?memory[dx+(i)]:0.f);
+}
+void hy_project_dw(int x,int dy,int dw,int rows,int input_value,int width,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
+ int i=blockIdx_x*blockDim_x+threadIdx_x;if(i>=width*input_value)return;
+ int c=i/input_value,d=i%input_value;float sum=0.f;for(int t=0;t<rows;++t)sum+=memory[dy+(t*width+c)]*memory[x+(t*input_value+d)];memory[dw+(i)]=sum;
+}
+void hy_slice(int x,int y,int rows,int stride,int offset,int width,bool scatter,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
+ int i=blockIdx_x*blockDim_x+threadIdx_x;if(i>=rows*width)return;
+ int at=(i/width)*stride+offset+i%width;if(truth(scatter))memory[y+(at)]=memory[x+(i)];else memory[y+(i)]=memory[x+(at)];
+}
+void hy_norm(int x,int gamma,int y,int rows,int width,float eps,bool rms,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
+ int i=blockIdx_x*blockDim_x+threadIdx_x;if(i>=rows*width)return;
+ int base=(i/width)*width;float sum=0.f;for(int d=0;d<width;++d)sum+=memory[x+(base+d)]*memory[x+(base+d)];
+ float inv=rsqrtf(sum*( truth(rms) ?1.f/(float)(width):1.f)+eps,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);memory[y+(i)]=memory[x+(i)]*inv*(gamma!=0 ?memory[gamma+(i%width)]:1.f);
+}
+void hy_norm_dx(int x,int dy,int gamma,int dx,int rows,int width,float eps,bool rms,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
+ int i=blockIdx_x*blockDim_x+threadIdx_x;if(i>=rows*width)return;
+ int base=(i/width)*width;float square=0.f,dot=0.f;
+ for(int d=0;d<width;++d){square+=memory[x+(base+d)]*memory[x+(base+d)];dot+=memory[x+(base+d)]*memory[dy+(base+d)]*(gamma!=0 ?memory[gamma+(d)]:1.f);}
+ float factor=truth(rms) ?1.f/(float)(width):1.f,inv=rsqrtf(square*factor+eps,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);
+ memory[dx+(i)]=inv*(memory[dy+(i)]*(gamma!=0 ?memory[gamma+(i%width)]:1.f)-memory[x+(i)]*dot*factor*inv*inv);
+}
+void hy_norm_dw(int x,int dy,int dw,int rows,int width,float eps,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
+ int d=blockIdx_x*blockDim_x+threadIdx_x;if(d>=width)return;float sum=0.f;
+ for(int r=0;r<rows;++r){float sq=0.f;for(int c=0;c<width;++c)sq+=memory[x+(r*width+c)]*memory[x+(r*width+c)];sum+=memory[dy+(r*width+d)]*memory[x+(r*width+d)]*rsqrtf(sq/(float)(width)+eps,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);}memory[dw+(d)]=sum;
+}
+void hy_rope(int x,int y,int steps,int heads,int width,int rotated,float theta,bool inverse,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
+ int i=blockIdx_x*blockDim_x+threadIdx_x;if(i>=steps*heads*width)return;
+ int d=i%width,t=i/(heads*width);float v=memory[x+(i)];
+ if(d<rotated){int f=d%(rotated/2),other=d<rotated/2?i+rotated/2:i-rotated/2;
+ float angle=(float)(t)/pow(theta,2.f*(float)(f)/(float)(rotated)),s=sin(angle)*( truth(inverse) ?-1.f:1.f);
+ v=memory[x+(i)]*cos(angle)+(d<rotated/2?-s:s)*memory[x+(other)];}memory[y+(i)]=v;
+}
+void hy_gate(int x,int z,int y,int count,bool silu,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
+ int i=blockIdx_x*blockDim_x+threadIdx_x;if(i>=count)return;float s=hy_sig(memory[z+(i)],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);memory[y+(i)]=memory[x+(i)]*s*( truth(silu) ?memory[z+(i)]:1.f);
+}
+void hy_gate_backward(int x,int z,int dy,int dx,int dz,int count,bool silu,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
+ int i=blockIdx_x*blockDim_x+threadIdx_x;if(i>=count)return;float s=hy_sig(memory[z+(i)],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);
+ memory[dx+(i)]=memory[dy+(i)]*s*( truth(silu) ?memory[z+(i)]:1.f);memory[dz+(i)]=memory[dy+(i)]*memory[x+(i)]*( truth(silu) ?s*(1.f+memory[z+(i)]*(1.f-s)):s*(1.f-s));
+}
+void hy_conv(int x,int w,int pre,int y,int steps,int channels,int taps,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
+ int i=blockIdx_x*blockDim_x+threadIdx_x;if(i>=steps*channels)return;
+ int t=i/channels,c=i%channels;float sum=0.f;for(int lag=0;lag<taps && lag<=t;++lag)sum+=memory[x+((t-lag)*channels+c)]*memory[w+(c*taps+lag)];
+ memory[pre+(i)]=sum;memory[y+(i)]=sum*hy_sig(sum,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);
+}
+void hy_silu_backward(int pre,int dy,int dx,int count,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
+ int i=blockIdx_x*blockDim_x+threadIdx_x;if(i>=count)return;float s=hy_sig(memory[pre+(i)],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);memory[dx+(i)]=memory[dy+(i)]*s*(1.f+memory[pre+(i)]*(1.f-s));
+}
+void hy_conv_dx(int dy,int w,int dx,int steps,int channels,int taps,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
+ int i=blockIdx_x*blockDim_x+threadIdx_x;if(i>=steps*channels)return;int t=i/channels,c=i%channels;float sum=0.f;
+ for(int lag=0;lag<taps && lag<steps-t;++lag)sum+=memory[dy+((t+lag)*channels+c)]*memory[w+(c*taps+lag)];memory[dx+(i)]=sum;
+}
+void hy_conv_dw(int x,int dy,int dw,int steps,int channels,int taps,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
+ int i=blockIdx_x*blockDim_x+threadIdx_x;if(i>=channels*taps)return;int c=i/taps,lag=i%taps;float sum=0.f;
+ for(int t=lag;t<steps;++t)sum+=memory[dy+(t*channels+c)]*memory[x+((t-lag)*channels+c)];memory[dw+(i)]=sum;
+}
+void hy_prob(int q,int k,int p,int steps,int heads,int kv,int hd,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
+ int i=blockIdx_x*blockDim_x+threadIdx_x;if(i>=heads*steps)return;int h=i/steps,t=i%steps,kh=h/(heads/kv);float mx=-3.402823466e38f;
+ for(int s=0;s<steps;++s){float score=0.f;if(s<=t)for(int d=0;d<hd;++d)score+=memory[q+((t*heads+h)*hd+d)]*memory[k+((s*kv+kh)*hd+d)];
+ score*=rsqrtf((float)(hd),memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);memory[p+(i*steps+s)]=score;if(s<=t)mx=max(mx,score);}
+ float sum=0.f;for(int s=0;s<=t;++s){float e=exp(memory[p+(i*steps+s)]-mx);memory[p+(i*steps+s)]=e;sum+=e;}
+ for(int s=0;s<steps;++s)memory[p+(i*steps+s)]=s<=t?memory[p+(i*steps+s)]/sum:0.f;
+}
+void hy_context(int p,int v,int y,int steps,int heads,int kv,int hd,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
+ int i=blockIdx_x*blockDim_x+threadIdx_x;if(i>=steps*heads*hd)return;int d=i%hd,h=(i/hd)%heads,t=i/(heads*hd),kh=h/(heads/kv);float sum=0.f;
+ for(int s=0;s<=t;++s)sum+=memory[p+((h*steps+t)*steps+s)]*memory[v+((s*kv+kh)*hd+d)];memory[y+(i)]=sum;
+}
+void hy_dp(int dc,int v,int dp,int steps,int heads,int kv,int hd,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
+ int i=blockIdx_x*blockDim_x+threadIdx_x;if(i>=heads*steps*steps)return;int s=i%steps,t=(i/steps)%steps,h=i/(steps*steps),kh=h/(heads/kv);float sum=0.f;
+ if(s<=t)for(int d=0;d<hd;++d)sum+=memory[dc+((t*heads+h)*hd+d)]*memory[v+((s*kv+kh)*hd+d)];memory[dp+(i)]=sum;
+}
+void hy_softmax_backward(int p,int dp,int ds,int steps,int heads,int hd,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
+ int i=blockIdx_x*blockDim_x+threadIdx_x;if(i>=heads*steps)return;int t=i%steps,base=i*steps;float dot=0.f;
+ for(int j=0;j<=t;++j)dot+=memory[p+(base+j)]*memory[dp+(base+j)];
+ for(int s=0;s<steps;++s)memory[ds+(base+s)]=s<=t?memory[p+(base+s)]*(memory[dp+(base+s)]-dot)*rsqrtf((float)(hd),memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch):0.f;
+}
+void hy_attention_dq(int ds,int k,int dq,int steps,int heads,int kv,int hd,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
+ int i=blockIdx_x*blockDim_x+threadIdx_x;if(i>=steps*heads*hd)return;int d=i%hd,h=(i/hd)%heads,t=i/(heads*hd),kh=h/(heads/kv);float sum=0.f;
+ for(int s=0;s<=t;++s)sum+=memory[ds+((h*steps+t)*steps+s)]*memory[k+((s*kv+kh)*hd+d)];memory[dq+(i)]=sum;
+}
+void hy_attention_dkv(int ds,int p,int q,int dc,int dk,int dv,int steps,int heads,int kv,int hd,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
+ int i=blockIdx_x*blockDim_x+threadIdx_x;if(i>=steps*kv*hd)return;int d=i%hd,kh=(i/hd)%kv,s=i/(kv*hd);float a=0.f,b=0.f;
+ for(int h=kh*(heads/kv);h<(kh+1)*(heads/kv);++h)for(int t=s;t<steps;++t){a+=memory[ds+((h*steps+t)*steps+s)]*memory[q+((t*heads+h)*hd+d)];b+=memory[p+((h*steps+t)*steps+s)]*memory[dc+((t*heads+h)*hd+d)];}memory[dk+(i)]=a;memory[dv+(i)]=b;
+}
+void hy_delta(int q,int k,int v,int a,int b,int al,int dt,int history,int core,int steps,int heads,int kv,int hd,int vd,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
+ int lane=blockIdx_x*blockDim_x+threadIdx_x;if(lane>=heads*vd)return;int h=lane/vd,j=lane%vd,kh=h/(heads/kv),state=heads*hd*vd;
+ for(int t=0;t<steps;++t){int at=t*heads+h,qi=(t*kv+kh)*hd;float rate=exp(-hy_decay_hazard(memory[al+(h)],memory[a+(at)]+memory[dt+(h)],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch)),beta=hy_sig(memory[b+(at)],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch),mem=0.f;
+ for(int d=0;d<hd;++d){int index=(h*hd+d)*vd+j;float old=t>0?memory[history+((t-1)*state+index)]:0.f;mem+=memory[k+(qi+d)]*rate*old;}
+ float delta=beta*(memory[v+(t*heads*vd+lane)]-mem),sum=0.f;
+ for(int d=0;d<hd;++d){int index=(h*hd+d)*vd+j;float old=t>0?memory[history+((t-1)*state+index)]:0.f;float updated=rate*old+memory[k+(qi+d)]*delta;memory[history+(t*state+index)]=updated;sum+=memory[q+(qi+d)]*updated;}
+ memory[core+(t*heads*vd+lane)]=sum*rsqrtf((float)(hd),memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);}
+}
+void hy_delta_backward(int q,int k,int v,int a,int b,int al,int dt,int history,int dc,int stategrad,int qp,int kp,int dv,int bp,int ap,int alp,int steps,int heads,int kv,int hd,int vd,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
+ int lane=blockIdx_x*blockDim_x+threadIdx_x;if(lane>=heads*vd)return;int h=lane/vd,j=lane%vd,kh=h/(heads/kv),state=heads*hd*vd;
+ for(int d=0;d<hd;++d)memory[stategrad+((h*hd+d)*vd+j)]=0.f;
+ for(int rev=0;rev<steps;++rev){int t=steps-1-rev,at=t*heads+h,qi=(t*kv+kh)*hd;float step=memory[a+(at)]+memory[dt+(h)],hazard=hy_decay_hazard(memory[al+(h)],step,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch),rate=exp(-hazard),beta=hy_sig(memory[b+(at)],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch),mem=0.f,dd=0.f,grad=memory[dc+(t*heads*vd+lane)]*rsqrtf((float)(hd),memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);
+ for(int d=0;d<hd;++d){int index=(h*hd+d)*vd+j;float old=t>0?memory[history+((t-1)*state+index)]:0.f;mem+=memory[k+(qi+d)]*rate*old;memory[stategrad+(index)]+=memory[q+(qi+d)]*grad;dd+=memory[k+(qi+d)]*memory[stategrad+(index)];memory[qp+(t*state+index)]=grad*memory[history+(t*state+index)];}
+ float delta=beta*(memory[v+(t*heads*vd+lane)]-mem),dr=0.f;
+ for(int d=0;d<hd;++d){int index=(h*hd+d)*vd+j;float old=t>0?memory[history+((t-1)*state+index)]:0.f,dm=-beta*dd,decayed=memory[stategrad+(index)]+memory[k+(qi+d)]*dm;
+ memory[kp+(t*state+index)]=memory[stategrad+(index)]*delta+rate*old*dm;dr+=decayed*old;memory[stategrad+(index)]=rate*decayed;}
+ memory[dv+(t*heads*vd+lane)]=beta*dd;memory[bp+(t*heads*vd+lane)]=dd*(memory[v+(t*heads*vd+lane)]-mem)*beta*(1.f-beta);
+ float dlog=rate==0.f?0.f:dr*rate*hazard;
+ memory[ap+(t*heads*vd+lane)]=-dlog*hy_decay_step_ratio(step,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);memory[alp+(t*heads*vd+lane)]=-dlog;}
+}
+void hy_delta_reduce_qk(int qp,int kp,int dq,int dk,int steps,int heads,int kv,int hd,int vd,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
+ int i=blockIdx_x*blockDim_x+threadIdx_x;if(i>=steps*kv*hd)return;int d=i%hd,kh=(i/hd)%kv,t=i/(kv*hd),state=heads*hd*vd;float a=0.f,b=0.f;
+ for(int h=kh*(heads/kv);h<(kh+1)*(heads/kv);++h)for(int j=0;j<vd;++j){int index=t*state+(h*hd+d)*vd+j;a+=memory[qp+(index)];b+=memory[kp+(index)];}memory[dq+(i)]=a;memory[dk+(i)]=b;
+}
+void hy_delta_reduce_ab(int bp,int ap,int db,int da,int steps,int heads,int vd,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
+ int i=blockIdx_x*blockDim_x+threadIdx_x;if(i>=steps*heads)return;float a=0.f,b=0.f;for(int j=0;j<vd;++j){a+=memory[ap+(i*vd+j)];b+=memory[bp+(i*vd+j)];}memory[da+(i)]=a;memory[db+(i)]=b;
+}
+void hy_delta_reduce_params(int ap,int alp,int ddt,int dal,int steps,int heads,int vd,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
+ int h=blockIdx_x*blockDim_x+threadIdx_x;if(h>=heads)return;float a=0.f,b=0.f;
+ for(int t=0;t<steps;++t)for(int j=0;j<vd;++j){int i=(t*heads+h)*vd+j;a+=memory[ap+(i)];b+=memory[alp+(i)];}memory[ddt+(h)]=a;memory[dal+(h)]=b;
+}
 void tiled_gemm(int a,int b,int c,int m,int n,int k,int lda,int ldb,int ldc,bool ta,bool tb,float alpha,float beta,__global float* memory,int threadIdx_x,int blockIdx_x,int blockDim_x,int gridDim_x,__local float* normScratch){
  int local_value=(int)(get_local_id(0)),group=(int)(get_group_id(0));
  if(m<16 || n<16){
@@ -1633,7 +1784,7 @@ int invocation_id(__global float* memory,int threadIdx_x,int blockIdx_x,int bloc
 __kernel void reference(__global float* memory,__global const int* arguments){__local float normScratch[512];int threadIdx_x=0,blockIdx_x=0,blockDim_x=1,gridDim_x=1;
  blockDim_x=arguments[1];gridDim_x=arguments[2];
  int selected=specializedOperation>=0?specializedOperation:arguments[0];if(selected==0){blockDim_x=256;blockIdx_x=group_id(memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);threadIdx_x=(int)(get_local_id(0));norm_forward(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],arguments[8],arguments[9],arguments[10],as_float(arguments[11]),arguments[12]!=0,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);return;}if(selected==1){blockDim_x=256;blockIdx_x=group_id(memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);threadIdx_x=(int)(get_local_id(0));norm_backward(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],arguments[8],arguments[9],arguments[10],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);return;}if(selected==2){blockDim_x=256;blockIdx_x=group_id(memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);threadIdx_x=(int)(get_local_id(0));channel_gradient(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);return;}if(selected==7){blockDim_x=256;blockIdx_x=group_id(memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);threadIdx_x=(int)(get_local_id(0));softmax_kernel(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],arguments[8]!=0,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);return;}if(selected==10){blockDim_x=256;blockIdx_x=group_id(memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);threadIdx_x=(int)(get_local_id(0));row_norm_kernel(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],arguments[8],as_float(arguments[9]),arguments[10]!=0,arguments[11]!=0,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);return;}if(selected==15){blockDim_x=256;blockIdx_x=group_id(memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);threadIdx_x=(int)(get_local_id(0));GPool g=(GPool){arguments[7],arguments[8],arguments[9],arguments[10],arguments[11],arguments[12],arguments[13],arguments[14],arguments[15],arguments[16],arguments[17],arguments[18]!=0,arguments[19]!=0};pool_kernel(arguments[3],arguments[4],arguments[5],arguments[6],g,arguments[20],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);return;}if(selected==21){blockDim_x=256;blockIdx_x=group_id(memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);threadIdx_x=(int)(get_local_id(0));GBatchNorm g=(GBatchNorm){arguments[9],arguments[10],arguments[11],arguments[12]!=0,arguments[13]!=0,arguments[14]!=0};batch_norm_kernel(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],arguments[8],g,as_float(arguments[15]),arguments[16]!=0,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);return;}if(selected==24){blockDim_x=256;blockIdx_x=group_id(memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);threadIdx_x=(int)(get_local_id(0));GAttention g=(GAttention){arguments[6],arguments[7],arguments[8],arguments[9],arguments[10],arguments[11]!=0,arguments[12]!=0,arguments[13],arguments[14],arguments[15],arguments[16]};attention_probabilities(arguments[3],arguments[4],arguments[5],g,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);return;}if(selected==27){blockDim_x=256;blockIdx_x=group_id(memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);threadIdx_x=(int)(get_local_id(0));GAttention g=(GAttention){arguments[7],arguments[8],arguments[9],arguments[10],arguments[11],arguments[12]!=0,arguments[13]!=0,arguments[14],arguments[15],arguments[16],arguments[17]};attention_score_grad(arguments[3],arguments[4],arguments[5],arguments[6],g,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);return;}if(selected==39){tiled_gemm(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],arguments[8],arguments[9],arguments[10],arguments[11],arguments[12]!=0,arguments[13]!=0,as_float(arguments[14]),as_float(arguments[15]),memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);return;}
- int id=selected;bool parallel=(id>=0 && id<60 && id!=31 && id!=32);int count=blockDim_x*gridDim_x;if(id==38)count=arguments[5];if(id==39 || id==40)count=arguments[6]*arguments[7];int first=parallel?invocation_id(memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch):0;if(!parallel && invocation_id(memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch)!=0)return;for(int gid=first;gid<count;gid+=parallel?count:1){blockIdx_x=gid/blockDim_x;threadIdx_x=gid%blockDim_x;if(id>=38 && id<=40){blockIdx_x=gid;threadIdx_x=0;blockDim_x=1;}switch(selected){
+ int id=selected;bool parallel=(id>=0 && id<85 && id!=31 && id!=32);int count=blockDim_x*gridDim_x;if(id==38)count=arguments[5];if(id==39 || id==40)count=arguments[6]*arguments[7];int first=parallel?invocation_id(memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch):0;if(!parallel && invocation_id(memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch)!=0)return;for(int gid=first;gid<count;gid+=parallel?count:1){blockIdx_x=gid/blockDim_x;threadIdx_x=gid%blockDim_x;if(id>=38 && id<=40){blockIdx_x=gid;threadIdx_x=0;blockDim_x=1;}switch(selected){
 case 0: {norm_forward(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],arguments[8],arguments[9],arguments[10],as_float(arguments[11]),arguments[12]!=0,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
 case 1: {norm_backward(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],arguments[8],arguments[9],arguments[10],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
 case 2: {channel_gradient(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
@@ -1694,4 +1845,29 @@ case 56: {primer_binary_backward(arguments[3],arguments[4],arguments[5],argument
 case 57: {GPrimerReduction g=(GPrimerReduction){arguments[5],arguments[6],arguments[7],arguments[8],arguments[9]};primer_reduce_forward(arguments[3],arguments[4],g,arguments[10],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
 case 58: {GPrimerReduction g=(GPrimerReduction){arguments[6],arguments[7],arguments[8],arguments[9],arguments[10]};primer_reduce_backward(arguments[3],arguments[4],arguments[5],g,arguments[11],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
 case 59: {primer_triangle(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
+case 60: {hy_project(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],arguments[8],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
+case 61: {hy_project_dx(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],arguments[8],arguments[9]!=0,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
+case 62: {hy_project_dw(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],arguments[8],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
+case 63: {hy_slice(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],arguments[8],arguments[9]!=0,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
+case 64: {hy_norm(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],as_float(arguments[8]),arguments[9]!=0,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
+case 65: {hy_norm_dx(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],arguments[8],as_float(arguments[9]),arguments[10]!=0,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
+case 66: {hy_norm_dw(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],as_float(arguments[8]),memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
+case 67: {hy_rope(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],arguments[8],as_float(arguments[9]),arguments[10]!=0,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
+case 68: {hy_gate(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7]!=0,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
+case 69: {hy_gate_backward(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],arguments[8],arguments[9]!=0,memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
+case 70: {hy_conv(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],arguments[8],arguments[9],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
+case 71: {hy_silu_backward(arguments[3],arguments[4],arguments[5],arguments[6],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
+case 72: {hy_conv_dx(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],arguments[8],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
+case 73: {hy_conv_dw(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],arguments[8],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
+case 74: {hy_prob(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],arguments[8],arguments[9],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
+case 75: {hy_context(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],arguments[8],arguments[9],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
+case 76: {hy_dp(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],arguments[8],arguments[9],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
+case 77: {hy_softmax_backward(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],arguments[8],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
+case 78: {hy_attention_dq(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],arguments[8],arguments[9],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
+case 79: {hy_attention_dkv(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],arguments[8],arguments[9],arguments[10],arguments[11],arguments[12],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
+case 80: {hy_delta(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],arguments[8],arguments[9],arguments[10],arguments[11],arguments[12],arguments[13],arguments[14],arguments[15],arguments[16],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
+case 81: {hy_delta_backward(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],arguments[8],arguments[9],arguments[10],arguments[11],arguments[12],arguments[13],arguments[14],arguments[15],arguments[16],arguments[17],arguments[18],arguments[19],arguments[20],arguments[21],arguments[22],arguments[23],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
+case 82: {hy_delta_reduce_qk(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],arguments[8],arguments[9],arguments[10],arguments[11],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
+case 83: {hy_delta_reduce_ab(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],arguments[8],arguments[9],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
+case 84: {hy_delta_reduce_params(arguments[3],arguments[4],arguments[5],arguments[6],arguments[7],arguments[8],arguments[9],memory,threadIdx_x,blockIdx_x,blockDim_x,gridDim_x,normScratch);break;}
 default:break;}}}

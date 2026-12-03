@@ -21,14 +21,54 @@ algorithmes dans `src/Tokenizer.cpp`.
 
 ## Tokenisation
 
-- `tokenize(text: string) -> table<int> | (nil, err)`
+- `tokenize(text: string, mode?: "bpe" | "words" = "bpe") -> table<int> | (nil, err)`
 - `detokenize(ids: table<int>) -> string | (nil, err)`
 
-`tokenize()` et `tokenize_bpe()` utilisent tous deux `tokenizeBPE` : ils appliquent
-les merges appris sans agrandir le vocabulaire. Les symboles non représentables
+`tokenize()` sans mode explicite et `tokenize_bpe()` utilisent `tokenizeBPE` :
+ils appliquent les merges appris sans agrandir le vocabulaire.
+`tokenize(text, "words")` applique la segmentation native par mots, même si le
+tokenizer possède des merges BPE ; les modes autres que `bpe` et `words` sont
+refusés. Les symboles non représentables
 retombent sur `<UNK>`. Les séquences sont entourées de `<BOS>` et `<EOS>` quand ces
 deux tokens existent. Le tokenizer normalise le texte ; ce n'est pas un encodeur
 d'octets réversible à l'identique.
+
+### Chemin natif de VAEText
+
+Le graphe VAEText reçoit des IDs `text_ids`. Son interface
+`Mimir.Model.forward(prompt, false)`, l'entraînement, la validation et le cache
+de fenêtres respectent `model_config.text_tokenization` :
+
+- `bpe` applique `Tokenizer::tokenizeBPE`, comme les bindings Lua `tokenize`
+  et `tokenize_bpe` ; un tokenizer BPE activé est requis.
+- `words` applique `Tokenizer::tokenize` côté C++, comme
+  `Mimir.Tokenizer.tokenize(text, "words")` : une segmentation par mots
+  et ponctuation avec normalisation et BOS/EOS. Ce mode reste le défaut natif
+  des checkpoints sans champ de tokenisation.
+
+Pour un nouveau run, `train_vae_texte.lua --text-tokenization auto` (défaut)
+choisit BPE si le tokenizer chargé l'active, sinon words, puis sauvegarde le
+mode résolu. La reprise préserve le mode enregistré ; un ancien checkpoint
+reste words même si son tokenizer possède des fusions BPE. Un changement
+incompatible exige un nouveau run. Des mots entiers absents d'un vocabulaire
+de sous-mots produisent `<UNK>` en mode words ; le
+[guide VAEText](../02-User-Guide/11-VAEText.md#tokenisation-bpe-et-anciens-checkpoints)
+décrit le diagnostic et le redémarrage dans un autre dossier.
+
+Le core fournit `Tokenizer::tokenizeChunk` et `tokenizeLimited` pour le
+traitement incrémental et l'arrêt après un nombre borné d'IDs. Ils préservent
+le contrat words par défaut ; leur dernier argument optionnel `use_bpe=true`
+active le même encodage BPE que `tokenizeBPE`, y compris aux frontières de
+blocs. Le cache disque applique aussi le nettoyage UTF-8 du chargeur. Ces
+méthodes, ainsi que `Tokenizer::isBPEEnabled()` et `Tokenizer::revision()`,
+sont des API C++ internes et ne sont pas exposées comme fonctions Lua.
+
+Une modification du tokenizer renouvelle sa révision. Le cache de prompts
+VAEText observe cette révision et le mode pour invalider ses IDs ; le cache
+disque distingue les modes et utilise une empreinte du tokenizer sérialisé.
+Ni l'un ni l'autre n'apprend de nouveaux mots ou de
+nouvelles fusions pendant l'inférence. Voir le
+[contrat du forward texte](10-Model.md#prompt-naturel-vaetext-et-export-top-k).
 
 ## Vocab
 

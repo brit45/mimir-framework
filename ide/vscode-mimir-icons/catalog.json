@@ -1,0 +1,39 @@
+{
+  "files": {
+    "mimir": "Mímir",
+    "architecture": "Architecture · MPK",
+    "compiled": "MPK compilé",
+    "model": "Modèle",
+    "weights": "Poids · SafeTensors",
+    "dataset": "Dataset",
+    "index": "Index du dataset",
+    "tokenizer": "Tokenizer",
+    "bpe": "Fusions BPE",
+    "checkpoint": "Checkpoint",
+    "buffer": "Tampon / reprise",
+    "training": "Entraînement",
+    "inference": "Inférence",
+    "validation": "Validation",
+    "runtime": "Runtime / FPGA",
+    "viz": "Viz",
+    "rawfolder": "RawFolder",
+    "debugjson": "DebugJSON"
+  },
+  "folders": {
+    "mimir": "Mímir",
+    "architectures": "_archi",
+    "models": "Models / model-hub",
+    "datasets": "dataset",
+    "tokenizer": "tokenizer",
+    "checkpoint": "checkpoint",
+    "spill": ".mimir-spill",
+    "training": "training",
+    "inference": "inferences",
+    "validation": "validation",
+    "exports": "exports",
+    "runtimes": "runtimes / fpga",
+    "viz": "viz",
+    "snapshots": "snapshots",
+    "rawfolder": "RawFolder / final"
+  }
+}

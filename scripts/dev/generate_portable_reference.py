@@ -57,6 +57,8 @@ sources['Fusion']=Path('src/runtimes/PointwiseFusionKernels.cuh').read_text()
 sources['ConvND']=Path('src/runtimes/cuda/CudaConvNDOps.cuh').read_text()
 sources['CausalSequence']=Path('src/runtimes/cuda/CudaCausalSequenceOps.cuh').read_text()
 sources['Primer']=Path('src/runtimes/cuda/CudaPrimerOps.cuh').read_text()
+sources['Hybrid']=Path('src/runtimes/cuda/HybridAttentionKernels.cuh').read_text()
+write_if_changed(Path('src/runtimes/cuda/HybridAttentionKernelList.inc'), ''.join('HY_KERNEL('+f[4]+')\n' for f in funcs(sources['Hybrid']) if f[2]=='global'))
 
 # Scalar GPU geometries have no dynamic containers.
 gs=Path('src/runtimes/cuda/CudaOperationGeometry.hpp').read_text(); geometries={}
@@ -343,7 +345,7 @@ write_if_changed(OUT/'reference.comp','#version 450\nlayout(local_size_x=256)in;
 # GPU host wrappers are generated from CUDA; PortableRuntime orchestration is
 # maintained independently to preserve backend-specific dispatch and validation.
 for family,s in sources.items():
- if family in ('Extra','Runtime','Fusion'):continue
+ if family in ('Extra','Runtime','Fusion','Hybrid'):continue
  if family=='Recurrent':
   start=s.index('struct SequenceArena');end=s.index('inline bool recurrent(');s=s[:start]+s[end:]
  else:
@@ -364,10 +366,17 @@ for family,s in sources.items():
   s=s.replace('    out.clear();off=0;for(auto n:g.sizes)', '    launch("portable_copy",1,1,b.ptr,b.ptr,total);if(!finished())return false;\n    out.clear();off=0;for(auto n:g.sizes)')
   s=s.replace('#include "PortableStaging.hpp"', '#include "PortableStaging.hpp"\n#include "PortableLayerGeometry.hpp"')
   s=s.replace('const int width=l.in_features>0?l.in_features:x.size();', 'const int width=PortableLayerGeometry::rowNormWidth(l,x.size(),dy!=nullptr);')
-  s=s.replace('const float* w=l.affine?l.getWeights():nullptr;const bool bias=w && l.use_bias && l.getWeightsSize()>=2ULL*width;', 'size_t weight_count=l.getWeightsSize();\n    const float* w=l.affine?l.getWeights():nullptr;\n    std::vector<float> padded;\n    if(!dy && w && weight_count<static_cast<size_t>(width)){padded.assign(width,1.f);std::copy_n(w,weight_count,padded.data());w=padded.data();weight_count=padded.size();}\n    const bool bias=w && l.use_bias && weight_count>=2ULL*width;')
   # Only row_norm uses the padded parameter count; other helpers keep their ABI.
   start=s.index('inline bool row_norm(');end=s.index('\ninline bool ',start+1)
-  block=s[start:end].replace('bw.alloc(l.getWeightsSize())','bw.alloc(weight_count)').replace('bw.upload(w,l.getWeightsSize())','bw.upload(w,weight_count)')
+  block=s[start:end]
+  block=block.replace('const float* w=l.affine?l.getWeights():nullptr;',
+      'const size_t original_count=l.getWeightsSize();size_t weight_count=original_count;\n'
+      '    const float* w=l.affine && original_count?l.getWeights():nullptr;\n'
+      '    std::vector<float> padded;\n'
+      '    if(w && weight_count<static_cast<size_t>(width)){padded.assign(width,1.f);std::copy_n(w,weight_count,padded.data());w=padded.data();weight_count=padded.size();}')
+  block=block.replace('bw.alloc(l.getWeightsSize())','bw.alloc(weight_count)').replace('bw.upload(w,l.getWeightsSize())','bw.upload(w,weight_count)')
+  block=block.replace('dw->resize(width);if(!bdw.download(dw->data(),width))',
+      'dw->resize(std::min(original_count,static_cast<size_t>(width)));if(!bdw.download(dw->data(),dw->size()))')
   s=s[:start]+block+s[end:]
  write_if_changed(OUT/f'Portable{family}Ops.hpp',s)
 for name,fields in geometries.items():

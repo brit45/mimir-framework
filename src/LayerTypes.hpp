@@ -143,6 +143,9 @@ enum class LayerType {
     ReduceProd,
     LowerTriangular,
     
+    GatedDeltaNet,
+    GatedQueryAttention,
+
     // === Total ===
     UNKNOWN
 };
@@ -224,6 +227,8 @@ inline LayerType string_to_type(const std::string& str) {
         {"Conv3d", LayerType::Conv3d},
         {"Conv4d", LayerType::Conv4d},
         {"CausalDepthwiseConv1d", LayerType::CausalDepthwiseConv1d},
+        {"GatedDeltaNet", LayerType::GatedDeltaNet},
+        {"GatedQueryAttention", LayerType::GatedQueryAttention},
         {"DepthwiseConv2d", LayerType::DepthwiseConv2d},
         
         // Linear
@@ -366,6 +371,8 @@ inline std::string type_to_string(LayerType type) {
         case LayerType::Conv3d: return "Conv3d";
         case LayerType::Conv4d: return "Conv4d";
         case LayerType::CausalDepthwiseConv1d: return "CausalDepthwiseConv1d";
+        case LayerType::GatedDeltaNet: return "GatedDeltaNet";
+        case LayerType::GatedQueryAttention: return "GatedQueryAttention";
         case LayerType::DepthwiseConv2d: return "DepthwiseConv2d";
         
         // Linear
@@ -498,7 +505,7 @@ inline bool is_supported(const std::string& type_str) {
 // Liste de tous les types supportés (pour messages d'erreur)
 inline std::vector<std::string> get_all_supported_types() {
     return {
-        "Conv2d", "ConvTranspose2d", "Conv1d", "Conv3d", "Conv4d", "DepthwiseConv2d", "CausalDepthwiseConv1d",
+        "Conv2d", "ConvTranspose2d", "Conv1d", "Conv3d", "Conv4d", "DepthwiseConv2d", "CausalDepthwiseConv1d", "GatedDeltaNet", "GatedQueryAttention",
         "Linear", "Bilinear",
         "Embedding", "EmbeddingBag", "PatchEmbed",
         "BatchNorm2d", "BatchNorm1d", "LayerNorm", "GroupNorm", "InstanceNorm2d", "RMSNorm",

@@ -1,0 +1,32 @@
+{
+  "suite_version": "pretraining-fr-2026-11-17-v1",
+  "profile": "pretraining",
+  "dataset_index_sha256": "5357b4ae6467c6598821fcd9bc27726ee08570cb51334603b1f67fddae4957fd",
+  "suite_sha256": "9b986279c44aae6c29fc21e54c92bc73ccbfcc06c6122cdc632fd993277a5372",
+  "categories": {
+    "knowledge": 10,
+    "reformulation": 10,
+    "concept": 8,
+    "generalization": 8,
+    "memorization": 4
+  },
+  "source_documents": 10,
+  "source_split": "train",
+  "exposure_verified": false,
+  "choices_per_item": 2,
+  "chance_accuracy_pct": 50,
+  "balanced_answer_positions": true,
+  "tokenizer_sha256": "d27f8f4240e1cc959a4aceed06943fbad6e30c83bd78bd8b4763d46a83923cc3",
+  "tokenizer_items_checked": 40,
+  "max_input_tokens": 44,
+  "window_tokens": 77,
+  "unknown_tokens": 0,
+  "exact_memorization_continuations_verified": 4,
+  "full_training_corpus_prompt_contamination_scan": false,
+  "limitations": [
+    "Train split membership does not establish actual exposure by the lazy training cursor.",
+    "Concept and generalization items provide rules in context.",
+    "Memorization measures preference for an exact continuation among two choices, not free verbatim recall.",
+    "This editorial battery samples ten source documents; it does not cover the complete corpus."
+  ]
+}

@@ -215,8 +215,17 @@ La capture manuelle et **Temps réel** suivent les points sûrs du mode des poid
 Ce mode, **Poids actifs (DL)** et **Corrélations du corpus** sont exclusifs ;
 décocher ces modes revient au nuage des vecteurs.
 
-La case **Poids actifs (DL)**, désactivée par défaut, ouvre une vue topologique
-stable des coefficients réels et active **Temps réel**. Cyan/orange/gris
+La case **Poids actifs (DL)**, désactivée par défaut, ouvre une vue des
+coefficients réels et active **Temps réel**. X conserve la profondeur du graphe ;
+Y/Z se reconfigurent suivant le profil signé des poids, leur amplitude RMS et
+leurs variations mesurées. Chaque unité utilise ses coefficients incidents
+vérifiés ou un profil agrégé explicitement identifié de sa couche ; les
+marqueurs locaux utilisent leur coefficient propre. Les seules liaisons
+pondérées vérifiées participent au rapprochement spatial. La transition entre
+captures compatibles conserve les identités ; elle cesse lorsque les mesures
+ne changent plus et se fige en pause. Cette projection diagnostique ne représente
+pas une géométrie physique apprise et ne déduit pas d'activations ou de gradients
+à partir des poids. Cyan/orange/gris
 distinguent les signes positif/négatif/nul ; épaisseur et luminosité indiquent
 l’amplitude. La variation entre captures de même identité souligne les
 coefficients modifiés, avec les étapes d’optimiseur comparées. La première
@@ -232,6 +241,21 @@ La cadence automatique reste bornée à 250 ms ; **Temps réel** décoché fige 
 vue après la capture éventuellement en cours. Le signe d’un poids et sa
 variation décrivent les paramètres ; le mode des corrélations observe les
 activations.
+
+Le rendu **Synapses [S]** place des marqueurs identifiables sur les seules
+liaisons pondérées vérifiées de la vue 3D. Les coefficients parallèles d'un
+noyau restent distincts ; leurs coordonnées de noyau, lorsqu'elles sont
+connues, sont capturées sans modifier les paramètres. Les biais et paramètres
+sans correspondance ne créent aucune synapse. L'export conserve ce choix et
+les positions effectivement affichées.
+
+Les tips des couches multidimensionnelles disposent d'un rendu 3D calibré sur
+les axes et dimensions de la sortie réelle : canaux logiques pour Conv2D,
+profondeur spatiale pour Conv3D, volumes distincts pour le quatrième axe de
+Conv4D. Le bridge transporte une capture possédée et bornée de 512 valeurs et
+quatre panneaux, avec leurs indices exacts. Une géométrie non vérifiée est
+signalée comme indisponible ; aucun forward supplémentaire n'est lancé.
+Voir [les conventions de composition 3D](../02-User-Guide/18-Projection-3D.md#composition-3d-dans-les-tips-des-couches).
 
 La case facultative **Corrélations du corpus** remplace ce nuage par des
 composantes d’activations internes observées après les forwards réels. Après au
@@ -412,7 +436,17 @@ Comportement de rendu important :
 ### Graphe nodal et export PNG
 
 `N` affiche une vue arborescente du snapshot de graphe/planner associé au
-modèle actif. Les nœuds sont placés par profondeur et par voie ; les arêtes
+modèle actif. Les cartes distinguent le titre, le chemin complet de la couche,
+le type/runtime et les paramètres. Les chemins longs reviennent à la ligne ;
+la hauteur des cartes s’adapte sans élargir toutes les colonnes. Les cartes
+affichent aussi les entrées/sortie, la forme, la mémoire de sortie, le scratch
+et la couche qui les absorbe en cas de fusion, lorsque ces données sont publiées.
+Les groupes de fusion disposent d’un bandeau distinct avec leur identifiant,
+leur nature (graphe ou kernel), leur effectif total, leurs membres directs, leurs
+sous-groupes et leur parent. Les bandeaux imbriqués ont un espace réservé ;
+les connexions longues passent au-dessus des groupes. Le résumé du graphe
+compte les liens, paramètres, groupes de fusion et couches ignorées par le plan.
+Les nœuds sont placés par profondeur et par voie ; les arêtes
 orthogonales entrent et sortent des cartes par des ports distincts. Les
 embranchements et les connexions longues utilisent des rails séparés afin que
 les trajets passent entre les cartes plutôt que sous elles. La sélection d'un
@@ -420,16 +454,35 @@ nœud affiche ses entrées/sortie, le runtime, les paramètres, les formes et le
 informations de fusion. Les placements et octets sont des estimations du
 planner, pas une trace garantie des kernels effectivement exécutés.
 
-Dans cette vue, `X` exporte le graphe entier dans
+L’export PNG du graphe est réparti en sections numérotées de quatre profondeurs,
+placées sur plusieurs lignes sans réduire la taille des caractères. Les bandeaux
+de fusion sont répétés lorsqu’un groupe traverse plusieurs sections. Leurs
+connexions sont conservées avec des renvois explicites entre couches et sections.
+Les tips en mode graphe sont disposés en panneaux sur plusieurs colonnes ; les
+activations d’une même couche restent côte à côte, et les sources sont indiquées
+par les identifiants des couches. Le texte est intégralement conservé.
+
+Dans cette vue, la molette zoome autour du pointeur et le glisser à la souris
+déplace le graphe (bouton gauche, central ou droit). Un clic gauche sélectionne
+un nœud ; `R` réinitialise le zoom et le déplacement. Les zones de détails
+restent fixes pendant la navigation. `X` exporte le graphe entier dans
 `snapshots/model_graph_<horodatage>.png`. Le rendu est assemblé par tuiles pour
 éviter la limite de dimension d'une texture de rendu unique ; l'image finale
-conserve les dimensions complètes de la topologie.
+conserve toutes les cartes et les dépendances de la topologie.
 
 `E` ouvre une boîte de dialogue permettant de choisir le contenu du snapshot :
 fenêtre actuelle, tips des couches, projection et sortie. Les éléments absents
 sont signalés comme indisponibles. Les tips sont ajoutés sous la capture de la
 fenêtre, groupés par catégorie et accompagnés de leurs labels complets, renvoyés
-à la ligne. L'export est écrit dans `snapshots/viz_snapshot_<horodatage>.png`.
+à la ligne, ainsi que de toutes leurs sections d’information sur le tenseur.
+L’option **Graphe : couches et activations** regroupe les tips par couche : la
+couche apparaît à gauche et ses activations côte à côte à droite. Les renvois
+« Depuis : #… » reprennent les chemins de la topologie publiée entre les couches représentées,
+en traversant les couches intermédiaires sans tip.
+Les tips sans couche identifiable restent séparés et indiquent l’absence de
+topologie ; aucune connexion n’est déduite de leur ordre d’affichage.
+Le rendu par bandes conserve les informations des exports très hauts.
+L'export est écrit dans `snapshots/viz_snapshot_<horodatage>.png`.
 
 ### Annotations sur les sorties et correspondances de features
 
@@ -559,14 +612,14 @@ widgets Qt/GTK natifs.
 ### Éditeur d'image VAEConv
 
 ```bash
-./run_mimir.sh --lua scripts/inferences/edit_vae_conv.lua -- \
+./run_mimir.sh --lua scripts/inferences/generate_edit_vae_conv.lua -- \
   --checkpoint checkpoint/vae/epoch_0010 \
   --input photo.ppm --output outputs/edition.ppm
 ```
 
 Le script accepte un checkpoint `vae_conv` entraîné en **raw_folder** ou en
 **SafeTensors natif**, et une image PNG/JPEG/BMP ou PPM P3/P6 RGB. Il partage
-`scripts/modules/vae_conv_inference.lua` avec `infer_vae_conv.lua` : la
+`scripts/modules/vae_conv_inference.lua` avec `infer_vae_conv_generate.lua` : la
 configuration et les couches sauvegardées déterminent la géométrie et le
 graphe C++ construit par le registre. Pour un ancien SafeTensors sans
 architecture intégrée, `--config chemin/config_du_checkpoint.json` doit
@@ -595,7 +648,7 @@ s'il est disponible ; sinon, le chemin peut être saisi directement dans la Viz
 et validé avec `Entrée`.
 
 La galerie et les décalages de canaux portent sur la moyenne `mu`, avant
-ajout du prior, avec le même ordre CHW que le RAW de `infer_vae_conv.lua`
+ajout du prior, avec le même ordre CHW que le RAW de `infer_vae_conv_generate.lua`
 (float32 little-endian sans en-tête). Si `use_encoder_prior=true`, son biais
 appris est ajouté à une copie du latent avant le forward du décodeur ; il ne
 modifie pas les valeurs affichées dans la galerie.
@@ -618,7 +671,7 @@ le checkpoint.
 
 ### Préparer une inférence Lumen dans Viz
 
-Le script `scripts/inferences/lumen_text2img.lua` ouvre automatiquement un panneau
+Le script `scripts/inferences/lumen_text2img_generate.lua` ouvre automatiquement un panneau
 de génération si un backend Viz utilisable est disponible. Le checkpoint Lumen,
 son tokenizer et son VAE sont chargés avant l’ouverture de ce panneau. Les
 options `--prompt`, `--seed`, `--steps`, `--guidance` et `--out` préremplissent
@@ -647,3 +700,25 @@ cours. Sans Viz utilisable, ou avec `--headless` / `--no-viz`, le script conserv
 sa génération unique en ligne de commande. Le panneau utilise
 la scène et les événements communs de l’API Viz, sans dépendance à des widgets
 propres à Qt ou GTK.
+
+
+### Consommation de tokens
+
+Les métriques du modèle affichent les cumuls `token_usage.training_processed_tokens`
+et `evaluation_processed_tokens` pour les forwards à IDs entiers (`__input__`,
+`text_ids`, `input_ids`, `decoder_input_ids`). Le padding est exclu ; les contrôles
+BOS/EOS sont inclus. Les cibles et masques sont exclus. Chaque nouvelle lecture
+compte, y compris l'accumulation, la validation et les contextes relus en génération.
+Les entrées flottantes et les modèles purement image ne sont pas convertis en tokens.
+
+CausalLM conserve aussi `token_usage.last_request` : `prompt_tokens`,
+`completion_tokens`, `total_tokens`, `reasoning_tokens`. Le prompt inclut le contexte
+réel (système, mémoire et contrôles). La sortie compte les étapes de génération,
+y compris les contrôles et l'arrêt effectivement sélectionné ; un EOS ajouté après
+la génération n'est pas compté. La réflexion est incluse dans la sortie.
+Les cumuls `prompt_tokens`, `completion_tokens`, `total_tokens` et `requests`
+restent distincts des tokens traités par les forwards. Ils sont conservés avec
+la configuration dans les checkpoints ; les anciens checkpoints commencent à zéro.
+Avec `trace_tokens=true`, le troisième retour Lua de `causal_lm_generate` et
+`causal_lm_chat` contient `usage`. Le script `causal_lm_generate.lua` affiche ce résumé.
+Ces mesures sont des volumes de tokens, pas une mesure d'énergie ni un tarif.

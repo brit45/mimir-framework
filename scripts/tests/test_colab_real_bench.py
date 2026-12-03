@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[2]
 spec=importlib.util.spec_from_file_location('colab_real_suite',ROOT/'scripts/benchmarks/colab_real_suite.py')
@@ -20,6 +21,78 @@ except ImportError:
 
 
 class Provenance(unittest.TestCase):
+    def test_per_case_override_cannot_restore_vulkan_in_cuda_child(self):
+        calls=[]
+        def runner(command,environment,log_path,timeout_s,memory_mib):
+            calls.append(environment.copy())
+            Path(command[-1]).write_text(json.dumps(dict(framework='mimir',backend='cuda',
+                case='cuda-exclusive',status='measured')))
+            Path(log_path).write_text('')
+            return dict(budget_status='completed')
+        config=dict(case='cuda-exclusive',backend='cuda',mimir_environment={
+            'MIMIR_GPU_VULKAN':'1','MIMIR_DISABLE_VULKAN':'0'})
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(suite,'first_step_reference',return_value={}), \
+                patch.object(suite,'validate_result'), \
+                patch.object(suite,'constrained_run',side_effect=runner):
+            rows=suite.run_suite(directory,[config],['mimir'],{},'/nonexistent/mimir',
+                '/nonexistent/worker.py',{'MIMIR_DISABLE_CUDA':'0'},[0],1,5,128,.1,7)
+        self.assertEqual(calls[0]['MIMIR_GPU_VULKAN'],'0')
+        self.assertEqual(calls[0]['MIMIR_DISABLE_VULKAN'],'1')
+        self.assertEqual(rows[0]['execution_environment']['MIMIR_DISABLE_VULKAN'],'1')
+
+    def test_execution_environment_records_cpu_policies_without_session_secrets(self):
+        controls={
+            'MIMIR_CPU_ISA':'auto','MIMIR_CPU_LOW_PRECISION':'auto',
+            'MIMIR_CPU_SHA':'scalar','MIMIR_CPU_HUGEPAGES':'off','MIMIR_CPU_ZERO':'libc',
+            'MIMIR_GPU_SHARED_MEMORY':'off','OMP_PROC_BIND':'close','OMP_PLACES':'{0},{2}',
+            'OMP_THREAD_LIMIT':'2','OMP_WAIT_POLICY':'passive',
+        }
+        self.assertEqual(suite.execution_environment(dict(controls,
+            SECRET_TOKEN='never export',MIMIR_PLANNER_JSON='/tmp/volatile.json')),controls)
+
+    def test_resume_requires_matching_cpu_policy_affinity_and_runtime_environment(self):
+        calls=[]
+        def fake_runner(command,environment,log_path,timeout_s,memory_mib):
+            calls.append(environment.copy())
+            Path(command[-1]).write_text(json.dumps(dict(framework='mimir',backend='cpu',
+                case='environment-fixture',status='measured')))
+            Path(log_path).write_text('')
+            return dict(budget_status='completed')
+        config=dict(case='environment-fixture',backend='cpu')
+        base=dict(MIMIR_CPU_SHA='auto',OMP_PROC_BIND='close',OMP_PLACES='{0},{2}',
+                  OMP_THREAD_LIMIT='2',MIMIR_GPU_SHARED_MEMORY='auto')
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(suite,'first_step_reference',return_value={}), \
+                patch.object(suite,'validate_result'), \
+                patch.object(suite,'constrained_run',side_effect=fake_runner):
+            def run(environment,affinity=(0,2)):
+                return suite.run_suite(directory,[config],['mimir'],{},'/nonexistent/mimir',
+                    '/nonexistent/worker.py',environment,list(affinity),1,5,128,.1,7)[0]
+            first=run(base)
+            self.assertEqual(first['execution_environment']['MIMIR_CPU_SHA'],'auto')
+            self.assertEqual(run(dict(base,SECRET_TOKEN='ignored'))['execution_fingerprint'],
+                             first['execution_fingerprint'])
+            self.assertEqual(len(calls),1)
+            changed=run(dict(base,MIMIR_CPU_SHA='scalar'))
+            self.assertNotEqual(first['execution_fingerprint'],changed['execution_fingerprint'])
+            self.assertEqual(len(calls),2)
+            run(dict(base,MIMIR_CPU_SHA='scalar'))
+            self.assertEqual(len(calls),2)
+            run(dict(base,MIMIR_CPU_SHA='scalar'),(2,0))
+            self.assertEqual(len(calls),3)
+            run(dict(base,OMP_THREAD_LIMIT='1'),(2,0))
+            self.assertEqual(len(calls),4)
+
+    def test_route_evidence_never_infers_gpu_execution_from_requested_backend(self):
+        unknown=suite._observed_routes(dict(backend='cuda',device='GPU requested'),'cuda')
+        self.assertEqual(unknown['backends'],[])
+        self.assertIsNone(unknown['cpu_fallback_observed'])
+        observed=suite._observed_routes(dict(optimizer_runtime_counts={'CPU':2,'CUDA':0},
+            runtime_audit='dispatchForwardLayer backend=CPU\ndispatchForwardLayer backend=FUSED_SKIP'),'cuda')
+        self.assertEqual(observed['backends'],['CPU'])
+        self.assertTrue(observed['cpu_fallback_observed'])
+
     @staticmethod
     def checks(source):
         body=ast.parse(source).body[0].body
@@ -141,10 +214,10 @@ class Ranking(unittest.TestCase):
     def test_mimir_requires_the_requested_planner(self):
         config=dict(case='toy',mimir=dict(planner_mode='cost'))
         result=dict(case='toy',framework='mimir',status='measured',training_plan=dict(planned=False))
-        with self.assertRaisesRegex(RuntimeError,'planner not active'):
+        with self.assertRaisesRegex(RuntimeError,'planner mode differs from requested configuration'):
             suite.validate_result(result,config,{},.8)
         result['training_plan']=dict(planned=True,mode='static',fusion=True)
-        with self.assertRaisesRegex(RuntimeError,'planner not active'):
+        with self.assertRaisesRegex(RuntimeError,'planner mode differs from requested configuration'):
             suite.validate_result(result,config,{},.8)
 
     def test_quality_and_elapsed_times_cannot_bypass_gate(self):

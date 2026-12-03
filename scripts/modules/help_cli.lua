@@ -110,6 +110,13 @@ local function infer_options(path)
     add_option(set, key)
   end
 
+  -- Dataset options are centralized without executing the helper during --help.
+  if data:find("TrainingDataset.resolve",1,true) then
+    for _,key in ipairs({"dataset-index","dataset-profile","dataset-split","dataset-root"}) do add_option(set,key) end
+    for aliases in data:gmatch('aliases%s*=%s*{([^}]+)}') do
+      for key in aliases:gmatch('"([%w%-%_]+)"') do add_option(set,key) end
+    end
+  end
   local out = {}
   for k, _ in pairs(set) do
     out[#out + 1] = "--" .. k

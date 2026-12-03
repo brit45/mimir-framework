@@ -6,8 +6,9 @@ et ceux du script.
 
 La topologie reste définie par `BasicMLPModel`, une classe C++ dérivée de
 `Model`. La Pipeline API choisit et pilote cette architecture ; elle n’est pas
-un langage de définition du graphe. MPK est l’alternative expérimentale,
-pas entièrement exploitable en production. Voir le
+un langage de définition du graphe. Pour composer directement des couches dans
+un script, suivre le [tutoriel JavaScript et MPK](18-Tuto-Architecture-JavaScript.md).
+Le format MPK transporte l’architecture sans les poids et reste expérimental. Voir le
 [contrat des architectures](../07-Devs/08-Architecture-Contract.md).
 
 | Niveau | Travail | Vérification |
@@ -31,8 +32,9 @@ dernier fichier.
 ## Étape 1 — Choisir le bon point de départ
 
 - `template_new_model.lua` montre l'API `Mimir.*` de bas niveau ;
-- `template_pipeline_only.lua` montre les constructeurs spécialisés ;
-- `template_pipeline_args.lua` montre `args.lua` et le mode registry-first.
+- `template_pipeline_only.lua` montre les appels natifs avec options par environnement ;
+- `template_pipeline_args.lua` montre `args.lua` et les appels natifs depuis le registre ;
+- `template_onnx.lua` montre export, relecture et inférence ONNX.
 
 Pour une nouvelle architecture présente dans le registre, préférez
 `P.FromRegistry`. Cela évite de modifier `pipeline_api.lua` uniquement pour
@@ -121,14 +123,13 @@ print("Modèle construit, paramètres:", params_or_err)
 
 1. `Mimir.Model.create` ;
 2. la sélection du dtype si configuré ;
-3. `Mimir.Model.build`, qui est un no-op moderne conservé pour compatibilité ;
-4. `Mimir.Model.allocate_params` ;
-5. `Mimir.Model.init_weights`.
+3. `Mimir.Model.allocate_params` ;
+4. `Mimir.Model.init_weights`.
 
 ## Étape 4 — Utiliser le template fourni
 
-Le template existant expose un ensemble différent de flags, centré sur les
-configurations Transformer :
+Le template utilise directement le registre, sans wrapper pipeline. Les flags
+spécifiques ne modifient la configuration que lorsqu’ils sont fournis :
 
 ```bash
 ./bin/mimir --lua scripts/templates/template_pipeline_args.lua -- --help
@@ -140,9 +141,10 @@ configurations Transformer :
   --save /tmp/mimir_script_tutorial.safetensors
 ```
 
-Les champs Transformer ajoutés par le template sont fusionnés dans la
-configuration. `basic_mlp` ignore ceux qui ne sont pas consommés par son
-parser, mais un script spécialisé devrait éviter de les ajouter.
+`--arch` choisit l’architecture ; `--override` applique les valeurs de
+configuration. `--from-registry` est désormais implicite. Les templates
+conservent les erreurs natives et n’ajoutent ni logger ni fonctions de
+compatibilité.
 
 ## Étape 5 — Entraînement et inférence
 

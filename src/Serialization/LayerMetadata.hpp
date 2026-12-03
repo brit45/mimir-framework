@@ -65,7 +65,7 @@ inline const auto& commonFloats() {
     static const std::pair<const char*,float Layer::*> fields[]={
         {"eps",&Layer::eps},{"momentum",&Layer::momentum},{"dropout_p",&Layer::dropout_p},
         {"nms_iou_threshold",&Layer::nms_iou_threshold},{"nms_score_threshold",&Layer::nms_score_threshold},
-        {"scale_h",&Layer::scale_h},{"scale_w",&Layer::scale_w},{"rope_theta",&Layer::rope_theta},
+        {"scale_h",&Layer::scale_h},{"scale_w",&Layer::scale_w},{"rope_theta",&Layer::rope_theta},{"partial_rotary_factor",&Layer::partial_rotary_factor},
         {"alpha",&Layer::alpha},{"negative_slope",&Layer::negative_slope},
         {"leaky_relu_alpha",&Layer::leaky_relu_alpha},{"activation_param",&Layer::activation_param}
     };

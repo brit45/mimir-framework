@@ -180,3 +180,25 @@ des gradients et du backend avant d'allonger le run.
 - [Choisir une famille de modèles](13-Tuto-Familles-De-Modeles.md).
 - [Guide causal](../02-User-Guide/12-Transformer-GPT.md), [checkpoints](../02-User-Guide/08-Checkpoints.md) et [reprise générale](../03-API-Reference/16-Serialization.md).
 - [Index des tutoriels](00-INDEX.md).
+
+## Dataset indexé et diagnostic causal
+
+Avec `--corpus /datasets/dataset-lm-causal --dataset-profile pretraining`, le
+tokenizer parcourt tous les documents indexés, tous profils et splits inclus,
+avant d'entraîner uniquement le train du profil choisi. Les fichiers partagés
+ne sont parcourus qu'une fois pendant cette préparation globale. Un tokenizer
+existant gagne les unités absentes sans réapprentissage BPE ni changement des
+IDs existants. `--force` autorise un index modifié lors d'une reprise.
+
+Dans la Viz, activer **Generated / Validation** pour lire prompt, génération
+autonome et référence. Les flags `--validation-preview-items 2` et
+`--validation-preview-tokens 48` règlent les previews ;
+`--no-validation-generate-preview` les désactive sans supprimer les métriques.
+Le rendu Top-1 du passage apparaît séparément dans le tip texte.
+
+En inférence, `--no-system-prompt` omet la consigne système ; `--raw-prompt`
+envoie le texte sans formatage, mémoire ni contrôle de phases. Les IDs du prompt
+et de la génération sont toujours affichés par le script. Pour un template de
+réflexion entraîné, `--max-thinking-tokens 24 --max-new-tokens 96` borne la phase
+de réflexion dans le budget total. `forced_control=true` signale une frontière
+imposée par le budget, distincte d'un choix spontané du modèle.

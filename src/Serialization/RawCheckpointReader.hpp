@@ -32,6 +32,7 @@ public:
     );
     
 private:
+    bool load_unchecked(Model& model,const std::string& path,const LoadOptions& options,std::string* error);
     CheckpointHashTree hash_tree_;
     struct TensorMetadata {
         std::string name;

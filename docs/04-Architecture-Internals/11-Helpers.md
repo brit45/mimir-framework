@@ -18,7 +18,7 @@ Objectif: donner une carte précise des helpers “transverses” (IO, hashing, 
 - [Rôle du header](#rôle-du-header)
 - [IO: fichiers et buffers](#io-fichiers-et-buffers)
 - [Image utils](#image-utils)
-- [Modalités / hashing / MagicToken](#modalités-hashing-magictoken)
+- [Modalités / hashing / MagicToken](#modalités--hashing--magictoken)
 - [Nettoyage texte](#nettoyage-texte)
 - [Dataset: structures et lazy-loading](#dataset-structures-et-lazy-loading)
 - [Dataset: indexation](#dataset-indexation)

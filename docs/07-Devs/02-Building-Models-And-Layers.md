@@ -18,21 +18,22 @@ contributeurs qui savent lire du C++ et raisonner sur les dimensions.
 
 ## Contrat de définition des architectures
 
-Le [contrat des architectures](08-Architecture-Contract.md) impose que les
-architectures, ou graphes DL, soient écrites dans le code C/C++ du framework,
+Pour une architecture native enregistrée, le
+[contrat des architectures](08-Architecture-Contract.md) définit la topologie
 **dans une classe C++ héritant de `Model`**. Les couches, leurs
 connexions, les branches et les paramètres structurels appartiennent à cette
 classe. Le constructeur et les méthodes de construction peuvent appeler un
 helper statique `buildInto(Model&, ...)` défini dans la même classe.
 
-L'autre moyen de décrire une architecture est **MPK, encore expérimental et
-pas encore entièrement exploitable en production**. Un package lisible ou
-compilable ne prouve pas que son graphe et ses opérations soient exécutables.
-Pour un modèle à intégrer au framework, le chemin de référence reste une classe
-C++ dérivée de `Model` et enregistrée dans le registre.
+Le [tutoriel JavaScript](../08-Tuto/18-Tuto-Architecture-JavaScript.md) présente
+la composition de prototypes avec `nn.Module` et `nn.Sequential`. Leur graphe
+est validé et exécuté par `ScriptedGraphModel`, lui-même dérivé de `Model`.
+MPK transporte une description d’architecture sans les poids ; sa prise en
+charge dépend des opérateurs et ne garantit pas l’exécution de tout package.
 
-Lua, JSON et les autres bridges configurent et exécutent ces architectures.
-Ils ne constituent pas une troisième voie de définition d'un graphe DL.
+Lua et JSON configurent et exécutent les modèles du registre. Ce guide porte
+sur la définition C++ ; les [Doctypes](../09-Doctypes/00-INDEX.md) expliquent les
+prototypes et les relations entre les classes du moteur.
 
 ## Débutant : reconnaître les responsabilités
 
@@ -159,15 +160,15 @@ ce chemin et ne doit pas déclencher une seconde construction.
 ## MPK et API internes de construction
 
 Les bindings `create_empty`, `push_layer` et `set_layer_io` existent dans le
-moteur pour ses tests et certains mécanismes internes, notamment le chargement
-de graphes MPK. Leur existence ne fait pas de la construction directe d'un
-réseau en Lua une méthode d'architecture recommandée ou autorisée par ce contrat.
-Les tutoriels d'architecture utilisent une classe C++ dérivée de `Model`.
+moteur pour les tests, la compatibilité et les mécanismes d’import. Pour
+transmettre une topologie complète depuis un script, utiliser le constructeur
+validé `Model.create_from_graph` ; l’API JS `nn` s’appuie sur ce point d’entrée.
+Le présent guide montre la voie C++ pour intégrer un modèle au registre.
 
-Les outils Lua qui génèrent un MPK produisent une spécification de package ;
-l'architecture alternative reste le MPK expérimental, pas un script de calcul
-Lua autonome. Consultez ses [limites et formats](../02-User-Guide/15-MPK.md)
-avant de tenter une reconstruction dynamique.
+Les outils et callbacks qui génèrent un MPK produisent une description
+d’architecture ; les opérations numériques restent dans les runtimes natifs.
+Consultez ses [limites et formats](../02-User-Guide/15-MPK.md) avant de
+reconstruire un graphe depuis un package.
 
 ## Expert : intégrer une opération et son runtime
 

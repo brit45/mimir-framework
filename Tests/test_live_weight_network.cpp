@@ -72,6 +72,16 @@ void convolutionGeometry() {
                 check(sample.mapped && sample.output_unit == output && sample.input_unit == input &&
                       sample.output_unit / 2 == sample.input_unit / 2, "grouped ConvND mapped across groups");
                 check(sample.label.find("tap=") != std::string::npos, "kernel tap provenance absent");
+                const auto shape = std::string(type) == "Conv3d" ? std::vector<size_t>{1,1,2}
+                    : std::vector<size_t>{1,1,1,2};
+                check(sample.kernel_shape == shape && sample.kernel_coordinate.size() == shape.size(),
+                      "verified convolution kernel axes were not captured");
+                size_t tap = 0;
+                for (size_t axis = 0; axis < shape.size(); ++axis) {
+                    check(sample.kernel_coordinate[axis] < shape[axis], "kernel coordinate exceeds its declared extent");
+                    tap = tap * shape[axis] + sample.kernel_coordinate[axis];
+                }
+                check(tap == sample.parameter_index % 2, "kernel coordinate does not identify the actual packed parameter");
             } else check(sample.is_bias && !sample.mapped, "ConvND bias is not identified");
         }
     }

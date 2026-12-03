@@ -10,7 +10,7 @@ __global__ void attention_project(const float* input,const float* w,float* resul
     CudaOperationGeometry::Attention g,int part,bool backward,int n){
     const int i=blockIdx.x*blockDim.x+threadIdx.x;if(i>=n)return;const int t=i/g.ed,d=i%g.ed;
     const int features=part && g.cross?g.ked:g.ed;float value=0;
-    if(!backward && !g.cross && g.qbias>=0)value=w[g.qbias+part*g.ed+d];
+    if(!g.cross && g.qbias>=0)value=w[g.qbias+part*g.ed+d];
     for(int f=0;f<features;++f){
         const int wi=!g.cross?(part*g.ed+d)*g.ed+f:(part?g.ed*g.ed+f*2*g.ed+(part-1)*g.ed+d:f*g.ed+d);
         value+=input[t*features+f]*w[wi];
@@ -18,8 +18,8 @@ __global__ void attention_project(const float* input,const float* w,float* resul
 }
 __global__ void attention_probabilities(const float* q,const float* k,float* p,CudaOperationGeometry::Attention g){
     __shared__ float scratch[threads];const int h=blockIdx.x/g.q,t=blockIdx.x%g.q,width=g.ed/g.heads,base=(h*g.q+t)*g.k;
-    const float scale=rsqrtf(static_cast<float>(width));float maximum=-1e30f;
-    for(int j=threadIdx.x;j<g.k;j+=threads){float score=-1e9f;if(!g.causal || j<=t){score=0;for(int d=0;d<width;++d)score+=q[t*g.ed+h*width+d]*k[j*g.ed+h*width+d];score*=scale;}p[base+j]=score;maximum=fmaxf(maximum,score);}
+    const float scale=rsqrtf(static_cast<float>(width));float maximum=-INFINITY;
+    for(int j=threadIdx.x;j<g.k;j+=threads){float score=-INFINITY;if(!g.causal || j<=t){score=0;for(int d=0;d<width;++d)score+=q[t*g.ed+h*width+d]*k[j*g.ed+h*width+d];score*=scale;}p[base+j]=score;maximum=fmaxf(maximum,score);}
     maximum=reduce_max(maximum,scratch);float sum=0;
     for(int j=threadIdx.x;j<g.k;j+=threads){const float v=expf(p[base+j]-maximum);p[base+j]=v;sum+=v;}
     const float inv=1.f/(reduce_sum(sum,scratch)+1e-9f);for(int j=threadIdx.x;j<g.k;j+=threads)p[base+j]*=inv;
@@ -49,6 +49,16 @@ __global__ void attention_projected_grad(const float* q,const float* k,const flo
 __global__ void attention_weight_grad(const float* x,const float* kv,const float* ctx,const float* dy,const float* dq,const float* dk,const float* dv,
     float* dw,CudaOperationGeometry::Attention g,int count){
     const int wi=blockIdx.x*blockDim.x+threadIdx.x;if(wi>=count)return;float sum=0;const int output_offset=g.mainParameters-g.ed*g.ed;
+    if(wi>=g.mainParameters){
+        if(g.qbias>=0 && wi>=g.qbias && wi<g.qbias+3*g.ed){
+            const int part=(wi-g.qbias)/g.ed,d=(wi-g.qbias)%g.ed;
+            const float* grad=part==0?dq:(part==1?dk:dv);
+            for(int t=0;t<g.q;++t)sum+=grad[t*g.ed+d];
+        }else if(g.obias>=0 && wi>=g.obias && wi<g.obias+g.ed){
+            const int d=wi-g.obias;for(int t=0;t<g.q;++t)sum+=dy[t*g.ed+d];
+        }
+        dw[wi]=sum;return;
+    }
     if(wi>=output_offset){const int r=(wi-output_offset)/g.ed,d=(wi-output_offset)%g.ed;for(int t=0;t<g.q;++t)sum+=ctx[t*g.ed+r]*dy[t*g.ed+d];}
     else if(!g.cross){const int part=(wi/g.ed)/g.ed,d=(wi/g.ed)%g.ed,f=wi%g.ed;const float* grad=part==0?dq:(part==1?dk:dv);for(int t=0;t<g.q;++t)sum+=x[t*g.ed+f]*grad[t*g.ed+d];}
     else if(wi<g.ed*g.ed){const int f=wi/g.ed,d=wi%g.ed;for(int t=0;t<g.q;++t)sum+=x[t*g.ed+f]*dq[t*g.ed+d];}
@@ -78,7 +88,7 @@ inline bool attention(const std::vector<const std::vector<float>*>& in,std::vect
             const int offset=!g.cross?part*g.ed*g.ed:(part?g.ed*g.ed+(part-1)*g.ed:0);
             const int lda=g.cross && part?2*g.ed:g.ed;
             if(cublasSgemm(handle,g.cross?CUBLAS_OP_N:CUBLAS_OP_T,CUBLAS_OP_N,g.ed,length,features,&one,w.ptr+offset,lda,input,features,&zero,result,g.ed)!=CUBLAS_STATUS_SUCCESS)return false;
-            if(!dy && !g.cross && g.qbias>=0)attention_add_bias<<<(n+threads-1)/threads,threads>>>(result,w.ptr,n,g.ed,g.qbias+part*g.ed);
+            if(!g.cross && g.qbias>=0)attention_add_bias<<<(n+threads-1)/threads,threads>>>(result,w.ptr,n,g.ed,g.qbias+part*g.ed);
         }else attention_project<<<(n+threads-1)/threads,threads>>>(g.cross && part?kv.ptr:x.ptr,w.ptr,result,g,part,dy!=nullptr,n);
     }
     attention_probabilities<<<g.heads*g.q,threads>>>(q.ptr,k.ptr,p.ptr,g);
@@ -86,8 +96,8 @@ inline bool attention(const std::vector<const std::vector<float>*>& in,std::vect
         const int width=g.ed/g.heads;
         for(int h=0;h<g.heads;++h)if(cublasSgemm(handle,CUBLAS_OP_N,CUBLAS_OP_N,width,g.q,g.k,&one,v.ptr+h*width,g.ed,p.ptr+static_cast<size_t>(h)*g.q*g.k,g.k,&zero,ctx.ptr+h*width,g.ed)!=CUBLAS_STATUS_SUCCESS)return false;
     }else attention_context<<<(nq+threads-1)/threads,threads>>>(p.ptr,v.ptr,ctx.ptr,g,nq);
-    // CPU backward recomputes attention without bias and leaves its bias gradients untouched.
-    // Preserve that compatibility contract while forward supports both bias layouts.
+    // Reconstruct the same biased projections used by forward. All packed
+    // bias blocks receive the adjoint of the corresponding broadcast add.
     if(!dy){if(!y.alloc(nq))return false;
         if(handle){if(cublasSgemm(handle,CUBLAS_OP_N,CUBLAS_OP_N,g.ed,g.q,g.ed,&one,w.ptr+g.mainParameters-g.ed*g.ed,g.ed,ctx.ptr,g.ed,&zero,y.ptr,g.ed)!=CUBLAS_STATUS_SUCCESS)return false;
             if(g.obias>=0)attention_add_bias<<<(nq+threads-1)/threads,threads>>>(y.ptr,w.ptr,nq,g.ed,g.obias);
@@ -101,7 +111,7 @@ inline bool attention(const std::vector<const std::vector<float>*>& in,std::vect
     else attention_output<<<(nq+threads-1)/threads,threads>>>(ctx.ptr,w.ptr,grad.ptr,dc.ptr,g,nq);
     attention_score_grad<<<g.heads*g.q,threads>>>(p.ptr,v.ptr,dc.ptr,ds.ptr,g);
     for(int part=0;part<3;++part){const size_t n=part?nk:nq;attention_projected_grad<<<(n+threads-1)/threads,threads>>>(q.ptr,k.ptr,dc.ptr,p.ptr,ds.ptr,part==0?dq.ptr:(part==1?dk.ptr:dv.ptr),g,part,n);}
-    attention_weight_grad<<<(g.mainParameters+threads-1)/threads,threads>>>(x.ptr,kv.ptr,ctx.ptr,grad.ptr,dq.ptr,dk.ptr,dv.ptr,weights_grad.ptr,g,g.mainParameters);
+    attention_weight_grad<<<(l.getWeightsSize()+threads-1)/threads,threads>>>(x.ptr,kv.ptr,ctx.ptr,grad.ptr,dq.ptr,dk.ptr,dv.ptr,weights_grad.ptr,g,l.getWeightsSize());
     attention_input_grad<<<(in[0]->size()+threads-1)/threads,threads>>>(w.ptr,dq.ptr,dk.ptr,dv.ptr,dx.ptr,g,false,in[0]->size());
     if(g.cross)attention_input_grad<<<(in[1]->size()+threads-1)/threads,threads>>>(w.ptr,dq.ptr,dk.ptr,dv.ptr,dkv.ptr,g,true,in[1]->size());
     if(!finished())return false;

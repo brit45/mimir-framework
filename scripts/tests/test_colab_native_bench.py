@@ -42,7 +42,9 @@ class NativeBench(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)
             rows = suite.run_suite(ROOT, ROOT / 'build', output, suite.cases('quick'),
-                                   {'OMP_NUM_THREADS': '2'}, [2, 3], timeout_s=7,
+                                   {'OMP_NUM_THREADS': '2', 'MIMIR_PLANNER_AUTOTUNE': '0',
+                                    'MIMIR_CPU_ISA': 'scalar',
+                                    'MIMIR_GPU_SHARED_MEMORY': 'off'}, [2, 3], timeout_s=7,
                                    memory_mib=123, runner=runner)
             self.assertEqual([r['status'] for r in rows], ['ok', 'memory_limit'])
             self.assertEqual(json.loads((output / 'records.json').read_text()), rows)
@@ -52,6 +54,10 @@ class NativeBench(unittest.TestCase):
             self.assertEqual((timeout, memory, cwd), (7, 123, output))
             self.assertEqual(env['GOMP_CPU_AFFINITY'], '2 3')
             self.assertEqual(env['MIMIR_PLANNER_MODE'], 'cost')
+            self.assertEqual(env['MIMIR_RUNTIME_AUTOTUNE'], '1')
+            self.assertNotIn('MIMIR_PLANNER_AUTOTUNE', env)
+            self.assertEqual(env['MIMIR_CPU_ISA'], 'scalar')
+            self.assertEqual(env['MIMIR_GPU_SHARED_MEMORY'], 'off')
             self.assertEqual(env['MIMIR_EXECUTABLE'], str(ROOT / 'build/Tests/mimir_bench_whole_model'))
             self.assertNotIn('measurement', rows[1])
 
@@ -62,6 +68,19 @@ class NativeBench(unittest.TestCase):
         scope = dict(PROFILE='quick', BACKEND='tpu', print=lambda *a: None)
         exec(compile(source, 'native-notebook-cell', 'exec'), scope)
         self.assertEqual(scope['NATIVE_RECORDS'], [])
+
+    def test_native_cuda_child_never_inherits_vulkan_enabled(self):
+        calls=[]
+        def runner(command,env,log,timeout,memory,cwd):
+            calls.append(env.copy());log.write_text(json.dumps(record()))
+            return dict(budget_status='completed')
+        with tempfile.TemporaryDirectory() as directory:
+            rows=suite.run_suite(ROOT,ROOT/'build',Path(directory),suite.cases('quick')[:1],
+                dict(MIMIR_GPU_CUDA='1',MIMIR_DISABLE_CUDA='0',
+                     MIMIR_GPU_VULKAN='1',MIMIR_DISABLE_VULKAN='0'),[0],runner=runner)
+        self.assertEqual(calls[0]['MIMIR_GPU_VULKAN'],'0')
+        self.assertEqual(calls[0]['MIMIR_DISABLE_VULKAN'],'1')
+        self.assertEqual(rows[0]['gpu_environment']['MIMIR_DISABLE_VULKAN'],'1')
 
     def test_invalid_budget(self):
         with self.assertRaises(ValueError):

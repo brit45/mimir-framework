@@ -16,8 +16,8 @@ Cette page se concentre sur l’inférence **via l’API Lua**.
 
 Voir aussi:
 
-- API brute `Mimir.Model`: `../03-API-Reference/10-Model.md`
-- Cycle de vie (create/build/allocate/load): `02-Model-Lifecycle.md`
+- [API `Mimir.Model`](../03-API-Reference/10-Model.md)
+- [Cycle de vie du modèle](02-Model-Lifecycle.md)
 
 ## Le chemin “normal”: `Mimir.Model.forward(..., training=false)`
 
@@ -37,7 +37,8 @@ Dans la plupart des scripts, on configure d’abord:
 - `Mimir.Allocator.configure({ max_ram_gb=..., enable_compression=true })`
 - `Mimir.Model.set_hardware(true)` (si dispo)
 
-Exemples: `scripts/examples/example_conf_inference.lua`, `scripts/inferences/hf_vae_decoder_infer.lua`.
+Exemples : `scripts/examples/example_conf_inference.lua` et
+`scripts/inferences/vae_text_logits.lua`.
 
 ### Exemple: charger un checkpoint puis faire un forward
 
@@ -83,7 +84,7 @@ print("out_len=", #out)
 
 ## Entrées: liste vs map
 
-L’API accepte deux formes d’inputs:
+Pour les entrées numériques, l’API accepte deux formes :
 
 - liste: `{1,2,3}` ou `{0.1, 0.2}`
 - map: `{ __input__ = {...}, text_ids = {...} }`
@@ -91,6 +92,53 @@ L’API accepte deux formes d’inputs:
 Recommandation:
 
 - utilise la forme map même pour un seul input: ça évite de casser vos scripts si vous changez de modèle.
+
+## VAEText : prompt naturel, logits et export compact
+
+Après chargement d'un checkpoint VAEText et de son tokenizer, une entrée texte
+naturel est acceptée directement :
+
+```lua
+local logits, err = Mimir.Model.forward("Le chat dort sur le canapé.", false)
+assert(logits, err)
+```
+
+Le résultat contient `seq_len * vocab_size` logits bruts, dans l'ordre position
+puis token. Il décrit la reconstruction du prompt fourni ; VAEText ne prédit
+pas ici le prochain token d'une réponse conversationnelle. Les prompts vides
+ou dépassant la fenêtre du checkpoint sont refusés.
+
+Pour éviter de transférer et d'écrire tous les logits, demander le top-k natif :
+
+```lua
+local compact, err = Mimir.Model.forward("Le chat dort.", false, {top_k = 5})
+assert(compact, err)
+-- compact.positions[position].token_ids : IDs zéro-basés
+-- compact.positions[position].logits : logits bruts correspondants
+print(compact.reconstruction)
+```
+
+`top_k` doit être un entier entre 1 et `vocab_size`. La sélection native conserve
+les valeurs des logits retenus et la même reconstruction argmax que l'export
+complet. Le cache LRU de VAEText conserve seulement les IDs de prompts, avec
+une limite de 32 entrées et 256 Kio ; il est invalidé si le tokenizer change.
+Les logits sont recalculés avec les poids actuels.
+
+Le script fourni reconstruit l'architecture et charge le tokenizer depuis un
+checkpoint RawFolder :
+
+```bash
+./run_mimir.sh --lua scripts/inferences/vae_text_logits.lua -- \
+  --checkpoint checkpoint/vae_text_windows/final \
+  --prompt "Le chat dort sur le canapé." \
+  --top-k 5 --out /tmp/vae_text_top5.json --no-viz
+```
+
+Sans `--top-k`, le JSON contient la liste complète `logits`, ainsi que
+`reconstruction_ids` et `reconstruction`. Avec `--top-k`, le format est
+`position_major_top_k` et les valeurs sont rangées dans `positions`. Utiliser
+la même topologie et le même tokenizer que pendant l'entraînement. Voir le
+[guide VAEText](11-VAEText.md#prompt-naturel-et-logits) pour le contrat complet.
 
 ## Génération (LLM)
 

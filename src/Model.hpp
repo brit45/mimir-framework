@@ -23,6 +23,7 @@
 #include "viz/LatentSpaceProjection.hpp"
 #include "viz/NeuronNetwork.hpp"
 #include "viz/LiveWeightNetwork.hpp"
+#include "viz/LayerSpatialGeometry.hpp"
 #include <chrono>
 
 using json = nlohmann::json;
@@ -175,7 +176,7 @@ public:
     virtual std::shared_ptr<SkipConnectionControl> skipConnectionControl();
     std::shared_ptr<LiveModelConfig> runtimeConfiguration() { return runtime_config_; }
     void publishRuntimeConfiguration(Optimizer* optimizer = nullptr);
-    void applyRuntimeConfiguration();
+    void applyRuntimeConfiguration(Optimizer* optimizer = nullptr);
     void applyRuntimeOptimizerConfiguration(Optimizer& optimizer);
 
     Model();
@@ -266,6 +267,7 @@ public:
         std::vector<float> tensor_values; // interleaved raw samples, before colour mapping
         std::vector<size_t> tensor_indices;
         int tensor_sample_channels = 0;
+        mimir::viz::LayerSpatialSnapshot spatial; // verified axes and bounded exact output samples
     };
 
     void setVizTapsEnabled(bool enabled) {
@@ -312,6 +314,10 @@ public:
     void bindLatentSpaceControl(std::shared_ptr<mimir::viz::LatentSpaceControl> control);
     void captureRequestedLatentSpace(size_t optimizer_step, bool force = false);
     size_t latentSpaceOptimizerStep() const { return latent_space_optimizer_step_; }
+    std::vector<std::shared_ptr<const mimir::viz::LatentSpaceProjection>> reportProjectionSnapshots() const {
+        return latent_space_control_ ? latent_space_control_->reportProjectionSnapshots()
+            : std::vector<std::shared_ptr<const mimir::viz::LatentSpaceProjection>>{};
+    }
 
     // Hooks de personnalisation des tips Viz (par modèle enfant).
     // Par défaut: désactivés (retournent false / ne modifient rien).
@@ -348,6 +354,9 @@ public:
     // Optional high-level training hook. Models without a training contract return nullopt.
     virtual std::optional<TrainStepResult> trainStep(const TrainStepRequest& request);
     Gradients backwardPass(const std::vector<float> &loss_gradient);
+    // Differentiate an internal graph tensor without changing the public output.
+    Gradients backwardPassFromTensor(const std::vector<float>& loss_gradient,
+                                    const std::string& output_tensor);
     // Gradient d'entrée capturé au dernier backward (si l'architecture route "__input__")
     bool hasLastInputGradient() const { return has_last_input_gradient_; }
     const std::vector<float>& getLastInputGradient() const { return last_input_gradient_; }
@@ -403,6 +412,19 @@ public:
     // Serialization-friendly accessors
     const std::vector<Layer>& getLayers() const { return layers; }
     std::vector<Layer>& getMutableLayers() { return layers; }
+    // Serialized graph replacements must not reuse a plan for the previous graph.
+    void invalidateGraphCaches() noexcept {
+        static_plan_ = {};
+        uses_mag_mod_cached_ = false;
+        forward_state.clear();
+        clearTensorStore();
+        clearTensorStoreInt();
+        clearKVCache();
+        training_forward_started_ = false;
+        training_backward_started_ = false;
+        distributed_parameters_synced_ = false;
+        has_last_input_gradient_ = false;
+    }
     bool getHasEncoder() const { return hasEncoder; }
     bool getHasTokenizer() const { return hasTokenizer; }
     void setHasTokenizer(bool val) { hasTokenizer = val; }
@@ -529,6 +551,8 @@ public:
         }
     };
     ForwardState forward_state;
+    bool training_forward_started_ = false;
+    bool training_backward_started_ = false;
     std::shared_ptr<SkipConnectionControl> skip_control_ = std::make_shared<SkipConnectionControl>();
     bool skip_control_initialized_ = false;
     std::shared_ptr<mimir::viz::LatentSpaceControl> latent_space_control_;

@@ -496,7 +496,8 @@ inline std::vector<int> planned_output_shape(const Layer& layer) {
         catch (...) { return {}; }
     }
     // Sequence lengths follow the actual runtime inputs, including long prompts.
-    if (layer.type_enum == LayerType::CausalDepthwiseConv1d || layer.type_enum == LayerType::SwiGLU) return {};
+    if (layer.type_enum == LayerType::CausalDepthwiseConv1d || layer.type_enum == LayerType::SwiGLU ||
+        layer.type_enum==LayerType::GatedDeltaNet || layer.type_enum==LayerType::GatedQueryAttention) return {};
     if (layer.type_enum == LayerType::Conv3d || layer.type_enum == LayerType::Conv4d) {
         try {
             const auto geometry = RuntimeConvolutionND::checkedGeometry(layer);

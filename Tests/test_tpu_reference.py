@@ -59,7 +59,7 @@ for idx,c in enumerate(cases):
         if len(gx)!=len(c["gi"]):raise AssertionError("gradient input count")
         for i,(a,b) in enumerate(zip(gx,c["gi"])):check(f"{label} backward[{i}]",a,b)
         check(f"{label} grad_weights",gw,c["gw"] or [0.]*w.size)
-        gb=m.bias_gradient(gw,l)
+        gb=m.bias_gradient(gw,l,x.size)
         check(f"{label} grad_bias",gb,c["gb"])
         covered.add(t)
     except Exception as exc:

@@ -1,0 +1,14 @@
+[
+  {"id":"rl_longitude","split":"train","prompt":"La longitude repère une position à l’est ou à l’ouest du méridien de","choices":[" Greenwich."," l’équateur."],"answer":0,"source":"complements/connaissances-fr/train.txt : La latitude et la longitude"},
+  {"id":"rl_latitude_poles","split":"train","prompt":"La latitude est mesurée au nord ou au sud de","choices":[" Greenwich."," l’équateur."],"answer":1,"source":"complements/connaissances-fr/train.txt : La latitude et la longitude"},
+  {"id":"rl_carte_legende","split":"train","prompt":"Sur une carte, les symboles sont expliqués par","choices":[" la légende."," la température."],"answer":0,"source":"complements/connaissances-fr/train.txt : Lire une carte"},
+  {"id":"rl_sahara","split":"train","prompt":"Le Sahara est un désert situé en","choices":[" Europe du Nord."," Afrique du Nord."],"answer":1,"source":"complements/connaissances-fr/train.txt : Les déserts"},
+  {"id":"rl_antarctique","split":"train","prompt":"L’Antarctique offre un exemple de désert","choices":[" froid."," nécessairement chaud."],"answer":0,"source":"complements/connaissances-fr/train.txt : Les déserts"},
+  {"id":"rl_ile","split":"train","prompt":"Une terre entièrement entourée d’eau est","choices":[" une vallée."," une île."],"answer":1,"source":"complements/connaissances-fr/train.txt : Les îles et les archipels"},
+  {"id":"rl_affluent","split":"train","prompt":"Un cours d’eau qui rejoint un autre cours d’eau est un","choices":[" affluent."," océan."],"answer":0,"source":"complements/connaissances-fr/train.txt : Les fleuves et leurs bassins"},
+  {"id":"rl_bassins","split":"train","prompt":"Les lignes de partage des eaux séparent les","choices":[" fuseaux horaires."," bassins versants."],"answer":1,"source":"complements/connaissances-fr/train.txt : Les fleuves et leurs bassins"},
+  {"id":"rl_densite_nouvelle","split":"train","prompt":"La densité vaut habitants divisés par km². Avec 90 habitants sur 3 km², elle vaut","choices":[" 30 habitants par km²."," 270 habitants par km²."],"answer":0,"source":"Application éditoriale de La densité de population, split train"},
+  {"id":"rl_echelle_nouvelle","split":"train","prompt":"Une carte représente 1 km par centimètre. Une distance de 6 cm correspond à","choices":[" 600 km."," 6 km."],"answer":1,"source":"Application éditoriale de Lire une carte, split train"},
+  {"id":"rl_addition_nouvelle","split":"train","prompt":"En C, + additionne deux nombres. Avec a = 6 et b = 2, a + b vaut","choices":[" 8."," 12."],"answer":0,"source":"Application éditoriale de docs/c-language/addition-plus.md, split train"},
+  {"id":"rl_vecteur","split":"train","prompt":"Un déplacement peut être représenté mathématiquement par","choices":[" une espèce animale."," un vecteur."],"answer":1,"source":"train/fr-00001.txt : Algèbre linéaire"}
+]

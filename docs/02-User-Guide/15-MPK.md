@@ -12,11 +12,12 @@ d’architectures, sans confondre ce package avec un checkpoint de poids.
 > package ne garantissent ni la reconstruction complète de son graphe, ni son
 > entraînement, ni la fidélité de son inférence.
 
-Lua et JSON pilotent normalement une architecture déjà définie en C++. Lorsqu’un
-outil Lua écrit un MPK, il sérialise une spécification de package : il ne crée pas
-une troisième méthode de définition d’architecture dans un script métier. Le
-[contrat des architectures](../07-Devs/08-Architecture-Contract.md) définit
-la frontière entre description du graphe et orchestration du run.
+Une architecture peut aussi être composée dans un script JavaScript avec
+`nn.Module` ou `nn.Sequential`, puis exportée directement en MPK. Le
+[contrat des architectures](../07-Devs/08-Architecture-Contract.md) décrit
+la construction du graphe et son exécution native.
+Le [tutoriel JavaScript et MPK](../08-Tuto/18-Tuto-Architecture-JavaScript.md)
+montre la construction, un pas d’apprentissage et le rechargement avec les poids.
 
 ## Sur cette page
 
@@ -55,6 +56,30 @@ Les usages principaux sont :
 Un MPK ne contient pas les poids entraînés. Pour sauvegarder ou reprendre un
 état numérique, utilisez un checkpoint RawFolder ou SafeTensors.
 
+## Exporter par appel de fonction
+
+Tous les bridges exposent `Serialization.export_mpk(path, options)`. L’appel
+extrait les couches et connexions du modèle courant et utilise le compilateur
+MPK du framework. `compile: true` produit aussi `<path>.bin` ; une chaîne
+permet de choisir un autre chemin se terminant par `.mpk.bin`.
+
+```js
+const model = new nn.Sequential(new nn.Linear(3, 8), new nn.ReLU(), new nn.Linear(8, 2));
+model.build({ input_shape: [3], seed: 42 });
+model.exportMPK('/tmp/prototype.mpk', { compile: true });
+model.save('/tmp/prototype.safetensors');
+
+Model.create('/tmp/prototype.mpk.bin');
+Model.allocate_params();
+Serialization.load('/tmp/prototype.safetensors');
+console.log(Model.forward(new Float32Array([1, 2, 3]), false));
+```
+
+L’appel direct `Serialization.export_mpk(...)` est équivalent à la méthode du
+module JS. Le package expose un modèle `custom_graph` avec le graphe natif
+validé ; `Model.create(path)` reconstruit les couches prises en charge. La
+validation du package seule ne garantit pas la compatibilité des opérateurs.
+
 ## Générer depuis un checkpoint ou le registre
 
 Les deux commandes `build_mpk.lua` et `export_arch_mpk.lua` acceptent
@@ -74,6 +99,11 @@ Pour imposer le format, utilisez `rawfolder`, `safetensor` ou `debugjson` ;
 RawFolder accepte `model/architecture.json` ou `architecture.json` à la racine.
 SafeTensors exige le tenseur Mímir `model/architecture_json` : un fichier externe
 contenant seulement des poids est refusé explicitement.
+
+Pour les poids externes Llama accompagnés de leur configuration HF, utilisez
+[`convert_external_safetensors.lua`](16-Import-External-Llama.md). Cet outil Lua
+produit un MPK d'architecture et des poids natifs SafeTensors **séparés** ; ce
+n'est pas un importeur universel de graphes TensorFlow/ONNX ou Stable Diffusion.
 
 `--register <nom>` et `--arch <nom>` exportent le graphe réel du registre.
 La commande historique `--type <nom> --from-registry` utilise le même export.

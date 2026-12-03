@@ -37,8 +37,9 @@ inline bool flush(Context& context){
                 if(a.second/4>size_t(64*1024*1024)-context.elements)throw std::runtime_error("GPU arena budget exceeded");
                 context.offsets[a.first]=static_cast<int>(context.elements);context.elements+=a.second/4;
             }
-            std::vector<float> arena(context.elements,0.f);
-            for(const auto& a:context.allocations)std::memcpy(arena.data()+context.offsets.at(a.first),reinterpret_cast<const void*>(a.first),a.second);
+            std::vector<MemorySegment> segments;segments.reserve(context.allocations.size());
+            for(const auto& allocation:context.allocations)
+                segments.push_back({reinterpret_cast<float*>(allocation.first),size_t(context.offsets.at(allocation.first)),allocation.second/sizeof(float)});
             std::map<int,uintptr_t> locations;
             for(const auto& entry:context.offsets)locations.emplace(entry.second,entry.first);
             std::map<uintptr_t,MemoryRange> written;
@@ -53,8 +54,7 @@ inline bool flush(Context& context){
             }
             std::vector<MemoryRange> downloads;
             for(const auto& entry:written)downloads.push_back(entry.second);
-            ok=device->runBatch(arena,context.pending,downloads);
-            if(ok)for(const auto& entry:written)std::memcpy(reinterpret_cast<void*>(entry.first),arena.data()+entry.second.offset,entry.second.count*sizeof(float));
+            ok=device->runStagedSegments(context.elements,segments,context.pending,downloads,!downloads.empty());
         }
     }catch(...){ok=false;}
     context.pending.clear();context.offsets.clear();context.elements=1;context.failed=!ok;return ok;

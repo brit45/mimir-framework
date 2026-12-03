@@ -16,6 +16,7 @@ public:
     void shutdown() override;
 
     bool isInitialized() const override;
+    bool usesPhysicalGpu() const;
 
     bool linearForward(
         const float* input,
