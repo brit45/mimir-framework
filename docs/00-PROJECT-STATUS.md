@@ -1,6 +1,6 @@
 # État réel du projet
 
-Cette page présente les capacités du checkout Mímir 3.6.0 et leurs limites.
+Cette page présente les capacités du checkout Mímir 3.7.0 et leurs limites.
 Les évolutions de scripting, d’import et de documentation sont reliées à leurs
 références actuelles. Les mentions de tests matériels concernent les contrôles
 ciblés cités, sans revalidation implicite de tous les backends.

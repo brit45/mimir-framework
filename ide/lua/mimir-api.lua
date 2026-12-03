@@ -1,11 +1,11 @@
 ---@meta
----@version 3.6.0
+---@version 3.7.0
 ---@author <bri45> for "Mímir Framework"
----@date 11 novembre 2026 (dernière sync)
+---@date 3 décembre 2026 (dernière sync)
 ---@diagnostic disable: missing-return, unused-local, unused-vararg, duplicate-doc-field, redundant-parameter
 
 --=============================================================================
--- Mímir Framework v3.6 — IDE Stub (EmmyLua)
+-- Mímir Framework v3.7 — IDE Stub (EmmyLua)
 --=============================================================================
 -- Ce fichier est un "stub" destiné aux IDE (LuaLS / EmmyLua / IntelliJ, etc.).
 -- Il documente l'API globale exposée par le binaire `mimir` (bindings C/C++).

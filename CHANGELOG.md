@@ -7,6 +7,50 @@ et ce projet adhère au [Semantic Versioning](https://semver.org/lang/fr/).
 
 ## [Non publié]
 
+## [3.7.0] - 2026-12-03
+
+### Exemples interactifs et simulation
+
+- Nouvelle suite Arcade de neuf jeux, avec agents Mímir, entraînement et reprise
+  adaptés aux jeux ; certaines parties proposent le jeu humain, le self-play ou
+  l'interaction avec Ollama.
+- Exemple « Évolution » pour explorer des séquences et des formes via une
+  simulation fictive de développement. Il s'agit d'un bac à sable expérimental,
+  pas d'un modèle biologique validé.
+
+### Intégration native et modèles externes
+
+- Package CMake installable pour lier Mímir comme bibliothèque C++ via
+  `find_package(Mimir CONFIG REQUIRED)` et `Mimir::Core`.
+- Nouveau bridge de scripting C# à appels natifs synchrones, ainsi que lecture
+  et export ONNX pour les graphes et opérateurs pris en charge.
+- Import de modèles Llama externes à partir de configurations et poids
+  SafeTensors vers l'architecture native ; les familles et formats non pris en
+  charge sont refusés ou signalés explicitement.
+
+### Entraînement causal avec récompenses
+
+- Ajout de parcours de renforcement natif pour les modèles causaux, dont
+  l'apprentissage sur réponses de référence et sur générations échantillonnées,
+  avec métriques de récompense, d'avantage et de politique.
+- Les récompenses lexicales vérifiables ne certifient ni la véracité générale
+  ni la compréhension ; ces parcours ne mettent pas en œuvre PPO ni un modèle
+  de récompense appris.
+
+### Métadonnées descriptives des personnages
+
+- L'annotateur peut enregistrer l'espèce reconnue, la catégorie de locomotion
+  observable (plantigrade, digitigrade, ongligrade, etc.) et une description
+  anatomique explicite limitée aux parties visibles. Les suggestions restent
+  vérifiables et ne doivent pas déduire l'anatomie cachée.
+
+### Calcul CPU basse précision
+
+- Dispatch CPU pour les produits matriciels I8, BF16 et F16 selon les
+  instructions compatibles, la forme et l'environnement ; les chemins forcés
+  incompatibles sont refusés. INT8 utilise une accumulation entière exacte,
+  BF16/F16 une accumulation FP32 ; le dtype du modèle n'est pas modifié.
+
 ### Géométrie des poids actifs dans la Viz 3D
 
 - Rendu des synapses par coefficient vérifié, positions distinctes pour les
