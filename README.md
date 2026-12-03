@@ -40,6 +40,7 @@ Points clés:
 - registre central d'architectures (vision, NLP, diffusion),
 - [18 primitives issues de Primer](./docs/04-Architecture-Internals/14-Layers-And-Ops.md), dont `SquaredReLU`, les réductions et les masques triangulaires, avec gradients et routage CPU/Vulkan/OpenCL,
 - outillage intégré (datasets, Viz SFML/Qt/GTK/Web, sérialisation, benchmarks),
+- [atelier local d’annotation de datasets multimodaux](./annotator/README.md), avec descriptions de personnages et assistance par vision locale,
 - [projection 3D interactive des poids et activations](./docs/02-User-Guide/18-Projection-3D.md), commune aux architectures natives et aux graphes personnalisés,
 - approche orientée expérimentation et inspection interne des modèles.
 

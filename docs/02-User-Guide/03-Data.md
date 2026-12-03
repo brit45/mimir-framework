@@ -132,9 +132,26 @@ le [guide de l’atelier](../../annotator/README.md).
   "relations": [],
   "lighting": {"description": "", "source": "", "target": ""},
   "composition": {"description": ""},
+  "character": {
+    "species": "humaine",
+    "locomotion_category": "bipède, plantigrade",
+    "anatomy": "Description explicite des caractéristiques anatomiques visibles."
+  },
   "quality": {"caption_verified": false, "relations_verified": false}
 }
 ```
+
+`character` est une métadonnée facultative de l’atelier : `species` nomme
+l’espèce reconnue, `locomotion_category` décrit la catégorie observable
+(plantigrade, digitigrade, ongligrade, etc.) et `anatomy` décrit les traits
+anatomiques visibles, y compris les détails explicites, sans extrapoler les
+parties cachées ou ambiguës. Pour une espèce mythologique ou fantastique,
+indiquer son nom seulement si elle est reconnaissable. Ces champs décrivent le
+personnage entier ; ils ne remplacent pas `stance`, qui peut annoter l’appui
+d’un point de squelette. Les champs sont facultatifs et les consommateurs qui ne
+les utilisent pas peuvent les ignorer. Suivez le [tutoriel sur les
+caractéristiques d’un personnage](../08-Tuto/19-Tuto-Annotation-Personnage.md)
+pour remplir ces champs dans Annotor.
 
 **Priorité :** lorsque cette annotation est présente, `DatasetItem::loadText()` et `Mimir.Dataset.get(i).text` fournissent exclusivement `captions.primary`, même si un ancien `photo.txt` existe. Les captions alternatives, les entités et les boîtes ne sont pas concaténées au texte de conditionnement. En l’absence d’annotation structurée, le loader conserve la sélection historique : `.txt`, puis `.md`, JSON générique, puis `.csv`. Les captions COCO conservent leur chemin historique, avec la même priorité pour un JSON structuré local.
 

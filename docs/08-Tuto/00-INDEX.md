@@ -92,6 +92,7 @@ environnement.
 | Modèle, registre et cycle de vie | [08 — Registre au checkpoint](08-Tuto-Registre-Pipeline-Checkpoint.md) | [02 — Classe native](02-Tuto-Ajouter-Modele.md) |
 | Lua, arguments et scripts | [03 — Script Lua](03-Tuto-Coder-Script.md) | [17 — Automatisation](17-Tuto-Scripting-Exports-Tests-Contribution.md) |
 | Texte, images, audio, vidéo, annotations | [11 — Données](11-Tuto-Donnees-Tokenizer.md) | [Données et formats](../02-User-Guide/03-Data.md) |
+| Espèce, locomotion et anatomie visibles | [19 — Personnage](19-Tuto-Annotation-Personnage.md) | [Guide Annotor](../../annotator/README.md) |
 | BPE, vocabulaire et contexte | [11 — Tokenizer](11-Tuto-Donnees-Tokenizer.md) | [Tokenizer et encodeur](../02-User-Guide/07-Tokenizer-Encoder.md) |
 | Loss, gradients, optimiseur et validation | [12 — Apprentissage](12-Tuto-Entrainement-Validation-Reprise-Inference.md) | [Autograd](../04-Architecture-Internals/13-Autograd-Gradients.md) |
 | Reprise, checkpoints et inférence | [12 — Apprentissage](12-Tuto-Entrainement-Validation-Reprise-Inference.md) | [Checkpoints](../02-User-Guide/08-Checkpoints.md) |
