@@ -7,7 +7,7 @@
 ## Types de ce fichier
 
 - [`LuaScripting`](#type-l21-luascripting) — ligne 21.
-- [`LuaContext`](#type-l275-luacontext) — ligne 275.
+- [`LuaContext`](#type-l279-luacontext) — ligne 279.
 
 <a id="type-l21-luascripting"></a>
 
@@ -94,6 +94,10 @@ private:
     static int lua_getGradients(lua_State* L);
     static int lua_setHardwareAccel(lua_State* L);
     static int lua_getHardwareCaps(lua_State* L);
+    static int lua_fpgaSetRgbLed(lua_State* L);
+    static int lua_fpgaReadGpio(lua_State* L);
+    static int lua_fpgaSetGpioInput(lua_State* L);
+    static int lua_fpgaWriteGpio(lua_State* L);
     static int lua_runtimeOps(lua_State* L);
     static int lua_distributedInitialize(lua_State* L);
     static int lua_distributedShutdown(lua_State* L);
@@ -201,13 +205,13 @@ private:
 };
 ```
 
-Membres directs : 1 donnée(s), 172 méthode(s).
+Membres directs : 1 donnée(s), 176 méthode(s).
 
-<a id="type-l275-luacontext"></a>
+<a id="type-l279-luacontext"></a>
 
 ## `LuaContext`
 
-Source : [src/scriptings/Lua/luaScripting/LuaScripting.hpp, ligne 275](../../../src/scriptings/Lua/luaScripting/LuaScripting.hpp#L275).
+Source : [src/scriptings/Lua/luaScripting/LuaScripting.hpp, ligne 279](../../../src/scriptings/Lua/luaScripting/LuaScripting.hpp#L279).
 
 Commentaire de la source : « ============================================================================ NOTE (TUX/htop): quand HtopDisplay est actif, écrire sur stdout casse le rendu. Les logs sont conservés en mémoire (ctx.logs) mais ne sont pas imprimés. ============================================================================ ============================================================================ Singleton global pour accès depuis les callbacks Lua ============================================================================ ». Ce type regroupe notamment `operator`. Ses opérations déclarées comprennent `getInstance`, `LuaContext`, `~LuaContext`. Ses bases déclarées sont `public ScriptingContext`.
 

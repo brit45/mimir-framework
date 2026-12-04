@@ -4,7 +4,7 @@
 
 [Catalogue](index.md) · [Index alphabétique](classes.md) · [Guide des prototypes](../00-INDEX.md)
 
-Les **284 fichiers** ci-dessous contiennent les **697 définitions** du catalogue.
+Les **284 fichiers** ci-dessous contiennent les **698 définitions** du catalogue.
 
 ## `Tests/`
 
@@ -220,7 +220,7 @@ Les **284 fichiers** ci-dessous contiennent les **697 définitions** du catalogu
 - [src/runtimes/cuda/CudaRuntime.hpp](src__runtimes__cuda__CudaRuntime.hpp.md) — 1 définition(s).
 - [src/runtimes/fpga/FpgaIo.cpp](src__runtimes__fpga__FpgaIo.cpp.md) — 1 définition(s).
 - [src/runtimes/fpga/FpgaIo.hpp](src__runtimes__fpga__FpgaIo.hpp.md) — 1 définition(s).
-- [src/runtimes/fpga/FpgaProtocol.hpp](src__runtimes__fpga__FpgaProtocol.hpp.md) — 1 définition(s).
+- [src/runtimes/fpga/FpgaProtocol.hpp](src__runtimes__fpga__FpgaProtocol.hpp.md) — 2 définition(s).
 - [src/runtimes/fpga/FpgaRuntime.hpp](src__runtimes__fpga__FpgaRuntime.hpp.md) — 2 définition(s).
 - [src/runtimes/fpga/FpgaSession.cpp](src__runtimes__fpga__FpgaSession.cpp.md) — 1 définition(s).
 - [src/runtimes/fpga/FpgaValidationRunner.hpp](src__runtimes__fpga__FpgaValidationRunner.hpp.md) — 4 définition(s).

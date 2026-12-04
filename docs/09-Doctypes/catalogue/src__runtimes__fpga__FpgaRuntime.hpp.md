@@ -6,16 +6,16 @@
 
 ## Types de ce fichier
 
-- [`FpgaDeviceInfo`](#type-l11-fpgadeviceinfo) — ligne 11.
-- [`FpgaRuntime`](#type-l17-fpgaruntime) — ligne 17.
+- [`FpgaDeviceInfo`](#type-l18-fpgadeviceinfo) — ligne 18.
+- [`FpgaRuntime`](#type-l25-fpgaruntime) — ligne 25.
 
-<a id="type-l11-fpgadeviceinfo"></a>
+<a id="type-l18-fpgadeviceinfo"></a>
 
 ## `FpgaDeviceInfo`
 
-Source : [src/runtimes/fpga/FpgaRuntime.hpp, ligne 11](../../../src/runtimes/fpga/FpgaRuntime.hpp#L11).
+Source : [src/runtimes/fpga/FpgaRuntime.hpp, ligne 18](../../../src/runtimes/fpga/FpgaRuntime.hpp#L18).
 
-Ce type regroupe notamment `sysfs_path`, `serial`, `tty_path`.
+Ce type regroupe notamment `sysfs_path`, `serial`, `tty_path`, `transport`.
 
 Nature : `struct`, définition nommée.
 
@@ -27,18 +27,19 @@ public:
     std::string sysfs_path;
     std::string serial;
     std::string tty_path;
+    FpgaTransport transport = FpgaTransport::Serial;
 };
 ```
 
-Membres directs : 3 donnée(s).
+Membres directs : 4 donnée(s).
 
-<a id="type-l17-fpgaruntime"></a>
+<a id="type-l25-fpgaruntime"></a>
 
 ## `FpgaRuntime`
 
-Source : [src/runtimes/fpga/FpgaRuntime.hpp, ligne 17](../../../src/runtimes/fpga/FpgaRuntime.hpp#L17).
+Source : [src/runtimes/fpga/FpgaRuntime.hpp, ligne 25](../../../src/runtimes/fpga/FpgaRuntime.hpp#L25).
 
-Ce type regroupe notamment `initialized_`, `serial_descriptor_`, `device_`, `capabilities_`, `resident_weight_elements_`, `resident_matrix_rows_`, `resident_matrix_columns_`. Ses opérations déclarées comprennent `name`, `initialize`, `shutdown`, `isInitialized`, `linearForward`, `forwardLayer`, `supportsForwardLayerType`. Ses bases déclarées sont `public AbstractRuntime`.
+Ce type regroupe notamment `initialized_`, `transport_descriptor_`, `device_`, `capabilities_`, `resident_weight_elements_`, `resident_matrix_rows_`, `resident_matrix_columns_`. Ses opérations déclarées comprennent `~FpgaRuntime`, `name`, `initialize`, `shutdown`, `isInitialized`, `linearForward`, `forwardLayer`. Ses bases déclarées sont `public AbstractRuntime`.
 
 Nature : `class`, définition nommée.
 
@@ -47,6 +48,7 @@ Prototype de définition et membres directs ; corps des méthodes et initialisat
 ```cpp
 class FpgaRuntime final : public AbstractRuntime {
 public:
+    ~FpgaRuntime() override;
     const char* name() const override;
     bool initialize(const RuntimeConfig& cfg) override;
     void shutdown() override;
@@ -63,22 +65,37 @@ public:
     bool int8ResidentDotProduct( const int8_t* input, size_t elements, int32_t& result );
     bool uploadInt8Matrix( const int8_t* weights, size_t rows, size_t columns );
     bool int8MatrixVector( const int8_t* input, size_t columns, std::vector<int32_t>& output );
+    bool setRgbLed(Mimir::FpgaProtocol::RgbLedColor color, uint8_t lease_seconds);
+    bool setGpioInput(uint8_t pin_index);
+    bool writeGpio(uint8_t pin_index, bool high, uint8_t lease_seconds);
+    bool readGpio(uint8_t pin_index, bool& high);
     bool transferBlock(uint8_t mode, const uint8_t* input, size_t size, std::vector<uint8_t>& output);
     bool beginCheckpoint(uint8_t operation);
     bool endCheckpoint(uint8_t& operation, uint64_t& bytes, uint32_t& crc);
     static std::optional<FpgaDeviceInfo> detectDevice( const std::string& sysfs_root = "/sys/bus/usb/devices" );
+    static std::optional<FpgaDeviceInfo> detectDapLink( const std::string& sysfs_root = "/sys/bus/usb/devices" );
 private:
     bool openAndHandshake();
+    bool openJtagTransport();
+    bool executeJtagScan(uint32_t input, uint32_t& output, int timeout_ms);
+    bool sendOpenOcdCommand(const std::string& command, std::string& response, int timeout_ms);
+    void jtagWorkerLoop();
+    void stopOpenOcd();
     bool initialized_ = false;
-    int serial_descriptor_ = -1;
+    int transport_descriptor_ = -1;
     std::optional<FpgaDeviceInfo> device_;
     Mimir::FpgaProtocol::Capabilities capabilities_ { /* définition ou initialisation détaillée dans la source */ } ;
     size_t resident_weight_elements_ = 0;
     size_t resident_matrix_rows_ = 0;
     size_t resident_matrix_columns_ = 0;
     std::mutex transport_mutex_;
+    std::atomic<bool> jtag_worker_stop_ { /* définition ou initialisation détaillée dans la source */ } ;
+    std::thread jtag_worker_;
+    int jtag_worker_descriptor_ = -1;
+    int jtag_tcl_descriptor_ = -1;
+    int openocd_process_ = -1;
 };
 ```
 
-Membres directs : 8 donnée(s), 21 méthode(s).
+Membres directs : 13 donnée(s), 32 méthode(s).
 

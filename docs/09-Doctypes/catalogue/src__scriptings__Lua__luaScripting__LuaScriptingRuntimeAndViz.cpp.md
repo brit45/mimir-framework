@@ -6,13 +6,13 @@
 
 ## Types de ce fichier
 
-- [`<namespace anonyme@L50>::ModelInitAnimation`](#type-l60-modelinitanimation) — ligne 60.
+- [`<namespace anonyme@L51>::ModelInitAnimation`](#type-l61-modelinitanimation) — ligne 61.
 
-<a id="type-l60-modelinitanimation"></a>
+<a id="type-l61-modelinitanimation"></a>
 
-## `<namespace anonyme@L50>::ModelInitAnimation`
+## `<namespace anonyme@L51>::ModelInitAnimation`
 
-Source : [src/scriptings/Lua/luaScripting/LuaScriptingRuntimeAndViz.cpp, ligne 60](../../../src/scriptings/Lua/luaScripting/LuaScriptingRuntimeAndViz.cpp#L60).
+Source : [src/scriptings/Lua/luaScripting/LuaScriptingRuntimeAndViz.cpp, ligne 61](../../../src/scriptings/Lua/luaScripting/LuaScriptingRuntimeAndViz.cpp#L61).
 
 Ce type regroupe notamment `label_`, `enabled_`, `mutex_`, `stop_requested_`, `stop_`, `worker_`. Ses opérations déclarées comprennent `ModelInitAnimation`, `~ModelInitAnimation`, `finish`.
 

@@ -34,7 +34,7 @@
     "venv"
   ],
   "scanned_source_files": 598,
-  "definition_count": 697,
+  "definition_count": 698,
   "definitions": [
     {
       "id": "src/AdvancedRAMManager.hpp:104:AccessStats",
@@ -5885,9 +5885,25 @@
       "anchor": "type-l12-fpgacheckpointtransaction"
     },
     {
-      "id": "src/runtimes/fpga/FpgaProtocol.hpp:34:Mimir::FpgaProtocol::Capabilities",
+      "id": "src/runtimes/fpga/FpgaProtocol.hpp:61:Mimir::FpgaProtocol::BoardGpioPin",
       "source": "src/runtimes/fpga/FpgaProtocol.hpp",
-      "line": 34,
+      "line": 61,
+      "kind": "struct",
+      "name": "BoardGpioPin",
+      "scope": [
+        "Mimir",
+        "FpgaProtocol"
+      ],
+      "local": false,
+      "anonymous": false,
+      "typedef": false,
+      "page": "src__runtimes__fpga__FpgaProtocol.hpp.md",
+      "anchor": "type-l61-boardgpiopin"
+    },
+    {
+      "id": "src/runtimes/fpga/FpgaProtocol.hpp:85:Mimir::FpgaProtocol::Capabilities",
+      "source": "src/runtimes/fpga/FpgaProtocol.hpp",
+      "line": 85,
       "kind": "struct",
       "name": "Capabilities",
       "scope": [
@@ -5898,12 +5914,12 @@
       "anonymous": false,
       "typedef": false,
       "page": "src__runtimes__fpga__FpgaProtocol.hpp.md",
-      "anchor": "type-l34-capabilities"
+      "anchor": "type-l85-capabilities"
     },
     {
-      "id": "src/runtimes/fpga/FpgaRuntime.hpp:11:FpgaDeviceInfo",
+      "id": "src/runtimes/fpga/FpgaRuntime.hpp:18:FpgaDeviceInfo",
       "source": "src/runtimes/fpga/FpgaRuntime.hpp",
-      "line": 11,
+      "line": 18,
       "kind": "struct",
       "name": "FpgaDeviceInfo",
       "scope": [],
@@ -5911,12 +5927,12 @@
       "anonymous": false,
       "typedef": false,
       "page": "src__runtimes__fpga__FpgaRuntime.hpp.md",
-      "anchor": "type-l11-fpgadeviceinfo"
+      "anchor": "type-l18-fpgadeviceinfo"
     },
     {
-      "id": "src/runtimes/fpga/FpgaRuntime.hpp:17:FpgaRuntime",
+      "id": "src/runtimes/fpga/FpgaRuntime.hpp:25:FpgaRuntime",
       "source": "src/runtimes/fpga/FpgaRuntime.hpp",
-      "line": 17,
+      "line": 25,
       "kind": "class",
       "name": "FpgaRuntime",
       "scope": [],
@@ -5924,7 +5940,7 @@
       "anonymous": false,
       "typedef": false,
       "page": "src__runtimes__fpga__FpgaRuntime.hpp.md",
-      "anchor": "type-l17-fpgaruntime"
+      "anchor": "type-l25-fpgaruntime"
     },
     {
       "id": "src/runtimes/fpga/FpgaSession.cpp:8:<namespace anonyme@L7>::Session",
@@ -7018,9 +7034,9 @@
       "anchor": "type-l21-luascripting"
     },
     {
-      "id": "src/scriptings/Lua/luaScripting/LuaScripting.hpp:275:LuaContext",
+      "id": "src/scriptings/Lua/luaScripting/LuaScripting.hpp:279:LuaContext",
       "source": "src/scriptings/Lua/luaScripting/LuaScripting.hpp",
-      "line": 275,
+      "line": 279,
       "kind": "class",
       "name": "LuaContext",
       "scope": [],
@@ -7028,7 +7044,7 @@
       "anonymous": false,
       "typedef": false,
       "page": "src__scriptings__Lua__luaScripting__LuaScripting.hpp.md",
-      "anchor": "type-l275-luacontext"
+      "anchor": "type-l279-luacontext"
     },
     {
       "id": "src/scriptings/Lua/luaScripting/LuaScriptingModelAndRegistry.cpp:60:<namespace anonyme@L47>::DatasetOrderScope",
@@ -7188,19 +7204,19 @@
       "anchor": "type-l6262-dtinfo"
     },
     {
-      "id": "src/scriptings/Lua/luaScripting/LuaScriptingRuntimeAndViz.cpp:60:<namespace anonyme@L50>::ModelInitAnimation",
+      "id": "src/scriptings/Lua/luaScripting/LuaScriptingRuntimeAndViz.cpp:61:<namespace anonyme@L51>::ModelInitAnimation",
       "source": "src/scriptings/Lua/luaScripting/LuaScriptingRuntimeAndViz.cpp",
-      "line": 60,
+      "line": 61,
       "kind": "class",
       "name": "ModelInitAnimation",
       "scope": [
-        "<namespace anonyme@L50>"
+        "<namespace anonyme@L51>"
       ],
       "local": false,
       "anonymous": false,
       "typedef": false,
       "page": "src__scriptings__Lua__luaScripting__LuaScriptingRuntimeAndViz.cpp.md",
-      "anchor": "type-l60-modelinitanimation"
+      "anchor": "type-l61-modelinitanimation"
     },
     {
       "id": "src/scriptings/Rust/rustScripting/RustScripting.hpp:11:RustScripting",

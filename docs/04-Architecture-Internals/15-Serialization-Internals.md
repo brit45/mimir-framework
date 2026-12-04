@@ -105,7 +105,7 @@ Le code convertit `SaveOptions` → `DebugJsonOptions` (voir `Serialization.cpp`
 - [Page suivante : Internals : Tokenizer / ConditioningEncoder (C++)](16-Tokenizer-Encoder-Internals.md)
 
 
-## États d’optimizer en 3.6.0
+## États d’optimizer
 
 `src/Serialization/CheckpointState.hpp` conserve le schéma 2 et les noms des
 tenseurs de moments `m` / `v`. Les buffers de calcul device, offsets, gradients,

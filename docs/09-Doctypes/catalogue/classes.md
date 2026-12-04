@@ -4,7 +4,7 @@
 
 [Catalogue](index.md) · [Index par fichier](fichiers.md) · [Guide des prototypes](../00-INDEX.md)
 
-Les **697 définitions** sont triées par nom. La portée documentaire et la source distinguent les types imbriqués, locaux et homonymes.
+Les **698 définitions** sont triées par nom. La portée documentaire et la source distinguent les types imbriqués, locaux et homonymes.
 
 | Type | Portée documentaire | Source |
 | --- | --- | --- |
@@ -51,6 +51,7 @@ Les **697 définitions** sont triées par nom. La portée documentaire et la sou
 | [`BlockPanelEntry`](src__Visualizer.cpp.md#type-l6499-blockpanelentry) | `<fonction renderLayerBlocks@L6431>` | [src/Visualizer.cpp:6499](../../../src/Visualizer.cpp#L6499) |
 | [`BlockToolbarLayout`](src__viz__WorkbenchLayout.hpp.md#type-l5-blocktoolbarlayout) | `mimir::viz` | [src/viz/WorkbenchLayout.hpp:5](../../../src/viz/WorkbenchLayout.hpp#L5) |
 | [`BmpCleanup`](Tests__test_dataset_rgb.cpp.md#type-l100-bmpcleanup) | `<fonction main@L7>` | [Tests/test_dataset_rgb.cpp:100](../../../Tests/test_dataset_rgb.cpp#L100) |
+| [`BoardGpioPin`](src__runtimes__fpga__FpgaProtocol.hpp.md#type-l61-boardgpiopin) | `Mimir::FpgaProtocol` | [src/runtimes/fpga/FpgaProtocol.hpp:61](../../../src/runtimes/fpga/FpgaProtocol.hpp#L61) |
 | [`Bool8`](src__TypedTensor.hpp.md#type-l24-bool8) | `Mimir` | [src/TypedTensor.hpp:24](../../../src/TypedTensor.hpp#L24) |
 | [`BoundedDevice`](Tests__test_gpu_pointwise_fusion.cpp.md#type-l97-boundeddevice) | `<fonction packing@L96>` | [Tests/test_gpu_pointwise_fusion.cpp:97](../../../Tests/test_gpu_pointwise_fusion.cpp#L97) |
 | [`Box`](src__Models__Vision__CNN__MedicalDetectorModel.hpp.md#type-l11-box) | `MedicalDetectorModel` | [src/Models/Vision/CNN/MedicalDetectorModel.hpp:11](../../../src/Models/Vision/CNN/MedicalDetectorModel.hpp#L11) |
@@ -74,7 +75,7 @@ Les **697 définitions** sont triées par nom. La portée documentaire et la sou
 | [`Candidate`](src__runtimes__cpu__RuntimeLayerDispatch.hpp.md#type-l808-candidate) | `RuntimeLayerDispatch::<fonction cpu_forward_layer@L54>::<fonction bloc@L101>::<fonction switch@L102>::<fonction bloc@L789>` | [src/runtimes/cpu/RuntimeLayerDispatch.hpp:808](../../../src/runtimes/cpu/RuntimeLayerDispatch.hpp#L808) |
 | [`Canvas`](src__viz__backends__QtDesktop.cpp.md#type-l27-canvas) | `<namespace anonyme@L17>` | [src/viz/backends/QtDesktop.cpp:27](../../../src/viz/backends/QtDesktop.cpp#L27) |
 | [`Capabilities`](src__runtimes__cpu__CpuHardware.hpp.md#type-l5-capabilities) | `Mimir::CpuHardware` | [src/runtimes/cpu/CpuHardware.hpp:5](../../../src/runtimes/cpu/CpuHardware.hpp#L5) |
-| [`Capabilities`](src__runtimes__fpga__FpgaProtocol.hpp.md#type-l34-capabilities) | `Mimir::FpgaProtocol` | [src/runtimes/fpga/FpgaProtocol.hpp:34](../../../src/runtimes/fpga/FpgaProtocol.hpp#L34) |
+| [`Capabilities`](src__runtimes__fpga__FpgaProtocol.hpp.md#type-l85-capabilities) | `Mimir::FpgaProtocol` | [src/runtimes/fpga/FpgaProtocol.hpp:85](../../../src/runtimes/fpga/FpgaProtocol.hpp#L85) |
 | [`CapabilityRuntime`](Tests__test_runtime_capabilities.cpp.md#type-l10-capabilityruntime) | `globale` | [Tests/test_runtime_capabilities.cpp:10](../../../Tests/test_runtime_capabilities.cpp#L10) |
 | [`CaptureGuard`](src__Models__NLP__VAETextModel.cpp.md#type-l258-captureguard) | `<fonction correlationPass@L251>` | [src/Models/NLP/VAETextModel.cpp:258](../../../src/Models/NLP/VAETextModel.cpp#L258) |
 | [`CapturingLumen`](Tests__test_lumen_vae_text_tokenization.cpp.md#type-l12-capturinglumen) | `globale` | [Tests/test_lumen_vae_text_tokenization.cpp:12](../../../Tests/test_lumen_vae_text_tokenization.cpp#L12) |
@@ -273,8 +274,8 @@ Les **697 définitions** sont triées par nom. La portée documentaire et la sou
 | [`ForwardState`](src__Model.hpp.md#type-l518-forwardstate) | `Model` | [src/Model.hpp:518](../../../src/Model.hpp#L518) |
 | [`ForwardValidityGuard`](src__Model.cpp.md#type-l4291-forwardvalidityguard) | `<fonction forwardPassView@L4288>` | [src/Model.cpp:4291](../../../src/Model.cpp#L4291) |
 | [`FpgaCheckpointTransaction`](src__runtimes__fpga__FpgaIo.hpp.md#type-l12-fpgacheckpointtransaction) | `Mimir` | [src/runtimes/fpga/FpgaIo.hpp:12](../../../src/runtimes/fpga/FpgaIo.hpp#L12) |
-| [`FpgaDeviceInfo`](src__runtimes__fpga__FpgaRuntime.hpp.md#type-l11-fpgadeviceinfo) | `globale` | [src/runtimes/fpga/FpgaRuntime.hpp:11](../../../src/runtimes/fpga/FpgaRuntime.hpp#L11) |
-| [`FpgaRuntime`](src__runtimes__fpga__FpgaRuntime.hpp.md#type-l17-fpgaruntime) | `globale` | [src/runtimes/fpga/FpgaRuntime.hpp:17](../../../src/runtimes/fpga/FpgaRuntime.hpp#L17) |
+| [`FpgaDeviceInfo`](src__runtimes__fpga__FpgaRuntime.hpp.md#type-l18-fpgadeviceinfo) | `globale` | [src/runtimes/fpga/FpgaRuntime.hpp:18](../../../src/runtimes/fpga/FpgaRuntime.hpp#L18) |
+| [`FpgaRuntime`](src__runtimes__fpga__FpgaRuntime.hpp.md#type-l25-fpgaruntime) | `globale` | [src/runtimes/fpga/FpgaRuntime.hpp:25](../../../src/runtimes/fpga/FpgaRuntime.hpp#L25) |
 | [`FpgaValidationRunner`](src__runtimes__fpga__FpgaValidationRunner.hpp.md#type-l14-fpgavalidationrunner) | `globale` | [src/runtimes/fpga/FpgaValidationRunner.hpp:14](../../../src/runtimes/fpga/FpgaValidationRunner.hpp#L14) |
 | [`Frame`](Tests__test_annotation_conventions_overlay.cpp.md#type-l23-frame) | `globale` | [Tests/test_annotation_conventions_overlay.cpp:23](../../../Tests/test_annotation_conventions_overlay.cpp#L23) |
 | [`Frame`](Tests__test_annotation_feature_bounds.cpp.md#type-l4-frame) | `globale` | [Tests/test_annotation_feature_bounds.cpp:4](../../../Tests/test_annotation_feature_bounds.cpp#L4) |
@@ -373,7 +374,7 @@ Les **697 définitions** sont triées par nom. La portée documentaire et la sou
 | [`LoadOptions`](src__Serialization__Serialization.hpp.md#type-l66-loadoptions) | `Mimir::Serialization` | [src/Serialization/Serialization.hpp:66](../../../src/Serialization/Serialization.hpp#L66) |
 | [`Location`](src__Models__NLP__CausalCorpusSampling.hpp.md#type-l12-location) | `Mimir::CausalCorpusSampling` | [src/Models/NLP/CausalCorpusSampling.hpp:12](../../../src/Models/NLP/CausalCorpusSampling.hpp#L12) |
 | [`LossWithGrad`](src__runtimes__ops_loss_and_grad.hpp.md#type-l15-losswithgrad) | `RuntimeLossGrad` | [src/runtimes/ops_loss_and_grad.hpp:15](../../../src/runtimes/ops_loss_and_grad.hpp#L15) |
-| [`LuaContext`](src__scriptings__Lua__luaScripting__LuaScripting.hpp.md#type-l275-luacontext) | `globale` | [src/scriptings/Lua/luaScripting/LuaScripting.hpp:275](../../../src/scriptings/Lua/luaScripting/LuaScripting.hpp#L275) |
+| [`LuaContext`](src__scriptings__Lua__luaScripting__LuaScripting.hpp.md#type-l279-luacontext) | `globale` | [src/scriptings/Lua/luaScripting/LuaScripting.hpp:279](../../../src/scriptings/Lua/luaScripting/LuaScripting.hpp#L279) |
 | [`LuaScripting`](src__scriptings__Lua__luaScripting__LuaScripting.hpp.md#type-l21-luascripting) | `globale` | [src/scriptings/Lua/luaScripting/LuaScripting.hpp:21](../../../src/scriptings/Lua/luaScripting/LuaScripting.hpp#L21) |
 | [`LumenLatentDiffusionModel`](src__Models__Diffusion__LumenLatentDiffusionModel.hpp.md#type-l11-lumenlatentdiffusionmodel) | `globale` | [src/Models/Diffusion/LumenLatentDiffusionModel.hpp:11](../../../src/Models/Diffusion/LumenLatentDiffusionModel.hpp#L11) |
 | [`MagicToken`](src__Helpers.hpp.md#type-l977-magictoken) | `globale` | [src/Helpers.hpp:977](../../../src/Helpers.hpp#L977) |
@@ -397,7 +398,7 @@ Les **697 définitions** sont triées par nom. La portée documentaire et la sou
 | [`ModelGraphExportSections`](src__viz__ModelGraphLanes.hpp.md#type-l132-modelgraphexportsections) | `Mimir::Viz` | [src/viz/ModelGraphLanes.hpp:132](../../../src/viz/ModelGraphLanes.hpp#L132) |
 | [`ModelGraphLanes`](src__viz__ModelGraphLanes.hpp.md#type-l15-modelgraphlanes) | `Mimir::Viz` | [src/viz/ModelGraphLanes.hpp:15](../../../src/viz/ModelGraphLanes.hpp#L15) |
 | [`ModelGraphTree`](src__viz__ModelGraphLanes.hpp.md#type-l25-modelgraphtree) | `Mimir::Viz` | [src/viz/ModelGraphLanes.hpp:25](../../../src/viz/ModelGraphLanes.hpp#L25) |
-| [`ModelInitAnimation`](src__scriptings__Lua__luaScripting__LuaScriptingRuntimeAndViz.cpp.md#type-l60-modelinitanimation) | `<namespace anonyme@L50>` | [src/scriptings/Lua/luaScripting/LuaScriptingRuntimeAndViz.cpp:60](../../../src/scriptings/Lua/luaScripting/LuaScriptingRuntimeAndViz.cpp#L60) |
+| [`ModelInitAnimation`](src__scriptings__Lua__luaScripting__LuaScriptingRuntimeAndViz.cpp.md#type-l61-modelinitanimation) | `<namespace anonyme@L51>` | [src/scriptings/Lua/luaScripting/LuaScriptingRuntimeAndViz.cpp:61](../../../src/scriptings/Lua/luaScripting/LuaScriptingRuntimeAndViz.cpp#L61) |
 | [`MomentBlock`](src__Model.hpp.md#type-l61-momentblock) | `Optimizer` | [src/Model.hpp:61](../../../src/Model.hpp#L61) |
 | [`Moments`](src__runtimes__optimizers__OptimizerHost.cpp.md#type-l136-moments) | `<fonction optimizerHostStep@L132>` | [src/runtimes/optimizers/OptimizerHost.cpp:136](../../../src/runtimes/optimizers/OptimizerHost.cpp#L136) |
 | [`Mouse`](src__viz__SoftwareGraphics.hpp.md#type-l248-mouse) | `mimir::viz::graphics` | [src/viz/SoftwareGraphics.hpp:248](../../../src/viz/SoftwareGraphics.hpp#L248) |

@@ -14,7 +14,7 @@
 | `develop` | [![unit-tests develop](https://github.com/brit45/mimir-framework/actions/workflows/unit-tests.yml/badge.svg?branch=develop)](https://github.com/brit45/mimir-framework/actions/workflows/unit-tests.yml) | [![publish-wiki develop](https://github.com/brit45/mimir-framework/actions/workflows/wiki.yml/badge.svg?branch=develop)](https://github.com/brit45/mimir-framework/actions/workflows/wiki.yml) |
 
 Version engine : **3.7.0**
-Révision documentation : **2026-12-03**
+Révision documentation : **2026-12-04**
 
 Consultez d'abord l'[état réel du projet](./docs/00-PROJECT-STATUS.md) : cette
 page distingue les chemins stables, partiels, expérimentaux, placeholders et
@@ -622,7 +622,7 @@ l'installation et un programme consommateur natif.
 
 ### Documentation
 
-- **[Validation de la version 3.6.0](./docs/06-Contributing/08-Release-Validation.md)**
+- **[Validation de la version 3.7.0](./docs/06-Contributing/08-Release-Validation.md)**
 
 - **[GET STARTED](./docs/01-Getting-Started/00-GET-STARTED.md)**
 - **[CLI](./docs/01-Getting-Started/03-CLI.md)**

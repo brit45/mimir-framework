@@ -6,13 +6,36 @@
 
 ## Types de ce fichier
 
-- [`Mimir::FpgaProtocol::Capabilities`](#type-l34-capabilities) — ligne 34.
+- [`Mimir::FpgaProtocol::BoardGpioPin`](#type-l61-boardgpiopin) — ligne 61.
+- [`Mimir::FpgaProtocol::Capabilities`](#type-l85-capabilities) — ligne 85.
 
-<a id="type-l34-capabilities"></a>
+<a id="type-l61-boardgpiopin"></a>
+
+## `Mimir::FpgaProtocol::BoardGpioPin`
+
+Source : [src/runtimes/fpga/FpgaProtocol.hpp, ligne 61](../../../src/runtimes/fpga/FpgaProtocol.hpp#L61).
+
+Ce type regroupe notamment `connector`, `site`.
+
+Nature : `struct`, définition nommée.
+
+Prototype de définition et membres directs ; corps des méthodes et initialisations complexes élidés :
+
+```cpp
+struct BoardGpioPin {
+public:
+    std::string_view connector;
+    std::string_view site;
+};
+```
+
+Membres directs : 2 donnée(s).
+
+<a id="type-l85-capabilities"></a>
 
 ## `Mimir::FpgaProtocol::Capabilities`
 
-Source : [src/runtimes/fpga/FpgaProtocol.hpp, ligne 34](../../../src/runtimes/fpga/FpgaProtocol.hpp#L34).
+Source : [src/runtimes/fpga/FpgaProtocol.hpp, ligne 85](../../../src/runtimes/fpga/FpgaProtocol.hpp#L85).
 
 Ce type regroupe notamment `protocol_major`, `protocol_minor`, `operations`, `max_vector_elements`.
 

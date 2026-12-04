@@ -14,9 +14,6 @@ et ce projet adhère au [Semantic Versioning](https://semver.org/lang/fr/).
 - Nouvelle suite Arcade de neuf jeux, avec agents Mímir, entraînement et reprise
   adaptés aux jeux ; certaines parties proposent le jeu humain, le self-play ou
   l'interaction avec Ollama.
-- Exemple « Évolution » pour explorer des séquences et des formes via une
-  simulation fictive de développement. Il s'agit d'un bac à sable expérimental,
-  pas d'un modèle biologique validé.
 
 ### Intégration native et modèles externes
 

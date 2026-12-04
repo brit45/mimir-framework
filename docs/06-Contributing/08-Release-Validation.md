@@ -1,9 +1,13 @@
-# Validation de la version 3.6.0
+# Validation de la version 3.7.0
 
-La version est définie dans `VERSION` et lue par CMake. Les changements de cette
-version concernent le routage mesuré, les optimizers, les kernels CPU/portables,
-les diagnostics de gradients, les contrôles runtime et les benchmarks Colab.
-Le [changelog](../../CHANGELOG.md) détaille ces surfaces.
+La version courante est définie dans `VERSION` et lue par CMake. Le
+[changelog](../../CHANGELOG.md) décrit les changements de la version 3.7.0.
+Les commandes ci-dessous permettent de vérifier le checkout courant.
+
+Les résultats datés de novembre 2026 sont conservés comme historique de
+validation. Ils ne constituent pas une nouvelle validation complète de la
+version 3.7.0 ; les contrôles de chaque backend et de chaque plateforme doivent
+être reproduits sur le commit publié avant d'en annoncer la réussite.
 
 ## Reproduire les vérifications des workflows
 
