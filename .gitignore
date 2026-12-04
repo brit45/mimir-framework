@@ -242,3 +242,6 @@ vgcore.*
 /.mimir/ide/
 /Mimir.sublime-project
 /.clangd
+
+# Local-only evolution example
+/examples/evolution/
