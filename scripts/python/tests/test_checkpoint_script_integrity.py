@@ -141,6 +141,7 @@ with tempfile.TemporaryDirectory(prefix="mimir-checkpoint-scripts-") as temporar
     for index in range(2):
         if index:
             (lumen_data / "1.txt").write_text("different heldout text with completely new vocabulary")
+            (lumen_data / "2.txt").write_text("different excluded text with unseen tokens")
         out = work / f"lumen-{index}"
         log = run(lumen, "--config", config, "--dataset", lumen_data, "--out", out,
                   "--tokenizer", work / f"fresh-{index}.json", "--text-conditioning", "transformer",
@@ -149,7 +150,9 @@ with tempfile.TemporaryDirectory(prefix="mimir-checkpoint-scripts-") as temporar
         assert "train=1 validation=1 holdout=true" in log and "captions=1/1" in log
         prepared.append(json.loads((out / "tokenizer.json").read_text()))
     assert prepared[0] == prepared[1], "Changing only validation text changed the prepared tokenizer"
-    assert "trainword" in prepared[0]["vocab"]
-    assert "heldoutonlysentinel" not in prepared[0]["vocab"]
-    assert "excludedonlysentinel" not in prepared[0]["vocab"]
+    # Learned BPE words may carry the native word-start marker.
+    vocabulary = {token.removeprefix("▁").removeprefix("##") for token in prepared[0]["vocab"]}
+    assert "trainword" in vocabulary
+    assert "heldoutonlysentinel" not in vocabulary
+    assert "excludedonlysentinel" not in vocabulary
     print("CHECKPOINT_SCRIPT_INTEGRITY_OK published resolver, exact VAE resume, independent Lumen train vocabulary/BPE", flush=True)

@@ -181,7 +181,7 @@ check_cxx_compiler_flag("-ffp-contract=off" COMPILER_SUPPORTS_FP_CONTRACT_OFF)
 if(COMPILER_SUPPORTS_FP_CONTRACT_OFF)
     # Explicit FMA intrinsics/std::fma remain fused; other operations retain
     # separate multiply/add rounding across scalar and vector implementations.
-    set_source_files_properties(src/runtimes/cpu/SimdDispatch.cpp src/runtimes/cpu/AttentionBackward.cpp src/runtimes/ops_loss_and_grad.cpp
+    set_source_files_properties(src/runtimes/cpu/SimdDispatch.cpp src/runtimes/cpu/AttentionBackward.cpp src/runtimes/ops_loss_and_grad.cpp src/runtimes/cpu/CpuRuntime.cpp
         PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
 
@@ -653,6 +653,7 @@ set(MIMIR_SOURCES
     src/Models/Diffusion/SD35Model.cpp
     src/Serialization/Onnx.cpp
     src/Serialization/Serialization.cpp
+    src/Serialization/CheckpointLoadTransaction.cpp
     src/Serialization/SafeTensorsWriter.cpp
     src/Serialization/SafeTensorsReader.cpp
     src/Serialization/RawCheckpointWriter.cpp

@@ -18,14 +18,14 @@ for ch in source:
         if ch==';':statements.append(current.strip());current=''
 fields=set()
 for statement in statements:
-    match=re.match(r'(?:std::(?:string|vector<.*>)|size_t|bool|float|int|tensor\*|LayerType|Mimir::DType|ActivationType|BranchType|MergeOperation)\s+(\w+)\b',statement)
+    match=re.match(r'(?:(?:std::(?:string|vector<.*>)|size_t|bool|float|int|LayerType|Mimir::DType|ActivationType|BranchType|MergeOperation)\s+|tensor\s*\*\s*)(\w+)\b',statement)
     if not match:raise AssertionError(f'Unrecognised Layer data member: {statement}')
     fields.add(match[1])
 metadata=(root/'src/Serialization/LayerMetadata.hpp').read_text()
 stage=(root/'src/runtimes/BackwardStagePool.hpp').read_text()
 covered=set(re.findall(r'target\.(\w+)\s*=',stage))|{'weights','bias'}
-for table in re.findall(r'copyFields\(source,Metadata::(\w+)\(\)\)',stage):
-    table_body=metadata.split(f'inline const auto& {table}()',1)[1].split('return fields;',1)[0]
+for table in re.findall(r'copyFields\(\s*source\s*,\s*Metadata::(\w+)\(\)\s*\)',stage):
+    table_body=re.split(r'inline\s+const\s+auto\s*&\s*' + re.escape(table) + r'\(\)', metadata, maxsplit=1)[1].split('return fields;',1)[0]
     covered.update(re.findall(r'&Layer::(\w+)',table_body))
 missing=fields-covered
 assert not missing, f'Backward staging drops Layer metadata: {sorted(missing)}'

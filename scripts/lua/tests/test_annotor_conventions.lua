@@ -51,11 +51,14 @@ local ok, failure = xpcall(function()
   assert(bad_stance == nil and type(bad_stance_err) == "string")
   points[3].stance = "plantigrade"
   assert(Mimir.Model.conditioning_prompt("Legacy caption") == "Legacy caption")
-  local invalid, invalid_err = Mimir.Model.conditioning_prompt("", {
+  local partial = {
     entities = {{skeleton = {name = "humain", points = {{name = "tête", position = {0.5, 0.2}}}}}}
-  })
+  }
+  assert(type(Mimir.Model.conditioning_prompt("", partial)) == "string")
+  partial.entities[1].id = 17
+  local invalid, invalid_err = Mimir.Model.conditioning_prompt("", partial)
   assert(invalid == nil and type(invalid_err) == "string" and invalid_err:find("id", 1, true),
-    "An incomplete in-memory skeleton must return an API error")
+    "An invalid supplied skeleton ID must return an API error")
   assert(points[2].direction.from[1] == 0.7 and points[2].direction.to[2] == 0.55)
   assert(Mimir.Dataset.release(1))
   item = assert(Mimir.Dataset.get(1))

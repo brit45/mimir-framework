@@ -48,9 +48,10 @@ def source_bodies():
         parts.append(definition(fusion, name))
     for name in ('causal_mask', 'softmax_kernel', 'row_norm_kernel', 'row_norm_grad', 'row_norm', 'geglu_kernel'):
         body = definition(native, name)
-        body = body.replace('row_norm_kernel<<<rows,threads>>>(', 'launch_blocks(rows,row_norm_kernel,')
-        body = body.replace('row_norm_grad<<<(width+threads-1)/threads,threads>>>(',
-                            'launch_blocks((width+threads-1)/threads,row_norm_grad,')
+        body = re.sub(r'row_norm_kernel\s*<<<\s*rows\s*,\s*threads\s*>>>\s*\(',
+                      'launch_blocks(rows,row_norm_kernel,', body)
+        body = re.sub(r'row_norm_grad\s*<<<\s*\(\s*width\s*\+\s*threads\s*-\s*1\s*\)\s*/\s*threads\s*,\s*threads\s*>>>\s*\(',
+                      'launch_blocks((width+threads-1)/threads,row_norm_grad,', body)
         parts.append(body)
     for name in ('dropout_kernel', 'reparameterize_kernel', 'batch_norm_kernel'):
         parts.append(definition(training, name))

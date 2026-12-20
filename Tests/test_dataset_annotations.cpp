@@ -217,7 +217,8 @@ int main() {
         TASSERT_TRUE(parseDatasetAnnotation(legacy_empty, "photo.ppm") == legacy_empty);
         auto missing_caption = legacy_empty;
         missing_caption["captions"].erase("primary");
-        TASSERT_TRUE(rejects(missing_caption, "photo.ppm"));
+        TASSERT_TRUE(parseDatasetAnnotation(missing_caption, "photo.ppm") == missing_caption);
+        TASSERT_TRUE(datasetAnnotationCaption(missing_caption, "photo.ppm").empty());
         auto nontext_caption = legacy_empty;
         nontext_caption["captions"]["primary"] = 42;
         TASSERT_TRUE(rejects(nontext_caption, "photo.ppm"));
