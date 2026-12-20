@@ -1282,7 +1282,9 @@ mimir::viz::NeuronNetworkSnapshot Model::captureNeuronNetworkSnapshot() const {
         }
     };
     auto preserves_geometry = [](LayerType type) {
-        return Mimir::Planning::FusionCalibration::pointwiseCandidate(type) ||
+        return (Mimir::Planning::FusionCalibration::pointwiseCandidate(type) &&
+                type != LayerType::Reshape && type != LayerType::Flatten &&
+                type != LayerType::View) ||
                type == LayerType::Identity || type == LayerType::Reparameterize ||
                type == LayerType::Add || type == LayerType::Subtract ||
                type == LayerType::Multiply || type == LayerType::Divide ||
@@ -1398,7 +1400,9 @@ mimir::viz::NeuronNetworkSnapshot Model::captureNeuronNetworkSnapshot() const {
         if (Mimir::Planning::planner_inputs_for(layer).size() != 1)
             return false;
         const auto type = layer.type_enum;
-        return Mimir::Planning::FusionCalibration::pointwiseCandidate(type) ||
+        return (Mimir::Planning::FusionCalibration::pointwiseCandidate(type) &&
+                type != LayerType::Reshape && type != LayerType::Flatten &&
+                type != LayerType::View) ||
                type == LayerType::Identity || type == LayerType::Dropout ||
                type == LayerType::Dropout2d || type == LayerType::AlphaDropout ||
                type == LayerType::Softmax || type == LayerType::LogSoftmax ||
@@ -4618,13 +4622,22 @@ const std::vector<float> &Model::forwardPassView(const std::vector<float> &input
         }
         distributed_parameters_synced_ = true;
     }
+    // Fusion calibration can probe a suffix before its ordinary execution.
+    // Bind tied parameters before probing, so an unbound alias cannot poison
+    // the router's cached runtime route with a spurious weight failure.
+    for (auto &layer : layers)
+        if (!layer.shared_weights_from.empty()) {
+            const auto *owner = getLayerByName(layer.shared_weights_from);
+            if (owner && owner->weight_block)
+                layer.weight_block = owner->weight_block;
+        }
     applyRuntimeConfiguration();
     const bool skip_connections_enabled = skipConnectionControl()->enabled.load();
     if (skip_control_->available.load())
         modelConfig["skip_connections_enabled"] = skip_connections_enabled;
     const bool viz_capture_allowed =
         !modelConfig.is_object() || !modelConfig.value("viz_taps_suppressed", false);
-    const bool viz_capture_requested =
+    bool viz_capture_requested =
         viz_capture_allowed && viz_taps_enabled_ && viz_taps_max_frames_ > 0;
     if (viz_capture_requested && g_viz_capture_root == nullptr) {
         g_viz_capture_root = this;
@@ -4644,6 +4657,7 @@ const std::vector<float> &Model::forwardPassView(const std::vector<float> &input
                      static_cast<int>(
                          std::min(required, static_cast<size_t>(std::numeric_limits<int>::max()))));
     }
+    viz_capture_requested = viz_capture_allowed && viz_taps_enabled_ && viz_taps_max_frames_ > 0;
     // Vérifications préliminaires
     if (layers.empty()) {
         std::cerr << "⚠️  Cannot perform forward pass: no layers defined" << std::endl;

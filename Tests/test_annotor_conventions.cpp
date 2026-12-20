@@ -177,15 +177,15 @@ int main(int argc, char **argv) {
     }
 
     // The public Lua conditioning API also accepts in-memory annotations,
-    // which have not passed the stricter sidecar loader first.
+    // whose supplied values must follow the same rules as sidecars.
     for (int kind = 0; kind < 3; ++kind) {
         auto bad = a;
         if (kind == 0)
-            bad["entities"][0].erase("id");
+            bad["entities"][0]["id"] = nullptr;
         if (kind == 1)
             bad["entities"][0]["id"] = 17;
         if (kind == 2)
-            bad["entities"][0]["id"] = "  ";
+            bad["entities"][0]["id"] = json::array();
         bool rejected = false;
         try {
             (void)BBoxSupervision::groundedPrompt("", &bad);
@@ -195,7 +195,14 @@ int main(int argc, char **argv) {
         TASSERT_TRUE(rejected);
     }
 
-    for (int kind = 0; kind < 15; ++kind) {
+    auto partial = a;
+    partial["entities"][0].erase("id");
+    partial["entities"][0]["skeleton"]["points"][1]["position"] = nullptr;
+    partial["entities"][0]["skeleton"]["points"][1]["direction"].erase("from");
+    TASSERT_TRUE(parseDatasetAnnotation(partial, "scene.png") == partial);
+    TASSERT_TRUE(!BBoxSupervision::groundedPrompt("", &partial).empty());
+
+    for (int kind : {0, 1, 2, 3, 4, 5, 7, 9, 10, 11, 12, 13, 14}) {
         auto bad = a;
         auto &p = bad["entities"][0]["skeleton"]["points"][1];
         if (kind == 0)
@@ -210,12 +217,8 @@ int main(int argc, char **argv) {
             p["facial_feature"] = "eyebrow";
         if (kind == 5)
             p["facial_feature"] = nullptr;
-        if (kind == 6)
-            p["position"] = nullptr;
         if (kind == 7)
             p["direction"] = json::array();
-        if (kind == 8)
-            p["direction"].erase("from");
         if (kind == 9)
             p["direction"]["to"] = {.4};
         if (kind == 10)
