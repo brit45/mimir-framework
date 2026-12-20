@@ -33,7 +33,7 @@
     "vendored",
     "venv"
   ],
-  "scanned_source_files": 661,
+  "scanned_source_files": 663,
   "definition_count": 767,
   "definitions": [
     {
@@ -669,9 +669,9 @@
       "anchor": "type-l2098-cocoimageref"
     },
     {
-      "id": "src/Helpers.hpp:2574:DatasetCache",
+      "id": "src/Helpers.hpp:2580:DatasetCache",
       "source": "src/Helpers.hpp",
-      "line": 2574,
+      "line": 2580,
       "kind": "struct",
       "name": "DatasetCache",
       "scope": [],
@@ -679,7 +679,7 @@
       "anonymous": false,
       "typedef": false,
       "page": "src__Helpers.hpp.md",
-      "anchor": "type-l2574-datasetcache"
+      "anchor": "type-l2580-datasetcache"
     },
     {
       "id": "src/HtopDisplay.hpp:34:winsize",
@@ -876,9 +876,9 @@
       "anchor": "type-l1227-external"
     },
     {
-      "id": "src/Model.cpp:1421:<fonction captureNeuronNetworkSnapshot@L1221>::WidthConstraint",
+      "id": "src/Model.cpp:1425:<fonction captureNeuronNetworkSnapshot@L1221>::WidthConstraint",
       "source": "src/Model.cpp",
-      "line": 1421,
+      "line": 1425,
       "kind": "struct",
       "name": "WidthConstraint",
       "scope": [
@@ -888,161 +888,161 @@
       "anonymous": false,
       "typedef": false,
       "page": "src__Model.cpp.md",
-      "anchor": "type-l1421-widthconstraint"
+      "anchor": "type-l1425-widthconstraint"
     },
     {
-      "id": "src/Model.cpp:1504:<fonction captureLiveWeightNetworkSnapshot@L1481>::VisibleRow",
+      "id": "src/Model.cpp:1508:<fonction captureLiveWeightNetworkSnapshot@L1485>::VisibleRow",
       "source": "src/Model.cpp",
-      "line": 1504,
+      "line": 1508,
       "kind": "struct",
       "name": "VisibleRow",
       "scope": [
-        "<fonction captureLiveWeightNetworkSnapshot@L1481>"
+        "<fonction captureLiveWeightNetworkSnapshot@L1485>"
       ],
       "local": true,
       "anonymous": false,
       "typedef": false,
       "page": "src__Model.cpp.md",
-      "anchor": "type-l1504-visiblerow"
+      "anchor": "type-l1508-visiblerow"
     },
     {
-      "id": "src/Model.cpp:1507:<fonction captureLiveWeightNetworkSnapshot@L1481>::Source",
+      "id": "src/Model.cpp:1511:<fonction captureLiveWeightNetworkSnapshot@L1485>::Source",
       "source": "src/Model.cpp",
-      "line": 1507,
+      "line": 1511,
       "kind": "struct",
       "name": "Source",
       "scope": [
-        "<fonction captureLiveWeightNetworkSnapshot@L1481>"
+        "<fonction captureLiveWeightNetworkSnapshot@L1485>"
       ],
       "local": true,
       "anonymous": false,
       "typedef": false,
       "page": "src__Model.cpp.md",
-      "anchor": "type-l1507-source"
+      "anchor": "type-l1511-source"
     },
     {
-      "id": "src/Model.cpp:1856:<fonction captureLatentSpaceSnapshot@L1823>::Source",
+      "id": "src/Model.cpp:1860:<fonction captureLatentSpaceSnapshot@L1827>::Source",
       "source": "src/Model.cpp",
-      "line": 1856,
+      "line": 1860,
       "kind": "struct",
       "name": "Source",
       "scope": [
-        "<fonction captureLatentSpaceSnapshot@L1823>"
+        "<fonction captureLatentSpaceSnapshot@L1827>"
       ],
       "local": true,
       "anonymous": false,
       "typedef": false,
       "page": "src__Model.cpp.md",
-      "anchor": "type-l1856-source"
+      "anchor": "type-l1860-source"
     },
     {
-      "id": "src/Model.cpp:2496:<fonction captureLatentCorrelationObservation@L2478>::Available",
+      "id": "src/Model.cpp:2500:<fonction captureLatentCorrelationObservation@L2482>::Available",
       "source": "src/Model.cpp",
-      "line": 2496,
+      "line": 2500,
       "kind": "struct",
       "name": "Available",
       "scope": [
-        "<fonction captureLatentCorrelationObservation@L2478>"
+        "<fonction captureLatentCorrelationObservation@L2482>"
       ],
       "local": true,
       "anonymous": false,
       "typedef": false,
       "page": "src__Model.cpp.md",
-      "anchor": "type-l2496-available"
+      "anchor": "type-l2500-available"
     },
     {
-      "id": "src/Model.cpp:2572:<fonction captureLatentCorrelationObservation@L2478>::Geometry",
+      "id": "src/Model.cpp:2576:<fonction captureLatentCorrelationObservation@L2482>::Geometry",
       "source": "src/Model.cpp",
-      "line": 2572,
+      "line": 2576,
       "kind": "struct",
       "name": "Geometry",
       "scope": [
-        "<fonction captureLatentCorrelationObservation@L2478>"
+        "<fonction captureLatentCorrelationObservation@L2482>"
       ],
       "local": true,
       "anonymous": false,
       "typedef": false,
       "page": "src__Model.cpp.md",
-      "anchor": "type-l2572-geometry"
+      "anchor": "type-l2576-geometry"
     },
     {
-      "id": "src/Model.cpp:4571:<fonction forwardPassView@L4567>::ForwardValidityGuard",
+      "id": "src/Model.cpp:4575:<fonction forwardPassView@L4571>::ForwardValidityGuard",
       "source": "src/Model.cpp",
-      "line": 4571,
+      "line": 4575,
       "kind": "struct",
       "name": "ForwardValidityGuard",
       "scope": [
-        "<fonction forwardPassView@L4567>"
+        "<fonction forwardPassView@L4571>"
       ],
       "local": true,
       "anonymous": false,
       "typedef": false,
       "page": "src__Model.cpp.md",
-      "anchor": "type-l4571-forwardvalidityguard"
+      "anchor": "type-l4575-forwardvalidityguard"
     },
     {
-      "id": "src/Model.cpp:5226:<fonction forwardPassView@L4567>::<fonction bloc@L5223>::CaptureTimer",
+      "id": "src/Model.cpp:5240:<fonction forwardPassView@L4571>::<fonction bloc@L5237>::CaptureTimer",
       "source": "src/Model.cpp",
-      "line": 5226,
+      "line": 5240,
       "kind": "struct",
       "name": "CaptureTimer",
       "scope": [
-        "<fonction forwardPassView@L4567>",
-        "<fonction bloc@L5223>"
+        "<fonction forwardPassView@L4571>",
+        "<fonction bloc@L5237>"
       ],
       "local": true,
       "anonymous": false,
       "typedef": false,
       "page": "src__Model.cpp.md",
-      "anchor": "type-l5226-capturetimer"
+      "anchor": "type-l5240-capturetimer"
     },
     {
-      "id": "src/Model.cpp:6357:<fonction forwardPassView@L4567>::<fonction bloc@L6339>::ComponentForwardTimer",
+      "id": "src/Model.cpp:6371:<fonction forwardPassView@L4571>::<fonction bloc@L6353>::ComponentForwardTimer",
       "source": "src/Model.cpp",
-      "line": 6357,
+      "line": 6371,
       "kind": "struct",
       "name": "ComponentForwardTimer",
       "scope": [
-        "<fonction forwardPassView@L4567>",
-        "<fonction bloc@L6339>"
+        "<fonction forwardPassView@L4571>",
+        "<fonction bloc@L6353>"
       ],
       "local": true,
       "anonymous": false,
       "typedef": false,
       "page": "src__Model.cpp.md",
-      "anchor": "type-l6357-componentforwardtimer"
+      "anchor": "type-l6371-componentforwardtimer"
     },
     {
-      "id": "src/Model.cpp:6372:<fonction forwardPassView@L4567>::<fonction bloc@L6339>::StreamedWeightsRelease",
+      "id": "src/Model.cpp:6386:<fonction forwardPassView@L4571>::<fonction bloc@L6353>::StreamedWeightsRelease",
       "source": "src/Model.cpp",
-      "line": 6372,
+      "line": 6386,
       "kind": "struct",
       "name": "StreamedWeightsRelease",
       "scope": [
-        "<fonction forwardPassView@L4567>",
-        "<fonction bloc@L6339>"
+        "<fonction forwardPassView@L4571>",
+        "<fonction bloc@L6353>"
       ],
       "local": true,
       "anonymous": false,
       "typedef": false,
       "page": "src__Model.cpp.md",
-      "anchor": "type-l6372-streamedweightsrelease"
+      "anchor": "type-l6386-streamedweightsrelease"
     },
     {
-      "id": "src/Model.cpp:7381:<fonction backwardPassFromTensor@L7281>::<fonction bloc@L7373>::StreamedWeightsRelease",
+      "id": "src/Model.cpp:7395:<fonction backwardPassFromTensor@L7295>::<fonction bloc@L7387>::StreamedWeightsRelease",
       "source": "src/Model.cpp",
-      "line": 7381,
+      "line": 7395,
       "kind": "struct",
       "name": "StreamedWeightsRelease",
       "scope": [
-        "<fonction backwardPassFromTensor@L7281>",
-        "<fonction bloc@L7373>"
+        "<fonction backwardPassFromTensor@L7295>",
+        "<fonction bloc@L7387>"
       ],
       "local": true,
       "anonymous": false,
       "typedef": false,
       "page": "src__Model.cpp.md",
-      "anchor": "type-l7381-streamedweightsrelease"
+      "anchor": "type-l7395-streamedweightsrelease"
     },
     {
       "id": "src/Model.hpp:57:Optimizer",

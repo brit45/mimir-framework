@@ -10,6 +10,15 @@ import zlib
 ROOT=Path(__file__).resolve().parents[3]
 BASE=r'''
 `timescale 1ns/1ps
+// This UART test keeps the physical ECP5 TAP inactive. The actual JTAG
+// bridge is compiled with the controller and exercised by its own bench below.
+module JTAGG #(parameter ER1="ENABLED", ER2="DISABLED") (
+ input wire TCK,TMS,TDI,JTDO1,JTDO2,
+ output wire TDO,JTDI,JTCK,JRTI1,JRTI2,JSHIFT,JUPDATE,JRSTN,JCE1,JCE2
+);
+ assign {TDO,JTDI,JTCK,JRTI1,JRTI2,JSHIFT,JUPDATE,JCE1,JCE2}=9'b0;
+ assign JRSTN=1'b0;
+endmodule
 module testbench;
 reg clk=0,rx=1; wire tx;
 tri [97:0] gpio;
@@ -150,5 +159,9 @@ with tempfile.TemporaryDirectory(prefix='mimir-rtl-io-') as tmp:
     statements += ['$display("FPGA_IO_RTL_OK: conversions, CRC controller, RGB and GPIO allowlists and leases");','$finish;']
     bench=directory/'test.v';bench.write_text(BASE.replace('// INITIAL','\n'.join(statements)))
     executable=directory/'test.out'
-    subprocess.run(['iverilog','-g2012','-s','testbench','-o',str(executable),str(ROOT/'fpga/icesugar-pro/mimir_runtime/top.v'),str(bench)],check=True)
+    rtl=ROOT/'fpga/icesugar-pro/mimir_runtime'
+    subprocess.run(['iverilog','-g2012','-s','testbench','-o',str(executable),str(rtl/'top.v'),str(rtl/'mimir_jtag_bridge.v'),str(bench)],check=True)
     subprocess.run(['vvp',str(executable)],check=True,timeout=30)
+    jtag_executable=directory/'jtag.out'
+    subprocess.run(['iverilog','-g2012','-s','mimir_jtag_bridge_tb','-o',str(jtag_executable),str(rtl/'mimir_jtag_bridge.v'),str(rtl/'mimir_jtag_bridge_tb.v')],check=True)
+    subprocess.run(['vvp',str(jtag_executable)],check=True,timeout=10)

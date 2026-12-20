@@ -38,7 +38,7 @@ Les **767 définitions** sont triées par nom. La portée documentaire et la sou
 | [`AsyncMonitorPreviewTestAccess`](Tests__test_lua_vae_text_viz.cpp.md#type-l7-asyncmonitorpreviewtestaccess) | `globale` | [Tests/test_lua_vae_text_viz.cpp:7](../../../Tests/test_lua_vae_text_viz.cpp#L7) |
 | [`AsyncMonitorPreviewTestAccess`](Tests__test_model_metrics_table.cpp.md#type-l11-asyncmonitorpreviewtestaccess) | `globale` | [Tests/test_model_metrics_table.cpp:11](../../../Tests/test_model_metrics_table.cpp#L11) |
 | [`Attention`](src__runtimes__cuda__CudaOperationGeometry.hpp.md#type-l585-attention) | `CudaOperationGeometry` | [src/runtimes/cuda/CudaOperationGeometry.hpp:585](../../../src/runtimes/cuda/CudaOperationGeometry.hpp#L585) |
-| [`Available`](src__Model.cpp.md#type-l2496-available) | `<fonction captureLatentCorrelationObservation@L2478>` | [src/Model.cpp:2496](../../../src/Model.cpp#L2496) |
+| [`Available`](src__Model.cpp.md#type-l2500-available) | `<fonction captureLatentCorrelationObservation@L2482>` | [src/Model.cpp:2500](../../../src/Model.cpp#L2500) |
 | [`BackendMemoryAttribution`](src__runtimes__cpu__RuntimeAllocator.hpp.md#type-l256-backendmemoryattribution) | `RuntimeAllocator` | [src/runtimes/cpu/RuntimeAllocator.hpp:256](../../../src/runtimes/cpu/RuntimeAllocator.hpp#L256) |
 | [`BackwardResult`](Tests__test_vae_conv_modes.cpp.md#type-l134-backwardresult) | `<namespace anonyme@L19>` | [Tests/test_vae_conv_modes.cpp:134](../../../Tests/test_vae_conv_modes.cpp#L134) |
 | [`BasicMLPModel`](src__Models__MLP__BasicMLPModel.hpp.md#type-l13-basicmlpmodel) | `globale` | [src/Models/MLP/BasicMLPModel.hpp:13](../../../src/Models/MLP/BasicMLPModel.hpp#L13) |
@@ -82,7 +82,7 @@ Les **767 définitions** sont triées par nom. La portée documentaire et la sou
 | [`Capabilities`](src__runtimes__fpga__FpgaProtocol.hpp.md#type-l78-capabilities) | `Mimir::FpgaProtocol` | [src/runtimes/fpga/FpgaProtocol.hpp:78](../../../src/runtimes/fpga/FpgaProtocol.hpp#L78) |
 | [`CapabilityRuntime`](Tests__test_runtime_capabilities.cpp.md#type-l10-capabilityruntime) | `globale` | [Tests/test_runtime_capabilities.cpp:10](../../../Tests/test_runtime_capabilities.cpp#L10) |
 | [`CaptureGuard`](src__Models__NLP__VAETextModel.cpp.md#type-l312-captureguard) | `<fonction correlationPass@L305>` | [src/Models/NLP/VAETextModel.cpp:312](../../../src/Models/NLP/VAETextModel.cpp#L312) |
-| [`CaptureTimer`](src__Model.cpp.md#type-l5226-capturetimer) | `<fonction forwardPassView@L4567>::<fonction bloc@L5223>` | [src/Model.cpp:5226](../../../src/Model.cpp#L5226) |
+| [`CaptureTimer`](src__Model.cpp.md#type-l5240-capturetimer) | `<fonction forwardPassView@L4571>::<fonction bloc@L5237>` | [src/Model.cpp:5240](../../../src/Model.cpp#L5240) |
 | [`CapturingLumen`](Tests__test_lumen_vae_text_tokenization.cpp.md#type-l12-capturinglumen) | `globale` | [Tests/test_lumen_vae_text_tokenization.cpp:12](../../../Tests/test_lumen_vae_text_tokenization.cpp#L12) |
 | [`Case`](Tests__test_serialization_rawfolder_model.cpp.md#type-l62-case) | `<fonction main@L53>` | [Tests/test_serialization_rawfolder_model.cpp:62](../../../Tests/test_serialization_rawfolder_model.cpp#L62) |
 | [`Case`](Tests__test_serialization_safetensors_model.cpp.md#type-l77-case) | `<fonction main@L68>` | [Tests/test_serialization_safetensors_model.cpp:77](../../../Tests/test_serialization_safetensors_model.cpp#L77) |
@@ -131,7 +131,7 @@ Les **767 définitions** sont triées par nom. La portée documentaire et la sou
 | [`CommandCardLayout`](src__viz__CommandCardLayout.hpp.md#type-l24-commandcardlayout) | `mimir::viz` | [src/viz/CommandCardLayout.hpp:24](../../../src/viz/CommandCardLayout.hpp#L24) |
 | [`CommandCardRect`](src__viz__CommandCardLayout.hpp.md#type-l12-commandcardrect) | `mimir::viz` | [src/viz/CommandCardLayout.hpp:12](../../../src/viz/CommandCardLayout.hpp#L12) |
 | [`Compiler`](src__runtimes__optimizers__RocmOptimizer.hpp.md#type-l12-compiler) | `MimirRocmOptimizer` | [src/runtimes/optimizers/RocmOptimizer.hpp:12](../../../src/runtimes/optimizers/RocmOptimizer.hpp#L12) |
-| [`ComponentForwardTimer`](src__Model.cpp.md#type-l6357-componentforwardtimer) | `<fonction forwardPassView@L4567>::<fonction bloc@L6339>` | [src/Model.cpp:6357](../../../src/Model.cpp#L6357) |
+| [`ComponentForwardTimer`](src__Model.cpp.md#type-l6371-componentforwardtimer) | `<fonction forwardPassView@L4571>::<fonction bloc@L6353>` | [src/Model.cpp:6371](../../../src/Model.cpp#L6371) |
 | [`ComponentUsage`](src__viz__ComponentUsage.hpp.md#type-l8-componentusage) | `MimirViz` | [src/viz/ComponentUsage.hpp:8](../../../src/viz/ComponentUsage.hpp#L8) |
 | [`ComputationGraph`](src__Autograd.hpp.md#type-l12-computationgraph) | `globale` | [src/Autograd.hpp:12](../../../src/Autograd.hpp#L12) |
 | [`ComputeBuffer`](src__runtimes__vulkan__VulkanCompute.hpp.md#type-l2006-computebuffer) | `VulkanCompute` | [src/runtimes/vulkan/VulkanCompute.hpp:2006](../../../src/runtimes/vulkan/VulkanCompute.hpp#L2006) |
@@ -201,7 +201,7 @@ Les **767 définitions** sont triées par nom. La portée documentaire et la sou
 | [`Cursor`](src__viz__SoftwareGraphics.hpp.md#type-l272-cursor) | `mimir::viz::graphics` | [src/viz/SoftwareGraphics.hpp:272](../../../src/viz/SoftwareGraphics.hpp#L272) |
 | [`Data`](scripts__cpp__benchmarks__colab_real_model.cpp.md#type-l304-data) | `<fonction main@L245>::<fonction bloc@L250>` | [scripts/cpp/benchmarks/colab_real_model.cpp:304](../../../scripts/cpp/benchmarks/colab_real_model.cpp#L304) |
 | [`Database`](src__TokenizerDiskBPE.hpp.md#type-l8-database) | `tokenizer_disk` | [src/TokenizerDiskBPE.hpp:8](../../../src/TokenizerDiskBPE.hpp#L8) |
-| [`DatasetCache`](src__Helpers.hpp.md#type-l2574-datasetcache) | `globale` | [src/Helpers.hpp:2574](../../../src/Helpers.hpp#L2574) |
+| [`DatasetCache`](src__Helpers.hpp.md#type-l2580-datasetcache) | `globale` | [src/Helpers.hpp:2580](../../../src/Helpers.hpp#L2580) |
 | [`DatasetInput`](src__runtimes__fpga__FpgaValidationRunner.hpp.md#type-l16-datasetinput) | `FpgaValidationRunner` | [src/runtimes/fpga/FpgaValidationRunner.hpp:16](../../../src/runtimes/fpga/FpgaValidationRunner.hpp#L16) |
 | [`DatasetItem`](src__Helpers.hpp.md#type-l1254-datasetitem) | `globale` | [src/Helpers.hpp:1254](../../../src/Helpers.hpp#L1254) |
 | [`DatasetItemUnloadGuard`](src__Helpers.hpp.md#type-l1910-datasetitemunloadguard) | `globale` | [src/Helpers.hpp:1910](../../../src/Helpers.hpp#L1910) |
@@ -292,7 +292,7 @@ Les **767 définitions** sont triées par nom. La portée documentaire et la sou
 | [`FontData`](src__viz__SoftwareGraphics.cpp.md#type-l61-fontdata) | `mimir::viz::graphics` | [src/viz/SoftwareGraphics.cpp:61](../../../src/viz/SoftwareGraphics.cpp#L61) |
 | [`FormulaAttentionGeometry`](Tests__test_portable_native_ops.cpp.md#type-l202-formulaattentiongeometry) | `globale` | [Tests/test_portable_native_ops.cpp:202](../../../Tests/test_portable_native_ops.cpp#L202) |
 | [`ForwardState`](src__Model.hpp.md#type-l565-forwardstate) | `Model` | [src/Model.hpp:565](../../../src/Model.hpp#L565) |
-| [`ForwardValidityGuard`](src__Model.cpp.md#type-l4571-forwardvalidityguard) | `<fonction forwardPassView@L4567>` | [src/Model.cpp:4571](../../../src/Model.cpp#L4571) |
+| [`ForwardValidityGuard`](src__Model.cpp.md#type-l4575-forwardvalidityguard) | `<fonction forwardPassView@L4571>` | [src/Model.cpp:4575](../../../src/Model.cpp#L4575) |
 | [`FpgaCheckpointTransaction`](src__runtimes__fpga__FpgaIo.hpp.md#type-l12-fpgacheckpointtransaction) | `Mimir` | [src/runtimes/fpga/FpgaIo.hpp:12](../../../src/runtimes/fpga/FpgaIo.hpp#L12) |
 | [`FpgaDeviceInfo`](src__runtimes__fpga__FpgaRuntime.hpp.md#type-l15-fpgadeviceinfo) | `globale` | [src/runtimes/fpga/FpgaRuntime.hpp:15](../../../src/runtimes/fpga/FpgaRuntime.hpp#L15) |
 | [`FpgaRuntime`](src__runtimes__fpga__FpgaRuntime.hpp.md#type-l22-fpgaruntime) | `globale` | [src/runtimes/fpga/FpgaRuntime.hpp:22](../../../src/runtimes/fpga/FpgaRuntime.hpp#L22) |
@@ -311,7 +311,7 @@ Les **767 définitions** sont triées par nom. La portée documentaire et la sou
 | [`GeneratedText`](src__Visualizer.hpp.md#type-l478-generatedtext) | `Visualizer` | [src/Visualizer.hpp:478](../../../src/Visualizer.hpp#L478) |
 | [`GenerationOptions`](src__Models__NLP__CausalLMModel.hpp.md#type-l30-generationoptions) | `CausalLMModel` | [src/Models/NLP/CausalLMModel.hpp:30](../../../src/Models/NLP/CausalLMModel.hpp#L30) |
 | [`GenerationStepTrace`](src__Models__NLP__CausalLMModel.hpp.md#type-l18-generationsteptrace) | `CausalLMModel` | [src/Models/NLP/CausalLMModel.hpp:18](../../../src/Models/NLP/CausalLMModel.hpp#L18) |
-| [`Geometry`](src__Model.cpp.md#type-l2572-geometry) | `<fonction captureLatentCorrelationObservation@L2478>` | [src/Model.cpp:2572](../../../src/Model.cpp#L2572) |
+| [`Geometry`](src__Model.cpp.md#type-l2576-geometry) | `<fonction captureLatentCorrelationObservation@L2482>` | [src/Model.cpp:2576](../../../src/Model.cpp#L2576) |
 | [`Geometry`](src__runtimes__CausalSequenceGeometry.hpp.md#type-l12-geometry) | `RuntimeCausalSequence` | [src/runtimes/CausalSequenceGeometry.hpp:12](../../../src/runtimes/CausalSequenceGeometry.hpp#L12) |
 | [`Geometry`](src__runtimes__ConvolutionND.hpp.md#type-l16-geometry) | `RuntimeConvolutionND` | [src/runtimes/ConvolutionND.hpp:16](../../../src/runtimes/ConvolutionND.hpp#L16) |
 | [`Geometry`](src__runtimes__HybridAttentionGeometry.hpp.md#type-l16-geometry) | `RuntimeHybridAttention` | [src/runtimes/HybridAttentionGeometry.hpp:16](../../../src/runtimes/HybridAttentionGeometry.hpp#L16) |
@@ -621,8 +621,8 @@ Les **767 définitions** sont triées par nom. La portée documentaire et la sou
 | [`Snapshot`](Tests__test_checkpoint_load_transaction.cpp.md#type-l60-snapshot) | `<namespace anonyme@L13>` | [Tests/test_checkpoint_load_transaction.cpp:60](../../../Tests/test_checkpoint_load_transaction.cpp#L60) |
 | [`Snapshot`](src__GradientDiagnostics.hpp.md#type-l14-snapshot) | `GradientDiagnostics` | [src/GradientDiagnostics.hpp:14](../../../src/GradientDiagnostics.hpp#L14) |
 | [`SoftwareVizWindow`](src__viz__SoftwareVizWindow.hpp.md#type-l11-softwarevizwindow) | `mimir::viz` | [src/viz/SoftwareVizWindow.hpp:11](../../../src/viz/SoftwareVizWindow.hpp#L11) |
-| [`Source`](src__Model.cpp.md#type-l1856-source) | `<fonction captureLatentSpaceSnapshot@L1823>` | [src/Model.cpp:1856](../../../src/Model.cpp#L1856) |
-| [`Source`](src__Model.cpp.md#type-l1507-source) | `<fonction captureLiveWeightNetworkSnapshot@L1481>` | [src/Model.cpp:1507](../../../src/Model.cpp#L1507) |
+| [`Source`](src__Model.cpp.md#type-l1860-source) | `<fonction captureLatentSpaceSnapshot@L1827>` | [src/Model.cpp:1860](../../../src/Model.cpp#L1860) |
+| [`Source`](src__Model.cpp.md#type-l1511-source) | `<fonction captureLiveWeightNetworkSnapshot@L1485>` | [src/Model.cpp:1511](../../../src/Model.cpp#L1511) |
 | [`Source`](src__DatasetPrefetcher.cpp.md#type-l47-source) | `DatasetPrefetcher::State` | [src/DatasetPrefetcher.cpp:47](../../../src/DatasetPrefetcher.cpp#L47) |
 | [`Source`](src__viz__LatentCorrelationCapture.hpp.md#type-l19-source) | `mimir::viz::correlation_capture` | [src/viz/LatentCorrelationCapture.hpp:19](../../../src/viz/LatentCorrelationCapture.hpp#L19) |
 | [`SpatialRelation`](src__training__SpatialRelation.hpp.md#type-l6-spatialrelation) | `globale` | [src/training/SpatialRelation.hpp:6](../../../src/training/SpatialRelation.hpp#L6) |
@@ -645,8 +645,8 @@ Les **767 définitions** sont triées par nom. La portée documentaire et la sou
 | [`StatsSnapshot`](src__runtimes__cpu__DynamicTensorAllocator.hpp.md#type-l49-statssnapshot) | `DynamicTensorAllocator` | [src/runtimes/cpu/DynamicTensorAllocator.hpp:49](../../../src/runtimes/cpu/DynamicTensorAllocator.hpp#L49) |
 | [`StepStats`](src__Models__MLP__BasicMLPModel.hpp.md#type-l23-stepstats) | `BasicMLPModel` | [src/Models/MLP/BasicMLPModel.hpp:23](../../../src/Models/MLP/BasicMLPModel.hpp#L23) |
 | [`StreamedTensorStorage`](src__runtimes__cpu__StreamedTensorStorage.hpp.md#type-l8-streamedtensorstorage) | `globale` | [src/runtimes/cpu/StreamedTensorStorage.hpp:8](../../../src/runtimes/cpu/StreamedTensorStorage.hpp#L8) |
-| [`StreamedWeightsRelease`](src__Model.cpp.md#type-l7381-streamedweightsrelease) | `<fonction backwardPassFromTensor@L7281>::<fonction bloc@L7373>` | [src/Model.cpp:7381](../../../src/Model.cpp#L7381) |
-| [`StreamedWeightsRelease`](src__Model.cpp.md#type-l6372-streamedweightsrelease) | `<fonction forwardPassView@L4567>::<fonction bloc@L6339>` | [src/Model.cpp:6372](../../../src/Model.cpp#L6372) |
+| [`StreamedWeightsRelease`](src__Model.cpp.md#type-l7395-streamedweightsrelease) | `<fonction backwardPassFromTensor@L7295>::<fonction bloc@L7387>` | [src/Model.cpp:7395](../../../src/Model.cpp#L7395) |
+| [`StreamedWeightsRelease`](src__Model.cpp.md#type-l6386-streamedweightsrelease) | `<fonction forwardPassView@L4571>::<fonction bloc@L6353>` | [src/Model.cpp:6386](../../../src/Model.cpp#L6386) |
 | [`StreamState`](src__Tokenizer.hpp.md#type-l44-streamstate) | `Tokenizer` | [src/Tokenizer.hpp:44](../../../src/Tokenizer.hpp#L44) |
 | [`String`](src__viz__SoftwareGraphics.hpp.md#type-l150-string) | `mimir::viz::graphics` | [src/viz/SoftwareGraphics.hpp:150](../../../src/viz/SoftwareGraphics.hpp#L150) |
 | [`StructuredPrompt`](src__PromptParsing.hpp.md#type-l337-structuredprompt) | `PromptParsing` | [src/PromptParsing.hpp:337](../../../src/PromptParsing.hpp#L337) |
@@ -750,7 +750,7 @@ Les **767 définitions** sont triées par nom. La portée documentaire et la sou
 | [`VGG19Model`](src__Models__Vision__CNN__VGG19Model.hpp.md#type-l9-vgg19model) | `globale` | [src/Models/Vision/CNN/VGG19Model.hpp:9](../../../src/Models/Vision/CNN/VGG19Model.hpp#L9) |
 | [`View`](src__viz__SoftwareGraphics.hpp.md#type-l210-view) | `mimir::viz::graphics` | [src/viz/SoftwareGraphics.hpp:210](../../../src/viz/SoftwareGraphics.hpp#L210) |
 | [`ViewGuard`](src__Visualizer.cpp.md#type-l7426-viewguard) | `<fonction renderContextImages@L7406>` | [src/Visualizer.cpp:7426](../../../src/Visualizer.cpp#L7426) |
-| [`VisibleRow`](src__Model.cpp.md#type-l1504-visiblerow) | `<fonction captureLiveWeightNetworkSnapshot@L1481>` | [src/Model.cpp:1504](../../../src/Model.cpp#L1504) |
+| [`VisibleRow`](src__Model.cpp.md#type-l1508-visiblerow) | `<fonction captureLiveWeightNetworkSnapshot@L1485>` | [src/Model.cpp:1508](../../../src/Model.cpp#L1508) |
 | [`Visualizer`](src__Visualizer.hpp.md#type-l53-visualizer) | `globale` | [src/Visualizer.hpp:53](../../../src/Visualizer.hpp#L53) |
 | [`Visualizer`](src__Visualizer.hpp.md#type-l961-visualizer) | `globale` | [src/Visualizer.hpp:961](../../../src/Visualizer.hpp#L961) |
 | [`VisualizerEventTestAccess`](Tests__test_viz_events.cpp.md#type-l72-visualizereventtestaccess) | `globale` | [Tests/test_viz_events.cpp:72](../../../Tests/test_viz_events.cpp#L72) |
@@ -768,7 +768,7 @@ Les **767 définitions** sont triées par nom. La portée documentaire et la sou
 | [`WeightDelta`](src__Serialization__DebugJsonDump.hpp.md#type-l72-weightdelta) | `Mimir::Serialization::DebugJsonDump` | [src/Serialization/DebugJsonDump.hpp:72](../../../src/Serialization/DebugJsonDump.hpp#L72) |
 | [`Weights`](src__training__BBoxSupervision.hpp.md#type-l40-weights) | `BBoxSupervision` | [src/training/BBoxSupervision.hpp:40](../../../src/training/BBoxSupervision.hpp#L40) |
 | [`Weights`](src__Models__NLP__CausalValidationReward.hpp.md#type-l14-weights) | `Mimir::CausalValidationReward` | [src/Models/NLP/CausalValidationReward.hpp:14](../../../src/Models/NLP/CausalValidationReward.hpp#L14) |
-| [`WidthConstraint`](src__Model.cpp.md#type-l1421-widthconstraint) | `<fonction captureNeuronNetworkSnapshot@L1221>` | [src/Model.cpp:1421](../../../src/Model.cpp#L1421) |
+| [`WidthConstraint`](src__Model.cpp.md#type-l1425-widthconstraint) | `<fonction captureNeuronNetworkSnapshot@L1221>` | [src/Model.cpp:1425](../../../src/Model.cpp#L1425) |
 | [`winsize`](src__HtopDisplay.hpp.md#type-l34-winsize) | `globale` | [src/HtopDisplay.hpp:34](../../../src/HtopDisplay.hpp#L34) |
 | [`Wire`](src__Serialization__Onnx.cpp.md#type-l35-wire) | `Mimir::Serialization::<namespace anonyme@L13>` | [src/Serialization/Onnx.cpp:35](../../../src/Serialization/Onnx.cpp#L35) |
 | [`Word`](src__TokenizerDiskBPE.hpp.md#type-l416-word) | `<fonction learnBPEFromSpool@L131>` | [src/TokenizerDiskBPE.hpp:416](../../../src/TokenizerDiskBPE.hpp#L416) |

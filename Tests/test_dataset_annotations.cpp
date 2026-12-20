@@ -179,9 +179,13 @@ int main() {
     const auto baseline = memory.getCurrentRAM();
     auto items = loadDataset(root.string(), 8, 4, 2);
     TASSERT_TRUE(items.size() == 3);
+    TASSERT_TRUE(std::is_sorted(items.begin(), items.end(),
+                               [](const DatasetItem &a, const DatasetItem &b) {
+                                   return a.name < b.name;
+                               }));
     auto &portrait = named(items, "portraits/photo");
     TASSERT_TRUE(fs::path(portrait.annotation_file) == annotation_path);
-    TASSERT_TRUE(portrait.text_file == annotation_path.string());
+    TASSERT_TRUE(fs::path(portrait.text_file) == annotation_path);
     TASSERT_TRUE(!portrait.text && !portrait.annotation && !portrait.img_loaded);
     TASSERT_TRUE(portrait.countModalities() == 2);
     TASSERT_TRUE(portrait.loadText() && *portrait.text == primary && *portrait.annotation == a);
@@ -275,6 +279,10 @@ int main() {
     TASSERT_TRUE(cached.size() == 3);
     auto hit = loadDatasetCached(root.string(), 8, 4, 2, cache_path.string());
     TASSERT_TRUE(hit.size() == 3 && !named(hit, "portraits/photo").annotation);
+    for (size_t i = 0; i < items.size(); ++i) {
+        TASSERT_TRUE(cached[i].name == items[i].name);
+        TASSERT_TRUE(hit[i].name == items[i].name);
+    }
     TASSERT_TRUE(named(hit, "portraits/photo").loadText());
     TASSERT_TRUE(*named(hit, "portraits/photo").text == primary);
     named(hit, "portraits/photo").unload();
@@ -799,12 +807,23 @@ int main() {
     old.unload();
     // Lexical sidecar pairing also works when the image is a symlink.
     fs::create_directories(root / "links");
-    fs::create_symlink(root / "portraits/photo.ppm", root / "links/photo.ppm");
-    writeText(root / "links/photo.json", a.dump(2));
-    auto links = loadDataset((root / "links").string(), 8, 4, 2);
-    TASSERT_TRUE(links.size() == 1 && links[0].name == "photo" && links[0].loadText());
-    TASSERT_TRUE(*links[0].text == a["captions"]["primary"] && links[0].loadImageRGB(8, 4));
-    links[0].unload();
+    std::error_code symlink_error;
+    fs::create_symlink(root / "portraits/photo.ppm", root / "links/photo.ppm", symlink_error);
+    if (symlink_error) {
+#ifdef _WIN32
+        // Match the capability check in test_dataset_symlinks.cpp.
+        std::cout << "SKIP annotation symlink subcase: " << symlink_error.message() << '\n';
+#else
+        throw fs::filesystem_error("Cannot create annotation symlink fixture",
+                                   root / "links/photo.ppm", symlink_error);
+#endif
+    } else {
+        writeText(root / "links/photo.json", a.dump(2));
+        auto links = loadDataset((root / "links").string(), 8, 4, 2);
+        TASSERT_TRUE(links.size() == 1 && links[0].name == "photo" && links[0].loadText());
+        TASSERT_TRUE(*links[0].text == a["captions"]["primary"] && links[0].loadImageRGB(8, 4));
+        links[0].unload();
+    }
 
     // COCO remains compatible, and a local annotation overrides its captions.
     const auto coco_root = root / "coco";

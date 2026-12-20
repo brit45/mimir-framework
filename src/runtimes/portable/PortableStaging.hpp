@@ -22,8 +22,8 @@ struct Context {
     size_t elements = 1;
     std::vector<std::vector<int>> pending;
 };
-inline thread_local std::map<std::string, Context> contexts;
-inline thread_local Context *current = nullptr;
+extern thread_local std::map<std::string, Context> contexts;
+extern thread_local Context *current;
 inline std::vector<int> kernelWriteArguments(int id);
 // Preserve device intermediates until the first host observation. A batch has
 // stable arena offsets even when a wrapper allocates more scratch between kernels.

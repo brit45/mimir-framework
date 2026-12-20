@@ -13,7 +13,7 @@
 - [`DatasetItemUnloadGuard`](#type-l1910-datasetitemunloadguard) — ligne 1910.
 - [`DatasetManager`](#type-l1928-datasetmanager) — ligne 1928.
 - [`<fonction loadCocoCaptionsDataset@L2048>::<fonction for@L2086>::<fonction bloc@L2087>::CocoImageRef`](#type-l2098-cocoimageref) — ligne 2098.
-- [`DatasetCache`](#type-l2574-datasetcache) — ligne 2574.
+- [`DatasetCache`](#type-l2580-datasetcache) — ligne 2580.
 
 <a id="type-l368-ffmpegvideoframestream"></a>
 
@@ -256,11 +256,11 @@ public:
 
 Membres directs : 2 donnée(s).
 
-<a id="type-l2574-datasetcache"></a>
+<a id="type-l2580-datasetcache"></a>
 
 ## `DatasetCache`
 
-Source : [src/Helpers.hpp, ligne 2574](../../../src/Helpers.hpp#L2574).
+Source : [src/Helpers.hpp, ligne 2580](../../../src/Helpers.hpp#L2580).
 
 Commentaire de la source : « Cache pour datasets volumineux ». Ce type regroupe notamment `version`, `dataset_hash`, `items`. Ses opérations déclarées comprennent `save`, `load`.
 
