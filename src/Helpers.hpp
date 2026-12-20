@@ -2534,6 +2534,12 @@ static inline std::vector<DatasetItem> loadDataset(const std::string &root_dir, 
         }
     }
 
+    // Filesystem traversal and unordered grouping must not decide which samples
+    // --max-items and validation holdout select. Explicit indexes retain their
+    // declared order via the separate early-return path above.
+    std::sort(items.begin(), items.end(),
+              [](const DatasetItem &a, const DatasetItem &b) { return a.name < b.name; });
+
     // Rapport de validation (sans chargement de données)
     std::cerr << "\n📊 Dataset Indexing Report:" << std::endl;
     std::cerr << "   Items indexés:      " << valid_items << std::endl;

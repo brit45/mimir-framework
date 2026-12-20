@@ -611,6 +611,7 @@ set(MIMIR_SOURCES
     src/Planning/ExecutionCalibration.cpp
     src/Planning/FusionCalibration.cpp
     src/runtimes/portable/PortableDevice.cpp
+    src/runtimes/portable/PortableStaging.cpp
     src/runtimes/AbstractRuntime.cpp
     src/runtimes/Autograd.cpp
     src/runtimes/RuntimeRouter.cpp

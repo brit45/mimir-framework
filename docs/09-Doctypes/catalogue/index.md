@@ -5,7 +5,7 @@
 Ce catalogue est généré depuis les sources du moteur, de ses tests et de son outillage. Il complète les [doctypes expliqués](../00-INDEX.md)
 par une entrée pour chaque définition de classe, structure et union, y compris les types privés, imbriqués et locaux.
 
-Inventaire : **767 définitions** dans **322 fichiers**, sur **661 fichiers source examinés**.
+Inventaire : **767 définitions** dans **322 fichiers**, sur **663 fichiers source examinés**.
 
 ## Comment lire une entrée
 

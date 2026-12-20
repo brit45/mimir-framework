@@ -129,7 +129,11 @@ with tempfile.TemporaryDirectory(prefix="mimir-checkpoint-scripts-") as temporar
     # or BPE merge rules, including during tokenizer-only preparation.
     lumen_data = work / "lumen-data"
     lumen_data.mkdir()
-    for index, text in enumerate(("trainword trainword trainword", "heldoutonlysentinel", "excludedonlysentinel")):
+    texts = ("trainword trainword trainword", "heldoutonlysentinel", "excludedonlysentinel")
+    # Deliberately create files out of lexical order: filesystem enumeration
+    # must not choose the training sample or validation holdout.
+    for index in (2, 0, 1):
+        text = texts[index]
         picture(lumen_data / f"{index}.ppm", 8, 8)
         (lumen_data / f"{index}.txt").write_text(text)
     config = work / "lumen.json"
@@ -149,7 +153,7 @@ with tempfile.TemporaryDirectory(prefix="mimir-checkpoint-scripts-") as temporar
                   "--max-items", "2", "--tokenizer-bpe-merges", "16")
         assert "train=1 validation=1 holdout=true" in log and "captions=1/1" in log
         prepared.append(json.loads((out / "tokenizer.json").read_text()))
-    assert prepared[0] == prepared[1], "Changing only validation text changed the prepared tokenizer"
+    assert prepared[0] == prepared[1], "Changing heldout or excluded text changed the prepared tokenizer"
     # Learned BPE words may carry the native word-start marker.
     vocabulary = {token.removeprefix("▁").removeprefix("##") for token in prepared[0]["vocab"]}
     assert "trainword" in vocabulary

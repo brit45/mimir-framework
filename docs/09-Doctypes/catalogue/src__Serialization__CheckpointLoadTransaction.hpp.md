@@ -38,7 +38,7 @@ private:
     std::string name_, dtype_;
     bool tokenizer_enabled_, encoder_enabled_, distributed_, training_forward_, training_backward_;
     bool save_encoder_ = false, save_optimizer_ = false, had_optimizer_ = false, active_ = false;
-    inline static thread_local std::vector<CheckpointLoadTransaction *> active_transactions_;
+    static thread_local std::vector<CheckpointLoadTransaction *> active_transactions_;
     void unregister() noexcept;
     void writeBytes(const void *data, size_t bytes);
     void readBytes(void *data, size_t bytes);
